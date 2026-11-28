@@ -2306,6 +2306,83 @@ function myHead() {
     S.fr = o;
   }
 /* ---------- terrain ---------- */
+/* Endless Williamsburg-Bridge-style ground: atlas of sprites painted once, composited per pixel from world XZ. */
+function makeGroundMat(T, renderer) {
+  var N = 4, S = 512, cv = document.createElement("canvas"); cv.width = cv.height = N*S; var g = cv.getContext("2d");
+  var sd = 1337; function rnd() { sd = sd + 0x6D2B79F5 | 0; var t = Math.imul(sd ^ sd >>> 15, 1 | sd); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }
+  function pick(a) { return a[Math.floor(rnd()*a.length)]; }
+  var CH = ["#f4f4f0","#f4f4f0","#f4f4f0","#e6e2ff","#ffb0d0","#9fe3ff","#ffe98a","#a6ff9e","#ff7a5c"], LET = "ABCDEFGHJKLMNOPRSTUVWXYZ";
+  function scrib(col, lw) {   // wandering looped handstyle line, kept inside the tile
+    g.lineCap = g.lineJoin = "round";
+    for (var k = 0, n = 2 + Math.floor(rnd()*3); k < n; k++) {
+      g.strokeStyle = col || pick(CH); g.lineWidth = lw || 3 + rnd()*5;
+      var x = (rnd()-.5)*S*.6, y = (rnd()-.5)*S*.4, a = rnd()*6.28, c = (rnd()-.5)*.5, L = S*.43;
+      g.beginPath(); g.moveTo(x, y);
+      for (var i = 0; i < 80; i++) { a += c + (rnd()-.5)*.9; c = (c + (rnd()-.5)*.25) * .92; var st = 6 + rnd()*7;
+        x = Math.max(-L, Math.min(L, x + Math.cos(a)*st)); y = Math.max(-L, Math.min(L, y + Math.sin(a)*st*.8)); g.lineTo(x, y); }
+      g.stroke(); } }
+  function word(n) { var w = ""; for (var i = 0; i < n; i++) w += LET[Math.floor(rnd()*LET.length)]; return w; }
+  function throwup() {
+    var w = word(3 + Math.floor(rnd()*2)); g.rotate((rnd()-.5)*.25); g.font = '900 190px Impact,"Arial Black",sans-serif';
+    g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
+    var k = Math.min(1, S*.8 / (g.measureText(w).width + 34)); g.scale(k, k);
+    g.strokeStyle = "#14141a"; g.lineWidth = 34; g.strokeText(w, 0, 0);
+    g.fillStyle = pick(["#f2f2f2","#ff8ac6","#5fb4ff","#f2f2f2","#ffd34d"]); g.fillText(w, 0, 0);
+    g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 4; g.strokeText(w, -4, -4); }
+  function buff() {   // grey paint-over patch with a black tag on it
+    var w = S*(.6+rnd()*.2), h = S*(.4+rnd()*.2), j = function () { return (rnd()-.5)*24; }; g.rotate((rnd()-.5)*.2);
+    g.fillStyle = pick(["#8a8a88","#6f7378","#9a9690"]); g.globalAlpha = .93; g.beginPath();
+    g.moveTo(-w/2+j(), -h/2+j()); g.lineTo(w/2+j(), -h/2+j()); g.lineTo(w/2+j(), h/2+j()); g.lineTo(-w/2+j(), h/2+j()); g.closePath(); g.fill(); g.globalAlpha = 1;
+    g.scale(.7, .5); scrib("#101014", 9); }
+  function sticker() {
+    g.fillStyle = pick(["#f2f2f2","#5fb4ff","#ff8ac6"]); g.strokeStyle = "#111"; g.lineWidth = 9; g.beginPath(); g.arc(0, 0, 150, 0, 6.283); g.fill(); g.stroke();
+    g.fillStyle = "#111"; g.fillRect(-60, -45, 18, 40); g.fillRect(42, -45, 18, 40); g.beginPath(); g.arc(0, 15, 70, .2, 2.94); g.stroke(); }
+  function dabs() {
+    var c = pick(["#ff5fa8","#4aa8ff","#7dff6a","#ffd23d"]); g.fillStyle = g.strokeStyle = c; g.lineCap = "round";
+    for (var i = 0; i < 5; i++) { var x = (rnd()-.5)*240, y = (rnd()-.5)*140, r = 30 + rnd()*30; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill();
+      if (rnd() < .7) { g.lineWidth = 7 + rnd()*5; g.beginPath(); g.moveTo(x + (rnd()-.5)*r, y + r*.6); g.lineTo(x + (rnd()-.5)*r, y + r + 20 + rnd()*50); g.stroke(); } } }
+  function splat() { for (var i = 0; i < 28; i++) { g.fillStyle = rnd() < .75 ? "#e8232f" : "#f4f4f0"; g.beginPath(); g.arc((rnd()-.5)*380, (rnd()-.5)*380, 4 + rnd()*12, 0, 6.283); g.fill(); } }
+  for (var i = 0; i < 16; i++) { g.save(); g.translate((i%N)*S + S/2, Math.floor(i/N)*S + S/2);
+    if (i < 6) scrib(); else if (i < 10) throwup(); else if (i < 12) buff(); else if (i < 14) sticker(); else if (i === 14) dabs(); else splat(); g.restore(); }
+  var tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace; tex.premultiplyAlpha = true; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  var m = new T.MeshPhongMaterial({ color: 0xffffff, specular: 0x333333, shininess: 22 });
+  m.onBeforeCompile = function (sh) {
+    sh.uniforms.uAtlas = { value: tex };
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vGW;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xz;");
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\n" + [
+      "varying vec2 vGW; uniform sampler2D uAtlas;",
+      "float gh(vec2 p){ vec3 q = fract(vec3(p.xyx)*.1031); q += dot(q, q.yzx+33.33); return fract((q.x+q.y)*q.z); }",
+      "float gn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(gh(i), gh(i+vec2(1,0)), f.x), mix(gh(i+vec2(0,1)), gh(i+vec2(1,1)), f.x), f.y); }",
+      "float gf(vec2 p){ return .5*gn(p) + .3*gn(p*2.03+7.) + .2*gn(p*4.1+3.); }",
+      "float gline(float v, float lvl, float wid, float px){ float d = abs(v-lvl)*px/max(fwidth(v), 1e-5); return 1. - smoothstep(wid*.5-px, wid*.5+px, d); }",
+      "vec4 gLayer(vec2 p, float cell, float seed, float dens, float base, float cnt, float rot){",
+      "  float c = cos(rot), s = sin(rot); vec2 q = mat2(c,-s,s,c)*p/cell; vec2 id = floor(q), f = fract(q), sid = id + seed;",
+      "  float sz = mix(.2, .34, gh(sid+1.3)); vec2 cen = .5 + (vec2(gh(sid+2.1), gh(sid+3.7)) - .5)*(1. - 2.83*sz);",
+      "  float a = gh(sid+4.9)*6.2832, ca = cos(a), sa = sin(a); vec2 d = mat2(ca,-sa,sa,ca)*(f-cen)/sz;",
+      "  float idx = base + floor(gh(sid+6.1)*cnt); vec2 tile = vec2(mod(idx,4.), floor(idx/4.));",
+      "  vec4 t = texture2D(uAtlas, (tile + clamp(d*.5+.5, .02, .98))/4.);",
+      "  return t * step(gh(sid), dens) * step(max(abs(d.x), abs(d.y)), 1.); }"
+    ].join("\n"));
+    sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>", "#include <map_fragment>\n" + [
+      "vec2 gp = vGW; float gPx = length(fwidth(gp)), gDist = length(vViewPosition), gNear = 1. - smoothstep(25., 90., gDist);",
+      "float oil = smoothstep(.62, .8, gn(gp*.35+11.));",
+      "vec3 gcol = vec3(.1,.1,.105) * (.65 + .7*gn(gp*.06)) * (.85 + .3*gn(gp*.9)) * (1. - .18*gNear*gn(gp*9.)) * (1. - .45*oil);",
+      "gcol *= 1. - .6*gline(gf(gp*.45+5.), .5, .05, gPx)*gNear;",                       // cracks
+      "float rv = gf(gp*.011+3.), wear = .3 + .7*smoothstep(.25, .7, gn(gp*.7));",         // road lines follow noise contours
+      "gcol = mix(gcol, vec3(.5,.5,.48), gline(rv, .5, .45, gPx)*wear);",
+      "gcol = mix(gcol, vec3(.55,.4,.05), gline(rv, .585, .28, gPx)*wear*.8);",
+      "float gW = .55 + .45*gn(gp*2.7+21.), gP = 0.; vec4 L;",
+      "L = gLayer(gp, 14., 0., .6, 6., 6., .35) * gW;  gcol = gcol*(1.-L.a) + L.rgb; gP += L.a;",     // throw-ups + buffed patches
+      "L = gLayer(gp, 3.4, 40., .3, 12., 4., 1.1) * gW; gcol = gcol*(1.-L.a) + L.rgb; gP += L.a;",   // stickers, dabs, splatter
+      "L = gLayer(gp, 4.2, 80., .9, 0., 6., .8) * gW;  gcol = gcol*(1.-L.a) + L.rgb; gP += L.a;",    // chalk scribbles (medium)
+      "L = gLayer(gp, 2.1, 120., .85, 0., 6., 2.0) * gW; gcol = gcol*(1.-L.a) + L.rgb; gP += L.a;",  // chalk scribbles (small)
+      "gP = clamp(gP, 0., 1.); diffuseColor.rgb = gcol;"
+    ].join("\n"));
+    sh.fragmentShader = sh.fragmentShader.replace("#include <specularmap_fragment>", "#include <specularmap_fragment>\nspecularStrength = .1 + .6*oil*(1.-gP);");
+  };
+  return m;
+}
 var hs = function (i, j) { var h = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return h - Math.floor(h); };
 function vn(x, y) { var i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, u = fx*fx*(3-2*fx), v = fy*fy*(3-2*fy);
   return lerp(lerp(hs(i,j), hs(i+1,j), u), lerp(hs(i,j+1), hs(i+1,j+1), u), v); }
@@ -2315,7 +2392,7 @@ function terrH(x, z) { var wx = x + 34*vn(x*.008, z*.008), wz = z + 34*vn(x*.008
 function nrmAt(x, z, o) { var e = .7; return o.set(terrH(x-e,z) - terrH(x+e,z), 2*e, terrH(x,z-e) - terrH(x,z+e)).normalize(); }
 var NS = 160, CS = 2, tg = new T.PlaneGeometry(NS*CS, NS*CS, NS, NS); tg.rotateX(-PI/2);
 var tp = tg.attributes.position, tn = tg.attributes.normal, tc = new Float32Array(tp.count*3); tg.setAttribute("color", new T.BufferAttribute(tc, 3));
-var terrain = new T.Mesh(tg, new T.MeshPhongMaterial({vertexColors:true, specular:0x8a6a40, shininess:38})); terrain.receiveShadow = true; terrain.frustumCulled = false; scene.add(terrain);
+var terrain = new T.Mesh(tg, makeGroundMat(T, renderer)); terrain.receiveShadow = true; terrain.frustumCulled = false; scene.add(terrain);
 var tcx = 1e9, tcz = 1e9, hg = new Float32Array((NS+1)*(NS+1)), ca = new T.Color(0xe6aa55), cb2 = new T.Color(0xb97a35), cc = new T.Color();
 function buildTerrain(cx, cz) { tcx = cx; tcz = cz; var W = NS + 1, i, j;
   for (j = 0; j < W; j++) for (i = 0; i < W; i++) hg[j*W+i] = terrH(cx + (i-NS/2)*CS, cz + (j-NS/2)*CS);
