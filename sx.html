@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Wraith Surf · skate rig</title>
+<html lang="en"><head><meta charset="utf-8"><title>zack.cx/sx | skate.experience</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{--fg:#3a2410;--panel:rgba(255,246,230,.62);--track:rgba(58,36,16,.2);--acc:#d2502e;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -2426,7 +2426,7 @@ renderer.domElement.addEventListener("pointerdown", function (e) { if (e.button 
 addEventListener("pointerup", function (e) { if (e.button === 0) KEY.Mouse0 = 0; else if (e.button === 2) KEY.Mouse2 = 0; });
 addEventListener("contextmenu", function (e) { e.preventDefault(); });
 var pos = new V(), vel = new V(), upS = new V(0,1,0), nv = new V(0,1,0), fwV = new V(), rtV = new V(), fT = new V(), rT = new V(), yV = new V(), zV = new V(), m4 = new T.Matrix4(), UPV = new V(0,1,0);
-var yaw = 0, X = 0, dl = 0, Ss = 0, boostB = 0, boostOn = false, grounded = false, jumpHeld = false, popped = false, camYaw = 0, camVel = new V(), camFov = 60, emitAcc = 0, useDL = true;
+var yaw = 0, X = 0, dl = 0, Ss = 0, boostB = 0, boostOn = false, grounded = false, jumpHeld = false, popped = false, camYaw = 0, camVel = new V(), camFov = 60, camZoom = 0, camHold = false, emitAcc = 0, useDL = true;
 function respawn() { RD = null; if (typeof CLK !== "undefined" && CLK) CLK.reset(); pos.set(0, terrH(0,0) + 1, 0); vel.set(0, 0, 5); yaw = 0; camYaw = 0; camVel.set(0,0,0); cam.position.set(0, terrH(0,-9) + 5, -9);
   S.mode = "ride"; S.ol = null; S.oT = -1; S.boardLocal = null; S.big = false; S.tumblePitch = 0; S.tumbleRate = 0; S.shake = 0;
   S.kickflip = false; S.kfStart = -1; S.crouch = false; S.cb = S.cbC = S.charge = S.chargeV = 0; S.armed = false; S.ollieReq = 0;
@@ -2847,6 +2847,7 @@ function sim(dt) {
   var gWant = S.grabLatch && space && !S.kfPend && inAir && gH && !flipBusy() && !S.slam && S.mode !== "bail";
   if (gWant && S.grabAmt < .02) banner("INDY GRAB");
   S.grabAmt = damp(S.grabAmt, gWant ? 1 : 0, gWant ? 12 : (grounded ? 40 : 22), dt); if (S.grabAmt < .003) S.grabAmt = 0;
+  camHold = space && inAir && !grounded && sp > 14 && S.holdT > .12 && S.mode !== "bail";   // camera push-in while Space is held in the air at speed
   S.spaceWas = space;
   S.crouch = space && S.armed && S.mode === "ride" && !S.aeroOn;
   S.charge = S.crouch ? cl((S.holdT - .10) / .95, 0, 1) : 0;
@@ -3012,12 +3013,14 @@ function sim(dt) {
 }
 function camUpdate(dt) {
   var d = yaw - camYaw; d = Math.atan2(Math.sin(d), Math.cos(d)); camYaw += d * cl(3.5*dt, 0, 1);
-  var dist = 7 + Ss*2 + boostB*2.5, want = new V(pos.x - Math.sin(camYaw)*dist, pos.y + 2.8 + Ss, pos.z - Math.cos(camYaw)*dist);
+  camZoom = damp(camZoom, camHold ? 1 : 0, camHold ? 5 : 3, dt); var zk = camZoom*camZoom*(3 - 2*camZoom);   // eased 0..1, rises on hold, relaxes on release
+  var dist = (7 + Ss*.5 + boostB*.6) * (1 - .4*zk), lead = .09*Ss;   // lead cancels most of the spring lag so the rider stays close at speed
+  var want = new V(pos.x - Math.sin(camYaw)*dist + vel.x*lead, pos.y + (2.8 + Ss*.4)*(1 - .3*zk), pos.z - Math.cos(camYaw)*dist + vel.z*lead);
   if (S.shake > 0) { if (!reduce) { want.x += (Math.random() - .5) * S.shake; want.y += (Math.random() - .25) * S.shake * .5; } S.shake = Math.max(0, S.shake - dt * 1.6); }
   camVel.addScaledVector(want.sub(cam.position), 90*dt).addScaledVector(camVel, -14*dt); cam.position.addScaledVector(camVel, dt);
   cam.position.y = Math.max(cam.position.y, terrH(cam.position.x, cam.position.z) + 1.2);
   cam.up.set(0,1,0); cam.lookAt(pos.x + Math.sin(yaw)*5, pos.y + 1.1, pos.z + Math.cos(yaw)*5); cam.rotateZ(-X*.06);
-  camFov = damp(camFov, 60 + boostB*22 + Ss*8, 4, dt); cam.fov = camFov; cam.updateProjectionMatrix(); sky.position.copy(cam.position);
+  camFov = damp(camFov, 60 + boostB*14 + Ss*5 - 5*zk, 4, dt); cam.fov = camFov; cam.updateProjectionMatrix(); sky.position.copy(cam.position);
 }
 /* ---------- HUD ---------- */
 var rows = {x:"X · Lean", y:"Y · Slope pitch", z:"Z · Signed Δ Lean", s:"Speed / Boost"}, bd = document.getElementById("bd"), els = {};
