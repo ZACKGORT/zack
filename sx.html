@@ -3522,14 +3522,14 @@ setTheme(TH[th0] ? th0 : "graffiti");
 window.__G = function () { return {pos:pos,vel:vel,S:S,pelvis:pelvis,head:head,legs:legs,arms:arms,boostB:boostB,grounded:grounded,X:X}; };
 
 
-/* ---------- full-viewport recording (desktop + mobile) ---------- */
+/* ---------- skate-scene canvas recording (desktop + mobile) ---------- */
 (function () {
   var recBtn = document.createElement("button");
   recBtn.id = "sxRecord"; recBtn.type = "button"; recBtn.textContent = "● REC";
-  recBtn.setAttribute("aria-label", "Record the entire scene");
+  recBtn.setAttribute("aria-label", "Record the skate scene only");
   var recNote = document.createElement("span"); recNote.id = "sxRecordNote"; recNote.setAttribute("role", "status"); recNote.setAttribute("aria-live", "polite");
   var recWrap = document.createElement("div"); recWrap.id = "sxRecordWrap"; recWrap.appendChild(recBtn); recWrap.appendChild(recNote); document.body.appendChild(recWrap);
-  var recorder = null, displayStream = null, chunks = [], startedAt = 0, ticker = 0, finishing = false;
+  var recorder = null, sceneStream = null, chunks = [], startedAt = 0, ticker = 0, finishing = false;
   var style = document.createElement("style");
   style.textContent = '#sxRecordWrap{position:fixed;z-index:20;left:10px;top:calc(10px + env(safe-area-inset-top,0px));display:flex;align-items:center;gap:8px;pointer-events:none;font:600 11px system-ui,sans-serif}#sxRecord{pointer-events:auto;appearance:none;border:1px solid rgba(255,255,255,.42);border-radius:999px;padding:8px 12px;background:rgba(12,12,18,.72);backdrop-filter:blur(8px);color:#fff;font:700 11px system-ui,sans-serif;letter-spacing:.08em;box-shadow:0 2px 10px rgba(0,0,0,.24);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}#sxRecord:focus-visible{outline:2px solid #fff;outline-offset:3px}#sxRecord.is-recording{background:#b51f32;border-color:#ff8290;animation:sxRecPulse 1.4s ease-in-out infinite}#sxRecordNote{color:#fff;text-shadow:0 1px 5px #000;font-size:10px;letter-spacing:.04em;white-space:nowrap}@keyframes sxRecPulse{50%{box-shadow:0 0 0 5px rgba(255,55,75,.18)}}';
   document.head.appendChild(style);
@@ -3556,56 +3556,49 @@ window.__G = function () { return {pos:pos,vel:vel,S:S,pelvis:pelvis,head:head,l
   }
   function stopRecording() {
     if (finishing) return; finishing = true; clearInterval(ticker);
-    recBtn.textContent = "● REC"; recBtn.classList.remove("is-recording"); recBtn.setAttribute("aria-label", "Record the entire scene");
-    try { if (recorder && recorder.state !== "inactive") recorder.stop(); else { if (displayStream) displayStream.getTracks().forEach(function (t) { t.stop(); }); saveRecording(); } }
+    recBtn.textContent = "● REC"; recBtn.classList.remove("is-recording"); recBtn.setAttribute("aria-label", "Record the skate scene only");
+    try { if (recorder && recorder.state !== "inactive") recorder.stop(); else { if (sceneStream) sceneStream.getTracks().forEach(function (t) { t.stop(); }); saveRecording(); } }
     catch (e) { console.warn("Recording stop failed", e); setNote("Could not finish recording"); }
   }
   recBtn.addEventListener("click", async function () {
     if (recorder && recorder.state === "recording") { stopRecording(); return; }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia || !window.MediaRecorder) {
-      setNote("Screen recording isn't supported in this browser"); return;
+    var canvas = renderer && renderer.domElement;
+    if (!canvas || !canvas.captureStream || !window.MediaRecorder) {
+      setNote("Canvas recording isn't supported in this browser"); return;
     }
-    recBtn.disabled = true; setNote("Choose this tab / screen…");
+    recBtn.disabled = true; setNote("Preparing scene capture…");
     try {
-      // Display capture records the rendered browser surface, including the 3D canvas,
-      // HUD, theme selector, and touch controls—not just the WebGL canvas.
-      displayStream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 60, max: 60 }, displaySurface: "browser" },
-        audio: false, preferCurrentTab: true, selfBrowserSurface: "include", surfaceSwitching: "exclude"
-      });
-      // Let the browser compositor and display-capture encoder settle before the
-      // first recorded frame. This avoids the common cold-start hitch/black frame.
-      setNote("Stabilizing capture…");
-      var videoTrack = displayStream.getVideoTracks()[0];
-      if (videoTrack) { try { videoTrack.contentHint = "motion"; } catch (_) {} }
-      await new Promise(function (resolve) { setTimeout(function () {
+      // Capture the Three.js canvas itself. This excludes browser chrome, page UI,
+      // HUD overlays, touch controls, and the recording button on every platform.
+      sceneStream = canvas.captureStream(60);
+      var videoTrack = sceneStream.getVideoTracks()[0];
+      if (!videoTrack) throw new Error("Canvas did not provide a video track");
+      try { videoTrack.contentHint = "motion"; } catch (_) {}
+      // Allow several live render frames to pass before starting the encoder.
+      await new Promise(function (resolve) {
         requestAnimationFrame(function () { requestAnimationFrame(function () { requestAnimationFrame(resolve); }); });
-      }, 900); });
-      // 60 fps is the practical smooth-motion target. Higher targets often
-      // increase dropped frames and heat on mobile without improving capture.
-      var settings = videoTrack && videoTrack.getSettings ? videoTrack.getSettings() : {};
-      var pixels = (settings.width || innerWidth) * (settings.height || innerHeight);
+      });
+      var settings = videoTrack.getSettings ? videoTrack.getSettings() : {};
+      var pixels = (settings.width || canvas.width) * (settings.height || canvas.height);
       var bitrate = pixels >= 2560 * 1440 ? 22000000 : 18000000;
-      var mime = supportedMime(), opts = mime ? { mimeType: mime, videoBitsPerSecond: bitrate, videoKeyFrameIntervalDuration: 2000 } : { videoBitsPerSecond: bitrate };
-      chunks = []; finishing = false; recorder = new MediaRecorder(displayStream, opts);
+      var mime = supportedMime(), opts = mime ? { mimeType: mime, videoBitsPerSecond: bitrate } : { videoBitsPerSecond: bitrate };
+      chunks = []; finishing = false; recorder = new MediaRecorder(sceneStream, opts);
       recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
       recorder.onerror = function (e) { console.warn("Recording error", e); setNote("Recording error"); };
       recorder.onstop = function () {
         saveRecording();
-        if (displayStream) displayStream.getTracks().forEach(function (t) { t.stop(); });
-        displayStream = null; recorder = null; finishing = false;
+        if (sceneStream) sceneStream.getTracks().forEach(function (t) { t.stop(); });
+        sceneStream = null; recorder = null; finishing = false;
       };
-      displayStream.getVideoTracks()[0].addEventListener("ended", function () { if (recorder && recorder.state !== "inactive") stopRecording(); });
-      recorder.start(500); startedAt = Date.now(); recBtn.textContent = "■ STOP"; recBtn.classList.add("is-recording"); recBtn.setAttribute("aria-label", "Stop recording and save video"); setNote("00:00 · 60 FPS target");
-      ticker = setInterval(function () { if (recorder && recorder.state === "recording") setNote(elapsed() + " · 60 FPS target"); }, 1000);
+      videoTrack.addEventListener("ended", function () { if (recorder && recorder.state !== "inactive") stopRecording(); });
+      recorder.start(500); startedAt = Date.now(); recBtn.textContent = "■ STOP"; recBtn.classList.add("is-recording"); recBtn.setAttribute("aria-label", "Stop scene recording and save video"); setNote("00:00 · scene only · 60 FPS target");
+      ticker = setInterval(function () { if (recorder && recorder.state === "recording") setNote(elapsed() + " · scene only · 60 FPS"); }, 1000);
     } catch (err) {
-      if (displayStream) displayStream.getTracks().forEach(function (t) { t.stop(); });
-      displayStream = null; recorder = null; finishing = false;
-      if (err && err.name === "NotAllowedError") setNote("Capture cancelled");
-      else { setNote("Screen capture unavailable here"); console.warn("Screen capture unavailable", err); }
+      if (sceneStream) sceneStream.getTracks().forEach(function (t) { t.stop(); });
+      sceneStream = null; recorder = null; finishing = false;
+      setNote("Scene recording unavailable"); console.warn("Scene recording unavailable", err);
     } finally { recBtn.disabled = false; }
   });
 })();
-
 })();
 </script></body></html>
