@@ -2121,7 +2121,7 @@ function olFeet(ol,bq,w0,c0L,c0R){
 /* ================= DESERT GAME (uses the skate.cx rider rig) ================= */
 var E = new T.Euler(), Q = new T.Quaternion(), RIDE0 = null;
 var S = {mode:"ride",oT:-1,ol:null,cruiseT:0,wRide:0,phase:0,v:0,cb:0,chargeV:.3,strain:0,aero:0,roll:0,armRoll:0,yawOff:0,
- landT:0,landD:0,landAmp:0,landBlend:0,switchT:-1,switchDir:1,swAir:false,switchFlipped:false,slamAmt:0,slamPow:0,kickflip:false,kfStart:-1,fly:false,
+ landT:0,landD:0,landAmp:0,landBlend:0,switchT:-1,switchDir:1,swAir:false,launchTurn:0,turnG:0,switchFlipped:false,slamAmt:0,slamPow:0,kickflip:false,kfStart:-1,fly:false,
  boardLocal:null,drop:0,spin:0,relDip:0,olBX:-0.095,preT:OL.lift,airT:.55,popMul:1,dlZ:0,slopeY:0,idle:0,t:0,shk:0,rip:0,fr:null,armPrev:null,bClip:"bail",bT:0,s:0,
  pushing:false,crouch:false,charge:0,holdT:0,armed:false,spaceWas:false,ollieReq:0,relCharge:0,cbC:0,aeroOn:false,rcT:0,pkT:0,tuckBreak:0,slam:false,slamWas:false,slamArmed:false,slamPow:0,rcWas:false,goofy:false,big:false,tumblePitch:0,tumbleRate:0,shake:0,airTime:0,stopping:false};
 function mapOllie(rt, airDur) {
@@ -2266,10 +2266,13 @@ function myHead() {
       var hipU = st < 0.5
         ? sm(cl((st - 0.14) / 0.36, 0, 1))
         : sm(cl((1 - st - 0.14) / 0.36, 0, 1));
+      // Air switch: ONE continuous 180° in a single direction (no wind-up/unwind). Torso leads, hips and board follow; all land on 180° together.
+      var airE = function (x) { x = cl(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
+      if (S.swAir) { torsoU = airE(st / 0.86); hipU = airE((st - 0.08) / 0.92); }
       // Body twist ~150°
-      var maxYaw = PI * 0.82;
+      var maxYaw = S.swAir ? PI : PI * 0.82;
       // Wind in switchDir; after scale.z flips, invert local yaw so the world-space twist keeps going the same way.
-      var yawSign = S.switchDir * (S.switchFlipped ? -1 : 1);
+      var yawSign = S.switchDir * ((S.switchFlipped && !S.swAir) ? -1 : 1);   // air: stance only flips at the very end, so the sign never changes mid-spin
       var angT = yawSign * maxYaw * torsoU;
       var angH = yawSign * maxYaw * hipU;
       // Hips lag → legs follow the lower body
@@ -2282,6 +2285,7 @@ function myHead() {
       var d = Math.abs(st - 0.5) / (spinWin * 0.5);
       var u = d >= 1 ? 0 : (1 - d);
       var spinEnv = u * u * u * (u * (u * 6 - 15) + 10);
+      if (S.swAir) spinEnv = airE(st);                                           // board: same single smooth turn, 0 -> 180°
       switchBoardYaw = yawSign * PI * spinEnv;
       // Light load through the middle of the switch
       pelvis.position.y -= Math.sin(st * PI) * 0.05;
@@ -2785,8 +2789,17 @@ function switchStance() {
   if (S.switchT >= 0 || S.mode === "bail" || (S.mode !== "ride" && !air) || (air && flipBusy())) return;
   S.swAir = air;                                                                      // in the air: hold a board grab through the spin
   S.switchT = 0; S.switchFlipped = false;
-  S.switchDir = (S.goofy ? -1 : 1) * (air ? -1 : 1);                                  // ground: twist toward the opposite stance; air: counter-rotate (opposite way)
-  banner(air ? "SWITCH GRAB" : (S.goofy ? "SWITCH · REGULAR" : "SWITCH · GOOFY"));
+  if (air) {
+    // Air spin follows the steer held at the ollie / run-off: right = clockwise 180, left = counter-clockwise 180 (seen from above).
+    // Either way the 180 lands in the opposite stance. No steer at launch -> use the live steer, else clockwise.
+    var tn = S.launchTurn || (Math.abs(X) > .15 ? (X > 0 ? 1 : -1) : 1);
+    var AIR_CW = -1;                                                                  // local-yaw sign of a clockwise turn in regular stance; flip to +1 if the spin looks reversed
+    S.switchDir = (S.goofy ? -1 : 1) * (tn > 0 ? AIR_CW : -AIR_CW);                    // goofy rig is mirrored (scale.z = -1), so its local yaw is inverted
+    banner(tn > 0 ? "SWITCH GRAB · CW" : "SWITCH GRAB · CCW");
+  } else {
+    S.switchDir = S.goofy ? -1 : 1;                                                   // ground: twist toward the opposite stance
+    banner(S.goofy ? "SWITCH · REGULAR" : "SWITCH · GOOFY");
+  }
 }
 /* ---------- mobile controls: floating stick (push / flick-ollie) + Ollie / Switch / Auto ---------- */
 var lastFlick = 0, tSteer = 0, usingTouch = false, autoPush = true, stick = null, STICK_R = 54;
@@ -3338,7 +3351,10 @@ function sim(dt) {
   /* ====== skate.html input state machine: crouch/charge, ollie, kickflip, tuck/strain, slam, stance switch, fly ====== */
   var space = !!(KEY.Space || KEY.Mouse0), rc = !!KEY.Mouse2, pk = !!thr;
   if (grounded) S.airTime = 0; else S.airTime += dt;
+  if (grounded) S.turnG = X;                                              // remember the steer while on the ground, for the run-off
+  var flyWas = S.fly;
   S.fly = S.mode === "ride" && !grounded && S.airTime > .12;          // off a dune lip: airborne outside an ollie
+  if (S.fly && !flyWas) S.launchTurn = Math.abs(S.turnG) > .15 ? (S.turnG > 0 ? 1 : -1) : 0;   // steer held at run-off
   flowTrack(dt, thr, brk);
   var wasCrouch = S.crouch;
   if (space && !S.spaceWas) { S.holdT = 0; S.armed = true; }
@@ -3408,7 +3424,7 @@ function sim(dt) {
   // stance switch: torso leads, hips follow, board spins end-to-end; orientation commits at the midpoint
   if (S.switchT >= 0) {
     S.switchT += dt / (S.swAir ? (grounded ? .10 : .62) : .52);
-    if (!S.switchFlipped && S.switchT >= .5) { S.goofy = !S.goofy; S.switchFlipped = true; }
+    if (!S.swAir && !S.switchFlipped && S.switchT >= .5) { S.goofy = !S.goofy; S.switchFlipped = true; }   // air: flip at the end of the turn instead
     if (S.switchT >= 1) { if (!S.switchFlipped) { S.goofy = !S.goofy; S.switchFlipped = true; } S.switchT = -1; S.switchFlipped = false; S.swAir = false; }
   }
   /* board slide: hold S/down + A/D at speed. Board swings ~80 deg across the line of travel and scrubs speed. */
@@ -3459,6 +3475,7 @@ function sim(dt) {
   // ollie: launched by RELEASING the crouch (charge scales the pop); authored mocap timeline, physics supplies the real height
   if (S.mode === "ride" && S.ollieReq > 0 && grounded) {
     S.mode = "ollie"; S.oT = 0; popped = false; S.ollieReq = 0; S.pushing = false;
+    S.launchTurn = Math.abs(X) > .15 ? (X > 0 ? 1 : -1) : 0;   // steer held at ollie initiation: right = +1 (clockwise), left = -1 (counter-clockwise)
     var lc = cl(S.relCharge || 0, 0, 1), pm = Math.min(3.4, (1 + cl(sp/40, 0, .7)) * (1 + 1.12 * lc));
     S.popMul = pm; S.airT = .55*Math.sqrt(pm); S.preT = OL.lift/(1 + .55*cl((pm-1)/1.1, 0, 1)); APEX_Y = .55*pm; S.olBX = board.position.x;
     S.relDip = S.cb*(.14 + .16*S.chargeV);
