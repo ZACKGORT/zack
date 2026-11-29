@@ -3521,5 +3521,91 @@ setTheme(TH[th0] ? th0 : "graffiti");
 (function frame(now) { requestAnimationFrame(frame); var dt = Math.min((now - last)/1000, 1/30); last = now; if (dt <= 0) return; sim(dt); camUpdate(dt); hud(); if (BL.on) BL.render(); else renderer.render(scene, cam); })(last);
 window.__G = function () { return {pos:pos,vel:vel,S:S,pelvis:pelvis,head:head,legs:legs,arms:arms,boostB:boostB,grounded:grounded,X:X}; };
 
+
+/* ---------- full-viewport recording (desktop + mobile) ---------- */
+(function () {
+  var recBtn = document.createElement("button");
+  recBtn.id = "sxRecord"; recBtn.type = "button"; recBtn.textContent = "● REC";
+  recBtn.setAttribute("aria-label", "Record the entire scene");
+  var recNote = document.createElement("span"); recNote.id = "sxRecordNote"; recNote.setAttribute("role", "status"); recNote.setAttribute("aria-live", "polite");
+  var recWrap = document.createElement("div"); recWrap.id = "sxRecordWrap"; recWrap.appendChild(recBtn); recWrap.appendChild(recNote); document.body.appendChild(recWrap);
+  var recorder = null, displayStream = null, chunks = [], startedAt = 0, ticker = 0, finishing = false;
+  var style = document.createElement("style");
+  style.textContent = '#sxRecordWrap{position:fixed;z-index:20;left:10px;top:calc(10px + env(safe-area-inset-top,0px));display:flex;align-items:center;gap:8px;pointer-events:none;font:600 11px system-ui,sans-serif}#sxRecord{pointer-events:auto;appearance:none;border:1px solid rgba(255,255,255,.42);border-radius:999px;padding:8px 12px;background:rgba(12,12,18,.72);backdrop-filter:blur(8px);color:#fff;font:700 11px system-ui,sans-serif;letter-spacing:.08em;box-shadow:0 2px 10px rgba(0,0,0,.24);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}#sxRecord:focus-visible{outline:2px solid #fff;outline-offset:3px}#sxRecord.is-recording{background:#b51f32;border-color:#ff8290;animation:sxRecPulse 1.4s ease-in-out infinite}#sxRecordNote{color:#fff;text-shadow:0 1px 5px #000;font-size:10px;letter-spacing:.04em;white-space:nowrap}@keyframes sxRecPulse{50%{box-shadow:0 0 0 5px rgba(255,55,75,.18)}}';
+  document.head.appendChild(style);
+  function setNote(s) { recNote.textContent = s || ""; }
+  function elapsed() { var sec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000)); return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0"); }
+  function supportedMime() {
+    if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return "";
+    var types = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"];
+    for (var i = 0; i < types.length; i++) if (MediaRecorder.isTypeSupported(types[i])) return types[i];
+    return "";
+  }
+  function saveRecording() {
+    if (!chunks.length) { setNote("No video captured"); return; }
+    var type = (recorder && recorder.mimeType) || "video/webm";
+    var blob = new Blob(chunks, { type: type }); chunks = [];
+    if (!blob.size) { setNote("Recording was empty"); return; }
+    var ext = type.indexOf("mp4") !== -1 ? "mp4" : "webm";
+    var url = URL.createObjectURL(blob), a = document.createElement("a");
+    var stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    a.href = url; a.download = "skate-scene-" + stamp + "." + ext; a.style.display = "none";
+    document.body.appendChild(a); a.click(); a.remove();
+    setNote("Saved " + ext.toUpperCase() + " · " + elapsed());
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+  function stopRecording() {
+    if (finishing) return; finishing = true; clearInterval(ticker);
+    recBtn.textContent = "● REC"; recBtn.classList.remove("is-recording"); recBtn.setAttribute("aria-label", "Record the entire scene");
+    try { if (recorder && recorder.state !== "inactive") recorder.stop(); else { if (displayStream) displayStream.getTracks().forEach(function (t) { t.stop(); }); saveRecording(); } }
+    catch (e) { console.warn("Recording stop failed", e); setNote("Could not finish recording"); }
+  }
+  recBtn.addEventListener("click", async function () {
+    if (recorder && recorder.state === "recording") { stopRecording(); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia || !window.MediaRecorder) {
+      setNote("Screen recording isn't supported in this browser"); return;
+    }
+    recBtn.disabled = true; setNote("Choose this tab / screen…");
+    try {
+      // Display capture records the rendered browser surface, including the 3D canvas,
+      // HUD, theme selector, and touch controls—not just the WebGL canvas.
+      displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 60, max: 60 }, displaySurface: "browser" },
+        audio: false, preferCurrentTab: true, selfBrowserSurface: "include", surfaceSwitching: "exclude"
+      });
+      // Let the browser compositor and display-capture encoder settle before the
+      // first recorded frame. This avoids the common cold-start hitch/black frame.
+      setNote("Stabilizing capture…");
+      var videoTrack = displayStream.getVideoTracks()[0];
+      if (videoTrack) { try { videoTrack.contentHint = "motion"; } catch (_) {} }
+      await new Promise(function (resolve) { setTimeout(function () {
+        requestAnimationFrame(function () { requestAnimationFrame(function () { requestAnimationFrame(resolve); }); });
+      }, 900); });
+      // 60 fps is the practical smooth-motion target. Higher targets often
+      // increase dropped frames and heat on mobile without improving capture.
+      var settings = videoTrack && videoTrack.getSettings ? videoTrack.getSettings() : {};
+      var pixels = (settings.width || innerWidth) * (settings.height || innerHeight);
+      var bitrate = pixels >= 2560 * 1440 ? 22000000 : 18000000;
+      var mime = supportedMime(), opts = mime ? { mimeType: mime, videoBitsPerSecond: bitrate, videoKeyFrameIntervalDuration: 2000 } : { videoBitsPerSecond: bitrate };
+      chunks = []; finishing = false; recorder = new MediaRecorder(displayStream, opts);
+      recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      recorder.onerror = function (e) { console.warn("Recording error", e); setNote("Recording error"); };
+      recorder.onstop = function () {
+        saveRecording();
+        if (displayStream) displayStream.getTracks().forEach(function (t) { t.stop(); });
+        displayStream = null; recorder = null; finishing = false;
+      };
+      displayStream.getVideoTracks()[0].addEventListener("ended", function () { if (recorder && recorder.state !== "inactive") stopRecording(); });
+      recorder.start(500); startedAt = Date.now(); recBtn.textContent = "■ STOP"; recBtn.classList.add("is-recording"); recBtn.setAttribute("aria-label", "Stop recording and save video"); setNote("00:00 · 60 FPS target");
+      ticker = setInterval(function () { if (recorder && recorder.state === "recording") setNote(elapsed() + " · 60 FPS target"); }, 1000);
+    } catch (err) {
+      if (displayStream) displayStream.getTracks().forEach(function (t) { t.stop(); });
+      displayStream = null; recorder = null; finishing = false;
+      if (err && err.name === "NotAllowedError") setNote("Capture cancelled");
+      else { setNote("Screen capture unavailable here"); console.warn("Screen capture unavailable", err); }
+    } finally { recBtn.disabled = false; }
+  });
+})();
+
 })();
 </script></body></html>
