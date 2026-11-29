@@ -44,8 +44,8 @@ html,body{touch-action:none;overscroll-behavior:none}#spd,#help{pointer-events:n
 </style></head><body>
 <div id="hud"><button id="tg">Debug telemetry ▾</button><div id="bd"></div></div>
 <div id="spd"></div><div id="bn"></div>
-<div id="touch" aria-label="Mobile controls"><div id="stick" class="idle" aria-hidden="true"><span class="lb u">auto</span><span class="lb d">brake</span><span class="lb l">&#9664;</span><span class="lb r">&#9654;</span><i id="stickKnob"></i></div>
-<div id="acts"><button type="button" id="bAuto" aria-pressed="true" aria-label="Auto push on or off">Auto</button><button type="button" id="bTuck" data-k="Mouse2" aria-label="Tuck, hold for aero">Tuck<span class="hint">hold</span></button><button type="button" id="bSwitch" data-k="Switch" aria-label="Switch stance">Switch</button><button type="button" id="bJump" data-k="Space" aria-label="Ollie: hold to charge, release to launch">Jump<span class="hint">hold · release</span></button></div></div><div id="help">W/T/↑ push · A D/F H/←→ steer · S/G/Alt brake · hold Space crouch, release = ollie · tap Space mid-air = kickflip · hold Space in air = indy grab · hold S/↓ + A/D at speed = board slide · roll backward = auto revert · Q / C / Shift-tap switch stance (hold Shift = boost) · hold Space = camera push-in · E / right-click slam (after a charged ollie) · hold W or right-click tuck · Shift boost · B bail · R reset</div>
+<div id="touch" aria-label="Mobile controls"><div id="stick" class="idle" aria-hidden="true"><span class="lb u">push</span><span class="lb d">brake</span><span class="lb l">&#9664;</span><span class="lb r">&#9654;</span><i id="stickKnob"></i></div>
+<div id="acts"><button type="button" id="bAuto" aria-pressed="true" aria-label="Auto push on or off">Auto</button><button type="button" id="bTuck" data-k="Space" aria-label="Ollie: hold to charge, release to launch">Ollie<span class="hint">hold · release</span></button><button type="button" id="bSwitch" data-k="Switch" aria-label="Switch stance">Switch</button><button type="button" id="bJump" data-k="Space" aria-label="Ollie: hold to charge, release to launch">Jump<span class="hint">hold · release</span></button></div></div><div id="help">W/T/↑ push · A D/F H/←→ steer · S/G/Alt brake · hold Space crouch, release = ollie · tap Space mid-air = kickflip · hold Space in air = indy grab · hold S/↓ + A/D at speed = board slide · roll backward = auto revert · Q / C / Shift-tap switch stance (hold Shift = boost) · hold Space = camera push-in · E / right-click slam (after a charged ollie) · hold W or right-click tuck · Shift boost · B bail · R reset</div>
 <script>
 console.warn('Scripts "build/three.js" and "build/three.min.js" are deprecated with r150+, and will be removed with r160. Please use ES Modules or alternatives: https://threejs.org/docs/index.html#manual/en/introduction/Installation'),
 /**
@@ -2477,6 +2477,18 @@ function myHead() {
           var kb = 1 - sm(Math.min(1, (S.oT || 0) / 0.2));
           if (kb > 0.001) { wT.lerp(ab.w, kb); eT.lerp(ab.e, kb); }
         }
+        // Sustained airborne tuck naturally opens the arms into a balance pose.
+        // The response comes in gradually after the tucked flight phase begins,
+        // then eases away before touchdown so the grounded mocap pose is restored.
+        var airBalanceIn = sm(cl((ol.t - 0.46) / 0.16, 0, 1));
+        var airBalanceOut = 1 - sm(cl((ol.t - 0.78) / 0.13, 0, 1));
+        var airBalance = airBalanceIn * airBalanceOut * (1 - sm(S.grabAmt));
+        if (airBalance > 0.001) {
+          var balanceW = Sh.clone().add(new V(side * 0.43, 0.12, 0.025));
+          var balanceE = Sh.clone().add(new V(side * 0.25, 0.10, -0.075));
+          wT.lerp(balanceW, airBalance);
+          eT.lerp(balanceE, airBalance);
+        }
       } else if (aw > 0.01) {
         // Aero tuck: both hands rest on the small of the back, elbows flared out behind.
         var hb = rig.worldToLocal(spine.localToWorld(new V(side * 0.06, 0.03, -0.17)));
@@ -2634,7 +2646,7 @@ var PFX = {   // per-theme behaviour. glow = grains go to the additive system
   snow:     { c1:[.98,1,1],    c2:[.78,.88,1],   gk:.3,  drag:1.2, bounce:0,  gs:.12,  bil:1.2,bilA:.3,  bilC:[1,1,1],    bilG:3.5, up:1.6, kick:.8, sparkle:1 },
   graffiti: { c1:[.36,.34,.32],c2:[.55,.5,.44],  gk:1,   drag:.5,  bounce:.3, gs:.06,  bil:.7, bilA:.14, bilC:[.6,.6,.6], bilG:2.5, up:.8,  kick:1, spark:1 },
   night:    { c1:[.15,.85,1],  c2:[.6,.5,1],     gk:.15, drag:.6,  bounce:0,  gs:.11,  bil:1,  bilA:.1,  bilC:[.2,.8,1],  bilG:3,   up:.9,  kick:1, glow:1, spark:1, sc:[.75,.4,1] } };
-var TRK = { sand:[0,0x6f4a22,0xf0cf94,80], snow:[1,0x8497b5,0xffffff,50], graffiti:[2,0x040404,0x000000,140], night:[3,0x000000,0x35d8ff,7] };
+var TRK = { sand:[0,0x6f4a22,0xf0cf94,80], snow:[1,0x8497b5,0xffffff,50], graffiti:[2,0x040404,0x000000,140], night:[3,0x06243b,0x42dfff,6] };
 var FX = (function () {
   function mkPS(N, add) {
     var P = new Float32Array(N*3), V = new Float32Array(N*3), C = new Float32Array(N*3), AS = new Float32Array(N), AA = new Float32Array(N), AK = new Float32Array(N),
@@ -2673,7 +2685,7 @@ var FX = (function () {
       + "if(uMode<.5){ float g=1.-smoothstep(0.,.6,au), b=smoothstep(.45,.75,au)*(1.-smoothstep(.8,1.,au)); col=mix(uLight,uDark,g); a=(g*.7+b*.5)*I; }"      // sand: groove + raised berm
       + "else if(uMode<1.5){ float g=1.-smoothstep(0.,.7,au), b=smoothstep(.55,.85,au)*(1.-smoothstep(.85,1.,au)); col=mix(uLight,uDark,g); a=(g*.8+b*.35)*I; }"  // snow: deep cut + soft rim
       + "else if(uMode<2.5){ float st=.55+.45*sin(vT.x*22.+h(floor(vW.xz*3.))*6.), gap=step(.18,h(floor(vW.xz*2.5))+I*.35); col=uDark; a=(1.-smoothstep(.65,1.,au))*st*gap*I; }"   // asphalt: broken rubber skid
-      + "else { float g=pow(1.-au,1.6); col=uLight*(1.+g); a=g*I; } gl_FragColor=vec4(col,a*f); }" });
+      + "else { float edge=1.-smoothstep(.08,1.,au); float core=pow(edge,1.35); col=mix(uDark,uLight,core); a=edge*.58*I; } gl_FragColor=vec4(col,a*f); }" });
   var trk = new T.Mesh(tg2, tm); trk.frustumCulled = false; trk.renderOrder = 1; scene.add(trk);
   function addQuad(hw, I) {
     var sp2 = Math.hypot(vel.x, vel.z) || 1, rx = vel.z/sp2, rz = -vel.x/sp2, x = pos.x, z = pos.z;
@@ -2686,7 +2698,7 @@ var FX = (function () {
   }
   return {
     theme: function (k) { cur = PFX[k] || PFX.sand; var r = TRK[k] || TRK.sand; tu.uMode.value = r[0]; tu.uDark.value.set(r[1]); tu.uLight.value.set(r[2]); tu.uLife.value = r[3];
-      tm.blending = r[0] === 3 ? 2 : 1; tm.needsUpdate = true; },
+      tm.blending = 1; tm.needsUpdate = true; },
     update: function (dt, grounded, sp, boostOn) {
       tt += dt; soft.u.uTime.value = glow.u.uTime.value = tu.uTime.value = tt;
       var sc = renderer.domElement.height / (2*Math.tan(cam.fov*Math.PI/360)); soft.u.uScale.value = glow.u.uScale.value = sc;
@@ -2705,7 +2717,7 @@ var FX = (function () {
           glow.spawn(e3[0], gy + .1, e3[1], vel.x*.2 + px*s*(3 + Math.random()*7), 2 + Math.random()*4, vel.z*.2 + pz*s*(3 + Math.random()*7), .25 + Math.random()*.3, .07, 0, 1, 2, (P.sc || [1, .55 + Math.random()*.3, .2]), .6, .1, .3, gy); }
         while (ek >= 1) { ek--; if (!P.sparkle) continue; var e4 = edge();   // snow glints
           glow.spawn(e4[0], gy + .2 + Math.random()*.8, e4[1], vel.x*.1 + px*s*Math.random()*3, 1 + Math.random()*3, vel.z*.1 + pz*s*Math.random()*3, .6 + Math.random()*.6, .09, 0, 1, 3, [.9, .97, 1], .2, .5, 0, gy); }
-        var step = FXK.trackStep; if (!last || Math.hypot(pos.x - last.x, pos.z - last.z) > step) addQuad(.14 + .28*S.slide + .1*rollN, Math.min(1, .28 + .75*S.slide + .4*rollN*Math.min(1, sp/25)));
+        var step = cur === PFX.night ? .22 : FXK.trackStep; if (!last || Math.hypot(pos.x - last.x, pos.z - last.z) > step) addQuad(.14 + .28*S.slide + .1*rollN, Math.min(1, .28 + .75*S.slide + .4*rollN*Math.min(1, sp/25)));
       } else if (!grounded) last = null;
       soft.update(dt); glow.update(dt);
     } };
@@ -2763,19 +2775,19 @@ function switchStance() {
   S.switchT = 0; S.switchFlipped = false; S.switchDir = S.goofy ? -1 : 1;           // twist toward the opposite stance
   banner(S.goofy ? "SWITCH · REGULAR" : "SWITCH · GOOFY");
 }
-/* ---------- mobile controls (ported from skate.html): floating stick + Jump / Tuck / Switch / Auto ---------- */
+/* ---------- mobile controls: floating stick (push / flick-ollie) + Ollie / Switch / Auto ---------- */
 var lastFlick = 0, tSteer = 0, usingTouch = false, autoPush = true, stick = null, STICK_R = 54;
 try { if (localStorage.getItem("wraith-autopush") === "0") autoPush = false; } catch (_) {}
 function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {} }
 var stickEl = document.getElementById("stick"), knobEl = document.getElementById("stickKnob"), autoBtn = document.getElementById("bAuto"), upLb = stickEl.querySelector(".lb.u");
-function syncAuto() { autoBtn.setAttribute("aria-pressed", autoPush ? "true" : "false"); upLb.textContent = "jump"; }
+function syncAuto() { autoBtn.setAttribute("aria-pressed", autoPush ? "true" : "false"); upLb.textContent = "push"; }
 syncAuto();
 autoBtn.addEventListener("pointerdown", function (e) { e.preventDefault(); e.stopPropagation(); autoPush = !autoPush; syncAuto(); buzz(8);
   try { localStorage.setItem("wraith-autopush", autoPush ? "1" : "0"); } catch (_) {} });
 function applyStick() {
   var x = stick ? stick.x : 0, y = stick ? stick.y : 0, dz = .14, ax = Math.abs(x);
   tSteer = ax < dz ? 0 : Math.pow((ax - dz) / (1 - dz), 1.15) * (x > 0 ? 1 : -1);      // +x = right, same sign as raw
-  KEY.KeyW = (y < -.4 && performance.now() - lastFlick > 450) ? 1 : 0; KEY.KeyS = y > .4 ? 1 : 0;                                 // up = push, down = brake (+ steer at speed = board slide)
+  KEY.KeyW = (y < -.4 && performance.now() - lastFlick > 450) ? 1 : 0; KEY.KeyS = y > .4 ? 1 : 0;                                 // hold up = push, upward flick = ollie, down = brake (+ steer at speed = board slide)
 }
 function tapSpace() { KEY.Space = 1; buzz(12); setTimeout(function () { if (!(stick && stick.lp)) KEY.Space = 0; }, 110); }     // flick: tap = ollie on ground, kickflip in air
 function lpArm() { if (!stick) return; clearTimeout(stick.lpT); stick.lpT = setTimeout(function () {                         // long press (thumb parked near centre): hold = power ollie charge / indy grab
@@ -3481,7 +3493,7 @@ var TH = {   // cape = [base, dust, edge, sss, emissive, emissiveIntensity]; pal
   snow: { name: "Snow", g: "snow", ca: 0xf6f9ff, cb: 0xc9d8ea, A: [.86,.9,.95], B: [.72,.82,.92], C: [.45,.62,.82], sg: .15, star: 0, fog: [0xdce6f0, 70, 380], hemi: [0xeaf2ff, 0xc6d4e6, 1.5], sun: [0xfff4e0, 2.2], light: 0xffffff, glow: .3, dust: 0xffffff, bem: .28, bl: 0, bloom: 0,
     pal: [[22,22,26],[14,14,16],[30,30,34],[16,16,18],[40,44,44]], cape: [0x101012, 0x1c1c22, 0x050506, 0x6a7a9a, 0x000000, 0] },
   night: { name: "Night", g: "gn", A: [.09,.04,.2], B: [.05,.02,.12], C: [.01,0,.06], sg: .2, star: 1.8, fog: [0x0a0618, 40, 260], hemi: [0x5a46c8, 0x0a0620, .6], sun: [0x9a7cff, .95], light: 0xffffff, glow: .9, dust: 0x6ae6ff, bem: 1.2, bl: 28, bloom: 1,
-    pal: [[26,31,77],[12,14,36],[58,215,255],[20,24,50],[58,215,255]], cape: [0x0a2a44, 0x0b3d63, 0x00131f, 0x3adfff, 0x1ad0ff, 1.6] } };
+    pal: [[26,31,77],[12,14,36],[58,215,255],[20,24,50],[58,215,255]], cape: [0x123b58, 0x17658a, 0x1686a8, 0x3adfff, 0x1ad0ff, 1.6] } };
 var hudT = document.createElement("div"); hudT.id = "themes"; hudT.setAttribute("role", "group"); hudT.setAttribute("aria-label", "Theme");
 Object.keys(TH).forEach(function (k) { var b = document.createElement("button"); b.type = "button"; b.textContent = TH[k].name; b.dataset.t = k; b.onclick = function () { setTheme(k); }; hudT.appendChild(b); });
 document.body.appendChild(hudT);
