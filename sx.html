@@ -3530,6 +3530,24 @@ window.__G = function () { return {pos:pos,vel:vel,S:S,pelvis:pelvis,head:head,l
   var recNote = document.createElement("span"); recNote.id = "sxRecordNote"; recNote.setAttribute("role", "status"); recNote.setAttribute("aria-live", "polite");
   var recWrap = document.createElement("div"); recWrap.id = "sxRecordWrap"; recWrap.appendChild(recBtn); recWrap.appendChild(recNote); document.body.appendChild(recWrap);
   var recorder = null, sceneStream = null, chunks = [], startedAt = 0, ticker = 0, finishing = false;
+  var normalPixelRatio = renderer.getPixelRatio ? renderer.getPixelRatio() : (window.devicePixelRatio || 1);
+  var recordingQualityActive = false;
+  function setRecordingQuality(on) {
+    if (!renderer || !renderer.setPixelRatio || !renderer.setSize) return;
+    if (on && !recordingQualityActive) {
+      normalPixelRatio = renderer.getPixelRatio ? renderer.getPixelRatio() : normalPixelRatio;
+      // Keep capture to a practical 1080p ceiling and avoid full device-pixel
+      // rendering while the video encoder is working.
+      var captureRatio = Math.min(normalPixelRatio, 1.25, 1920 / Math.max(1, innerWidth), 1080 / Math.max(1, innerHeight));
+      renderer.setPixelRatio(Math.max(.5, captureRatio));
+      renderer.setSize(innerWidth, innerHeight, false);
+      recordingQualityActive = true;
+    } else if (!on && recordingQualityActive) {
+      renderer.setPixelRatio(normalPixelRatio);
+      renderer.setSize(innerWidth, innerHeight, false);
+      recordingQualityActive = false;
+    }
+  }
   var style = document.createElement("style");
   style.textContent = '#sxRecordWrap{position:fixed;z-index:20;left:10px;top:calc(10px + env(safe-area-inset-top,0px));display:flex;align-items:center;gap:8px;pointer-events:none;font:600 11px system-ui,sans-serif}#sxRecord{pointer-events:auto;appearance:none;border:1px solid rgba(255,255,255,.42);border-radius:999px;padding:8px 12px;background:rgba(12,12,18,.72);backdrop-filter:blur(8px);color:#fff;font:700 11px system-ui,sans-serif;letter-spacing:.08em;box-shadow:0 2px 10px rgba(0,0,0,.24);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}#sxRecord:focus-visible{outline:2px solid #fff;outline-offset:3px}#sxRecord.is-recording{background:#b51f32;border-color:#ff8290;animation:sxRecPulse 1.4s ease-in-out infinite}#sxRecordNote{color:#fff;text-shadow:0 1px 5px #000;font-size:10px;letter-spacing:.04em;white-space:nowrap}@keyframes sxRecPulse{50%{box-shadow:0 0 0 5px rgba(255,55,75,.18)}}';
   document.head.appendChild(style);
@@ -3570,7 +3588,10 @@ window.__G = function () { return {pos:pos,vel:vel,S:S,pelvis:pelvis,head:head,l
     try {
       // Capture the Three.js canvas itself. This excludes browser chrome, page UI,
       // HUD overlays, touch controls, and the recording button on every platform.
-      sceneStream = canvas.captureStream(60);
+      // Reduce GPU and encoder load before opening the stream. Night bloom and
+      // high-DPI mobile canvases are particularly expensive at native resolution.
+      setRecordingQuality(true);
+      sceneStream = canvas.captureStream(30);
       var videoTrack = sceneStream.getVideoTracks()[0];
       if (!videoTrack) throw new Error("Canvas did not provide a video track");
       try { videoTrack.contentHint = "motion"; } catch (_) {}
@@ -3580,7 +3601,8 @@ window.__G = function () { return {pos:pos,vel:vel,S:S,pelvis:pelvis,head:head,l
       });
       var settings = videoTrack.getSettings ? videoTrack.getSettings() : {};
       var pixels = (settings.width || canvas.width) * (settings.height || canvas.height);
-      var bitrate = pixels >= 2560 * 1440 ? 22000000 : 18000000;
+      // Stable 30 FPS at a sane bitrate is preferable to a choppy 60 FPS encode.
+      var bitrate = pixels >= 1920 * 1080 ? 12000000 : 8000000;
       var mime = supportedMime(), opts = mime ? { mimeType: mime, videoBitsPerSecond: bitrate } : { videoBitsPerSecond: bitrate };
       chunks = []; finishing = false; recorder = new MediaRecorder(sceneStream, opts);
       recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
@@ -3589,13 +3611,15 @@ window.__G = function () { return {pos:pos,vel:vel,S:S,pelvis:pelvis,head:head,l
         saveRecording();
         if (sceneStream) sceneStream.getTracks().forEach(function (t) { t.stop(); });
         sceneStream = null; recorder = null; finishing = false;
+        setRecordingQuality(false);
       };
       videoTrack.addEventListener("ended", function () { if (recorder && recorder.state !== "inactive") stopRecording(); });
-      recorder.start(500); startedAt = Date.now(); recBtn.textContent = "■ STOP"; recBtn.classList.add("is-recording"); recBtn.setAttribute("aria-label", "Stop scene recording and save video"); setNote("00:00 · scene only · 60 FPS target");
-      ticker = setInterval(function () { if (recorder && recorder.state === "recording") setNote(elapsed() + " · scene only · 60 FPS"); }, 1000);
+      recorder.start(1000); startedAt = Date.now(); recBtn.textContent = "■ STOP"; recBtn.classList.add("is-recording"); recBtn.setAttribute("aria-label", "Stop scene recording and save video"); setNote("00:00 · scene only · smooth 30 FPS");
+      ticker = setInterval(function () { if (recorder && recorder.state === "recording") setNote(elapsed() + " · scene only · 30 FPS"); }, 1000);
     } catch (err) {
       if (sceneStream) sceneStream.getTracks().forEach(function (t) { t.stop(); });
       sceneStream = null; recorder = null; finishing = false;
+      setRecordingQuality(false);
       setNote("Scene recording unavailable"); console.warn("Scene recording unavailable", err);
     } finally { recBtn.disabled = false; }
   });
