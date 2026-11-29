@@ -21,7 +21,7 @@ html,body{touch-action:none;overscroll-behavior:none}#spd,#help{pointer-events:n
 #touch{display:none;position:fixed;inset:0;z-index:3;pointer-events:none;--j:104px;--t:76px;--s:60px;--sb:128px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #stick{position:absolute;left:0;top:0;width:var(--sb);height:var(--sb);margin:calc(var(--sb)/-2) 0 0 calc(var(--sb)/-2);border:2px solid var(--fg);border-radius:50%;background:var(--panel);backdrop-filter:blur(6px);opacity:.5;transition:opacity .15s;will-change:transform}
 #stick.idle{left:calc(50% - var(--sb)/2);top:auto;bottom:calc(26px + env(safe-area-inset-bottom,0px));margin:0;transform:none;opacity:.85}
-#stick.on{opacity:1}
+#stick.on{opacity:1;transition:opacity .08s linear}
 #stick .lb{position:absolute;font-size:9px;letter-spacing:.14em;font-weight:600;text-transform:uppercase;color:var(--fg);opacity:.7}
 #stick .lb.u{left:50%;top:7px;transform:translateX(-50%)}#stick .lb.d{left:50%;bottom:7px;transform:translateX(-50%)}
 #stick .lb.l{left:9px;top:50%;transform:translateY(-50%)}#stick .lb.r{right:9px;top:50%;transform:translateY(-50%)}
@@ -2816,8 +2816,10 @@ function stickUpdate(e) {
   var dx = e.clientX - stick.ox, dy = e.clientY - stick.oy, d = Math.hypot(dx, dy);
   if (d > STICK_R) { var k = (d - STICK_R) / d; stick.ox += dx*k; stick.oy += dy*k; dx = e.clientX - stick.ox; dy = e.clientY - stick.oy;     // base follows the thumb
     stickEl.style.transform = "translate(" + stick.ox + "px," + stick.oy + "px)"; }
-  stick.x = dx / STICK_R; stick.y = dy / STICK_R; knobEl.style.transform = "translate(" + dx + "px," + dy + "px)"; applyStick(); }
-function stopStick() { if (stick) { clearTimeout(stick.lpT); if (stick.lp) KEY.Space = 0; } stick = null; tSteer = 0; KEY.KeyW = 0; KEY.KeyS = 0; stickEl.classList.remove("on"); stickEl.classList.add("idle"); stickEl.style.transform = knobEl.style.transform = ""; }
+  stick.x = dx / STICK_R; stick.y = dy / STICK_R; knobEl.style.transform = "translate(" + dx + "px," + dy + "px)";
+  // fade the stick as it is pushed up, so it does not cover the scene ahead of the skater
+  stickEl.style.opacity = (1 - .85 * Math.max(0, Math.min(1, -stick.y))).toFixed(2); applyStick(); }
+function stopStick() { if (stick) { clearTimeout(stick.lpT); if (stick.lp) KEY.Space = 0; } stick = null; tSteer = 0; KEY.KeyW = 0; KEY.KeyS = 0; stickEl.classList.remove("on"); stickEl.classList.add("idle"); stickEl.style.transform = knobEl.style.transform = ""; stickEl.style.opacity = ""; }
 renderer.domElement.style.touchAction = "none";
 addEventListener("pointerdown", function (e) { if (e.pointerType !== "mouse") usingTouch = true; }, true);
 addEventListener("keydown", function () { usingTouch = false; }, true);
