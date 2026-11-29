@@ -2792,10 +2792,15 @@ function applyStick() {
 function tapSpace() { KEY.Space = 1; buzz(12); setTimeout(function () { if (!(stick && stick.lp)) KEY.Space = 0; }, 110); }     // flick: tap = ollie on ground, kickflip in air
 function lpArm() { if (!stick) return; clearTimeout(stick.lpT); stick.lpT = setTimeout(function () {                         // long press (thumb parked near centre): hold = power ollie charge / indy grab
   if (stick && !stick.lp && Math.hypot(stick.x, stick.y) < .3) { stick.lp = true; KEY.Space = 1; buzz(16); } }, 260); }
-function flickCheck(e) { var n = performance.now(), h = stick.hist; h.push({ t: n, y: e.clientY }); while (h.length && n - h[0].t > 150) h.shift();
-  if (!stick.lp && n - lastFlick > 240 && h[0].y - e.clientY > 36) { lastFlick = n; stick.hist = []; tapSpace(); }
+function flickCheck(e) { var n = performance.now(), h = stick.hist; h.push({ t: n, x: e.clientX, y: e.clientY }); while (h.length && n - h[0].t > 135) h.shift();
+  // Ollie is a deliberate, mostly vertical upward snap — diagonal/horizontal slalom
+  // movements should remain steering input, not accidentally trigger a pop.
+  if (!stick.lp && h.length > 1 && n - lastFlick > 320) {
+    var up = h[0].y - e.clientY, sideways = Math.abs(e.clientX - h[0].x);
+    if (up > 82 && sideways < up * .55) { lastFlick = n; stick.hist = []; tapSpace(); }
+  }
   if (Math.hypot(stick.x, stick.y) > .3) clearTimeout(stick.lpT); else if (!stick.lp) lpArm(); }
-function stickStart(e) { stick = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0, hist: [], lp: false, lpT: 0 }; lpArm();
+function stickStart(e) { stick = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0, hist: [{ t: performance.now(), x: e.clientX, y: e.clientY }], lp: false, lpT: 0 }; lpArm();
   stickEl.classList.remove("idle"); stickEl.classList.add("on"); stickEl.style.transform = "translate(" + stick.ox + "px," + stick.oy + "px)"; buzz(6); stickUpdate(e); }
 function stickUpdate(e) {
   flickCheck(e);
