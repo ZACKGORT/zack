@@ -2618,6 +2618,91 @@ var pts = new T.Points(pg, new T.PointsMaterial({color:0xf2cf91, size:.55, trans
 var NR = 48, rg = new T.BufferGeometry(), rp = new Float32Array(NR*6), ri = [], trail = [], tAcc = 0; rg.setAttribute("position", new T.BufferAttribute(rp, 3));
 for (var q = 0; q < NR-1; q++) ri.push(2*q, 2*q+1, 2*q+2, 2*q+1, 2*q+3, 2*q+2); rg.setIndex(ri);
 var rib = new T.Mesh(rg, new T.MeshBasicMaterial({color:0xfff0d0, transparent:true, opacity:.4, side:2, depthWrite:false})); rib.frustumCulled = false; scene.add(rib);
+
+/* ---------- FX2: particulate spray + persistent tracks (tune in PFX / FXK) ---------- */
+var FXK = { grain: 900, billow: 55, spark: 110, sparkle: 45, trackStep: .35 };
+var PFX = {   // per-theme behaviour. glow = grains go to the additive system
+  sand:     { c1:[.95,.8,.55], c2:[.78,.58,.32], gk:1,   drag:.35, bounce:.4, gs:.075, bil:.9, bilA:.2,  bilC:[.9,.74,.5], bilG:3,   up:1,   kick:1 },
+  snow:     { c1:[.98,1,1],    c2:[.78,.88,1],   gk:.3,  drag:1.2, bounce:0,  gs:.12,  bil:1.2,bilA:.3,  bilC:[1,1,1],    bilG:3.5, up:1.6, kick:.8, sparkle:1 },
+  graffiti: { c1:[.36,.34,.32],c2:[.55,.5,.44],  gk:1,   drag:.5,  bounce:.3, gs:.06,  bil:.7, bilA:.14, bilC:[.6,.6,.6], bilG:2.5, up:.8,  kick:1, spark:1 },
+  night:    { c1:[.15,.85,1],  c2:[.6,.5,1],     gk:.15, drag:.6,  bounce:0,  gs:.11,  bil:1,  bilA:.1,  bilC:[.2,.8,1],  bilG:3,   up:.9,  kick:1, glow:1 } };
+var TRK = { sand:[0,0x6f4a22,0xf0cf94,80], snow:[1,0x8497b5,0xffffff,50], graffiti:[2,0x040404,0x000000,140], night:[3,0x000000,0x35d8ff,7] };
+var FX = (function () {
+  function mkPS(N, add) {
+    var P = new Float32Array(N*3), V = new Float32Array(N*3), C = new Float32Array(N*3), AS = new Float32Array(N), AA = new Float32Array(N), AK = new Float32Array(N),
+        L = new Float32Array(N), A = new Float32Array(N), S0 = new Float32Array(N), GR = new Float32Array(N), GK = new Float32Array(N), DR = new Float32Array(N),
+        BO = new Float32Array(N), G0 = new Float32Array(N), A0 = new Float32Array(N), I = 0, g = new T.BufferGeometry();
+    g.setAttribute("position", new T.BufferAttribute(P, 3)); g.setAttribute("aC", new T.BufferAttribute(C, 3)); g.setAttribute("aS", new T.BufferAttribute(AS, 1));
+    g.setAttribute("aA", new T.BufferAttribute(AA, 1)); g.setAttribute("aK", new T.BufferAttribute(AK, 1));
+    var u = { uScale: { value: 600 }, uTime: { value: 0 } };
+    var m = new T.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, blending: add ? 2 : 1,
+      vertexShader: "attribute vec3 aC; attribute float aS,aA,aK; uniform float uScale; varying vec3 vC; varying float vA,vK; void main(){ vC=aC; vA=aA; vK=aK; vec4 mv=modelViewMatrix*vec4(position,1.); gl_Position=projectionMatrix*mv; gl_PointSize=min(aS*uScale/max(-mv.z,.1),180.); }",
+      fragmentShader: "uniform float uTime; varying vec3 vC; varying float vA,vK; void main(){ float d=length(gl_PointCoord-.5)*2.; if(d>1.) discard; float k=floor(vK), r=fract(vK)*1.01; float a; if(k<.5) a=1.-smoothstep(.55,1.,d); else if(k<1.5) a=pow(1.-d,1.5); else a=pow(1.-d,2.5); if(k>2.5) a*=.2+.8*pow(max(0.,sin(uTime*14.+r*60.)),3.); gl_FragColor=vec4(vC,a*vA); }" });
+    var o = new T.Points(g, m); o.frustumCulled = false; o.renderOrder = add ? 3 : 2; scene.add(o);
+    return { o: o, u: u,
+      spawn: function (x,y,z,vx,vy,vz,life,size,grow,alpha,kind,c,gk,drag,bounce,g0) {
+        var i = I++ % N, k = i*3; P[k]=x; P[k+1]=y; P[k+2]=z; V[k]=vx; V[k+1]=vy; V[k+2]=vz; C[k]=c[0]; C[k+1]=c[1]; C[k+2]=c[2];
+        L[i]=life; A[i]=0; S0[i]=size; GR[i]=grow; A0[i]=alpha; AK[i]=kind + Math.random()*.99; GK[i]=gk; DR[i]=drag; BO[i]=bounce; G0[i]=g0; AA[i]=0; AS[i]=size; },
+      update: function (dt) {
+        for (var i = 0; i < N; i++) { if (L[i] <= 0) continue; var a = (A[i] += dt); if (a >= L[i]) { L[i] = 0; AA[i] = 0; AS[i] = 0; continue; }
+          var t = a / L[i], k = i*3, dm = Math.max(0, 1 - DR[i]*dt);
+          V[k+1] = (V[k+1] - 9.8*GK[i]*dt) * dm; V[k] *= dm; V[k+2] *= dm; P[k] += V[k]*dt; P[k+1] += V[k+1]*dt; P[k+2] += V[k+2]*dt;
+          if (P[k+1] < G0[i] + .02) { P[k+1] = G0[i] + .02;
+            if (BO[i] > .04 && V[k+1] < -1) { V[k+1] = -V[k+1]*BO[i]; V[k] *= .75; V[k+2] *= .75; BO[i] *= .55; }   // saltation: bounce, lose energy, settle
+            else { V[k+1] = 0; V[k] *= Math.max(0, 1 - 6*dt); V[k+2] *= Math.max(0, 1 - 6*dt); } }
+          AA[i] = A0[i] * Math.min(1, a/.05) * Math.pow(1 - t, 1.4); AS[i] = S0[i] * (1 + GR[i]*t); }
+        var at = g.attributes; at.position.needsUpdate = at.aC.needsUpdate = at.aS.needsUpdate = at.aA.needsUpdate = at.aK.needsUpdate = true; } };
+  }
+  var soft = mkPS(5000, false), glow = mkPS(2500, true), cur = PFX.sand, eg = 0, eb = 0, es = 0, ek = 0, tt = 0;
+  /* persistent tracks: ring buffer of ground-draped quads, shaded per theme */
+  var TN = 900, tP = new Float32Array(TN*12), tX = new Float32Array(TN*12), tI = [], tq = 0, last = null;
+  for (var q = 0; q < TN; q++) tI.push(q*4, q*4+1, q*4+2, q*4+1, q*4+3, q*4+2);
+  var tg2 = new T.BufferGeometry(); tg2.setAttribute("position", new T.BufferAttribute(tP, 3)); tg2.setAttribute("aT", new T.BufferAttribute(tX, 3)); tg2.setIndex(tI);
+  var tu = { uTime: { value: 0 }, uLife: { value: 80 }, uMode: { value: 0 }, uDark: { value: new T.Color() }, uLight: { value: new T.Color() } };
+  var tm = new T.ShaderMaterial({ uniforms: tu, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: 2,
+    vertexShader: "attribute vec3 aT; varying vec3 vT,vW; void main(){ vT=aT; vW=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }",
+    fragmentShader: "uniform float uTime,uLife,uMode; uniform vec3 uDark,uLight; varying vec3 vT,vW; float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);} void main(){ float au=abs(vT.x); float f=1.-smoothstep(.55,1.,(uTime-vT.y)/uLife); f*=1.-smoothstep(120.,220.,length(vW-cameraPosition)); float I=vT.z, a; vec3 col; "
+      + "if(uMode<.5){ float g=1.-smoothstep(0.,.6,au), b=smoothstep(.45,.75,au)*(1.-smoothstep(.8,1.,au)); col=mix(uLight,uDark,g); a=(g*.7+b*.5)*I; }"      // sand: groove + raised berm
+      + "else if(uMode<1.5){ float g=1.-smoothstep(0.,.7,au), b=smoothstep(.55,.85,au)*(1.-smoothstep(.85,1.,au)); col=mix(uLight,uDark,g); a=(g*.8+b*.35)*I; }"  // snow: deep cut + soft rim
+      + "else if(uMode<2.5){ float st=.55+.45*sin(vT.x*22.+h(floor(vW.xz*3.))*6.), gap=step(.18,h(floor(vW.xz*2.5))+I*.35); col=uDark; a=(1.-smoothstep(.65,1.,au))*st*gap*I; }"   // asphalt: broken rubber skid
+      + "else { float g=pow(1.-au,1.6); col=uLight*(1.+g); a=g*I; } gl_FragColor=vec4(col,a*f); }" });
+  var trk = new T.Mesh(tg2, tm); trk.frustumCulled = false; trk.renderOrder = 1; scene.add(trk);
+  function addQuad(hw, I) {
+    var sp2 = Math.hypot(vel.x, vel.z) || 1, rx = vel.z/sp2, rz = -vel.x/sp2, x = pos.x, z = pos.z;
+    var lx = x - rx*hw, lz = z - rz*hw, rx2 = x + rx*hw, rz2 = z + rz*hw, ly = terrH(lx, lz) + .1, ry = terrH(rx2, rz2) + .1;
+    if (last && Math.hypot(x - last.x, z - last.z) < 4) {
+      var b = (tq++ % TN) * 12, v = [last.lx,last.ly,last.lz, last.rx,last.ry,last.rz, lx,ly,lz, rx2,ry,rz2], us = [-1,1,-1,1], is = [last.I,last.I,I,I];
+      for (var j = 0; j < 4; j++) { tP[b+j*3] = v[j*3]; tP[b+j*3+1] = v[j*3+1]; tP[b+j*3+2] = v[j*3+2]; tX[b+j*3] = us[j]; tX[b+j*3+1] = tt; tX[b+j*3+2] = is[j]; }
+      tg2.attributes.position.needsUpdate = tg2.attributes.aT.needsUpdate = true; }
+    last = { x: x, z: z, lx: lx, ly: ly, lz: lz, rx: rx2, ry: ry, rz: rz2, I: I };
+  }
+  return {
+    theme: function (k) { cur = PFX[k] || PFX.sand; var r = TRK[k] || TRK.sand; tu.uMode.value = r[0]; tu.uDark.value.set(r[1]); tu.uLight.value.set(r[2]); tu.uLife.value = r[3];
+      tm.blending = r[0] === 3 ? 2 : 1; tm.needsUpdate = true; },
+    update: function (dt, grounded, sp, boostOn) {
+      tt += dt; soft.u.uTime.value = glow.u.uTime.value = tu.uTime.value = tt;
+      var sc = renderer.domElement.height / (2*Math.tan(cam.fov*Math.PI/360)); soft.u.uScale.value = glow.u.uScale.value = sc;
+      if (grounded && S.mode === "ride" && sp > 1.5) {
+        var ba = yaw + S.slAng, bx = Math.sin(ba), bz = Math.cos(ba), px = Math.cos(ba), pz = -Math.sin(ba);   // board axis / perpendicular
+        var lat = vel.x*px + vel.z*pz, slip = Math.abs(lat), s = slip > 1 ? Math.sign(lat) : (S.roll >= 0 ? 1 : -1), rollN = Math.min(1, Math.abs(S.roll)/.42);
+        var I = Math.min(2.4, slip/16 + rollN*sp/70 + sp/120 + (boostOn ? .25 : 0)) * Math.min(1, sp/4), gy = terrH(pos.x, pos.z), P = cur, ge = P.glow ? glow : soft;
+        eg += FXK.grain*I*dt; eb += FXK.billow*I*dt; es += FXK.spark*I*dt*(slip > 5 || S.slide > .3 ? 1 : .2); ek += FXK.sparkle*I*dt;
+        function edge() { var al = (Math.random() - .5)*.7, sd = s*(.1 + Math.random()*.06); return [pos.x + bx*al + px*sd, pos.z + bz*al + pz*sd]; }
+        function mix(a, b, t) { return [a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t]; }
+        while (eg >= 1) { eg--; var e = edge(), r = Math.random(), k = s*(1.5 + slip*.35)*P.kick*Math.random(), u = (1.5 + Math.random()*(2.5 + slip*.18 + sp*.04))*P.up;
+          ge.spawn(e[0], gy + .08, e[1], vel.x*.12 + px*k + bx*(Math.random()-.5)*2, u, vel.z*.12 + pz*k + bz*(Math.random()-.5)*2, .5 + Math.random()*.7, P.gs*(.6 + Math.random()*.9), 0, .85, P.glow ? 2 : 0, mix(P.c1, P.c2, Math.random()), P.gk, P.drag, P.bounce, gy); }
+        while (eb >= 1) { eb--; var e2 = edge(), k2 = s*(1 + slip*.2)*P.kick*Math.random();
+          ge.spawn(e2[0], gy + .15, e2[1], vel.x*.08 + px*k2*.5, (.8 + Math.random()*1.6)*P.up, vel.z*.08 + pz*k2*.5, 1 + Math.random()*1.3, P.bil*(.6 + Math.random()*.6), P.bilG, P.bilA, 1, P.bilC, .08, .9, 0, gy); }
+        while (es >= 1) { es--; if (!P.spark) continue; var e3 = edge();   // graffiti sparks: fast, short, additive
+          glow.spawn(e3[0], gy + .1, e3[1], vel.x*.2 + px*s*(3 + Math.random()*7), 2 + Math.random()*4, vel.z*.2 + pz*s*(3 + Math.random()*7), .25 + Math.random()*.3, .07, 0, 1, 2, [1, .55 + Math.random()*.3, .2], .6, .1, .3, gy); }
+        while (ek >= 1) { ek--; if (!P.sparkle) continue; var e4 = edge();   // snow glints
+          glow.spawn(e4[0], gy + .2 + Math.random()*.8, e4[1], vel.x*.1 + px*s*Math.random()*3, 1 + Math.random()*3, vel.z*.1 + pz*s*Math.random()*3, .6 + Math.random()*.6, .09, 0, 1, 3, [.9, .97, 1], .2, .5, 0, gy); }
+        var step = FXK.trackStep; if (!last || Math.hypot(pos.x - last.x, pos.z - last.z) > step) addQuad(.14 + .28*S.slide + .1*rollN, Math.min(1, .28 + .75*S.slide + .4*rollN*Math.min(1, sp/25)));
+      } else if (!grounded) last = null;
+      soft.update(dt); glow.update(dt);
+    } };
+})();
+pts.visible = false; rib.visible = false;   // legacy points + wake ribbon retired
 rig.traverse(function (o) { if (o.isMesh && !o.userData.noInk) o.castShadow = true; });
 /* ---------- FEEL: every board-slide tuning number lives here ---------- */
 var FEEL = {
@@ -3306,11 +3391,7 @@ function sim(dt) {
   tAcc += dt; if (tAcc > .03) { tAcc = 0; trail.unshift({x:pos.x - fwV.x*1.2, z:pos.z - fwV.z*1.2, rx:rtV.x, rz:rtV.z, w:grounded ? 1 : 0}); if (trail.length > NR) trail.pop(); }
   for (var i = 0; i < NR; i++) { var t = trail[Math.min(i, trail.length - 1)]; if (!t) { rp.fill(-999); break; } var w = (1 - i/NR)*t.w*.8 + .01, y = terrH(t.x, t.z) + .12;
     rp[i*6] = t.x - t.rx*w; rp[i*6+1] = y; rp[i*6+2] = t.z - t.rz*w; rp[i*6+3] = t.x + t.rx*w; rp[i*6+4] = y; rp[i*6+5] = t.z + t.rz*w; } rg.attributes.position.needsUpdate = true;
-  emitAcc += grounded ? sp*dt*(boostOn ? 5 : 2.5)*(1 + 3.5*S.slide) : 0;
-  while (emitAcc > 1) { emitAcc--; var k = pI++ % NP; pp[k*3] = pos.x - fwV.x*1.3 + (Math.random()-.5)*.6; pp[k*3+1] = pos.y + .2; pp[k*3+2] = pos.z - fwV.z*1.3 + (Math.random()-.5)*.6;
-    pv[k*3] = -vel.x*.2 + (Math.random()-.5)*4 + rtV.x*(Math.random()-.5)*(5 + 14*S.slide); pv[k*3+1] = 2 + Math.random()*(3 + 2*S.slide); pv[k*3+2] = -vel.z*.2 + (Math.random()-.5)*4 + rtV.z*(Math.random()-.5)*(5 + 14*S.slide); pl[k] = .5 + Math.random()*.7; }
-  for (var k2 = 0; k2 < NP; k2++) { if (pl[k2] <= 0) continue; pl[k2] -= dt; if (pl[k2] <= 0) { pp[k2*3+1] = -999; continue; } pv[k2*3+1] -= 9*dt; for (var a = 0; a < 3; a++) pp[k2*3+a] += pv[k2*3+a]*dt; }
-  pg.attributes.position.needsUpdate = true;
+  FX.update(dt, grounded, sp, boostOn);
   if (Math.hypot(pos.x - tcx, pos.z - tcz) > 24) buildTerrain(Math.round(pos.x/CS)*CS, Math.round(pos.z/CS)*CS);
   sun.position.copy(pos).addScaledVector(sunDir, 90); sun.target.position.copy(pos); sun.target.updateMatrixWorld();
 }
@@ -3402,7 +3483,7 @@ function setTheme(k) {
   skyU.uA.value.fromArray(t.A); skyU.uB.value.fromArray(t.B); skyU.uC.value.fromArray(t.C); skyU.uG.value = t.sg; skyU.uStar.value = t.star;
   scene.fog.color.set(t.fog[0]); scene.fog.near = t.fog[1]; scene.fog.far = t.fog[2];
   hemi.color.set(t.hemi[0]); hemi.groundColor.set(t.hemi[1]); hemi.intensity = t.hemi[2]; sun.color.set(t.sun[0]); sun.intensity = t.sun[1];
-  pts.material.color.set(t.dust);
+  pts.material.color.set(t.dust); FX.theme(k);
   var G = window.__GWEN; if (G) { G.mat.color.set(t.light); G.mat.emissiveIntensity = t.glow; G.recolor(t.pal); }
   var cm = CLK && CLK.mesh && CLK.mesh.material;
   if (cm) { var c = t.cape, u = cm.userData.cl; cm.color.set(c[0]); if (u) { u.dust.set(c[1]); u.edge.set(c[2]); u.sss.set(c[3]); } if (cm.emissive) { cm.emissive.set(c[4]); cm.emissiveIntensity = c[5]; } }
