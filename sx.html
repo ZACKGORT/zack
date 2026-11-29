@@ -2619,6 +2619,26 @@ var NR = 48, rg = new T.BufferGeometry(), rp = new Float32Array(NR*6), ri = [], 
 for (var q = 0; q < NR-1; q++) ri.push(2*q, 2*q+1, 2*q+2, 2*q+1, 2*q+3, 2*q+2); rg.setIndex(ri);
 var rib = new T.Mesh(rg, new T.MeshBasicMaterial({color:0xfff0d0, transparent:true, opacity:.4, side:2, depthWrite:false})); rib.frustumCulled = false; scene.add(rib);
 rig.traverse(function (o) { if (o.isMesh && !o.userData.noInk) o.castShadow = true; });
+/* ---------- FEEL: every board-slide tuning number lives here ---------- */
+var FEEL = {
+  maxAng: 1.38,      // rad, slide target (~79 deg)
+  windAng: .2,       // rad, counter-swing before the slide
+  windT: .09,        // s, wind-up (stretches 0.7x..1.3x with speed)
+  kWind: 420,        // spring stiffness during wind-up
+  kIn: 260,          // swing-in stiffness (divided by heaviness at speed)
+  kRelease: 150,     // recovery stiffness (divided by heaviness)
+  zetaIn: .45,       // swing damping ratio: lower = more overshoot
+  zetaOut: .8,
+  heavy: 40,         // speed (m/s) at which the board is 2x slower to swing
+  slideGrip: .35,    // lateral grip (1/s) at full slide; normal riding = 4.5
+  mu: .6,            // kinetic friction coefficient (decel = mu * g * sin(slip))
+  muSpeed: 70,       // friction rises with speed: x(1 + speed/muSpeed)
+  brakeFade: .75,    // how much the generic brake multiplier fades during a slide
+  shake: .09,        // sustained camera shake x slide x speed
+  thump: .16,        // entry camera thump x speed
+  catchSpeed: 46,    // edge-catch only above this speed (boost territory)
+  catchRate: .35     // catches per second at full slip, top speed (0 = off)
+};
 /* ---------- state + sim ---------- */
 var KEY = {};
 addEventListener("keydown", function (e) {
@@ -2641,7 +2661,7 @@ function respawn() { RD = null; if (typeof CLK !== "undefined" && CLK) CLK.reset
   S.mode = "ride"; S.ol = null; S.oT = -1; S.boardLocal = null; S.big = false; S.tumblePitch = 0; S.tumbleRate = 0; S.shake = 0;
   S.kickflip = false; S.kfStart = -1; S.crouch = false; S.cb = S.cbC = S.charge = S.chargeV = 0; S.armed = false; S.ollieReq = 0;
   S.pushing = false; S.wRide = 0; S.slam = S.slamWas = S.slamArmed = false; S.slamAmt = S.slamPow = 0;
-  S.switchT = -1; S.switchFlipped = false; S.landT = 0; S.landBlend = 0; S.fly = false; S.airTime = 0; S.grabAmt = 0; S.grabLatch = false; S.slAng = 0; S.slide = 0; S.revU = 1; S.revOff = 0; S.revLead = 0; }
+  S.switchT = -1; S.switchFlipped = false; S.landT = 0; S.landBlend = 0; S.fly = false; S.airTime = 0; S.grabAmt = 0; S.grabLatch = false; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.slide = 0; S.revU = 1; S.revOff = 0; S.revLead = 0; }
 var PUSH_V = 14;   // push strokes run below this speed; above it, holding push tucks (skate.html uses 9.4 / 8 on its slower track)
 var bnEl = document.getElementById("bn"), bnTimer = 0;
 function banner(t) { bnEl.textContent = t; bnEl.style.opacity = 1; clearTimeout(bnTimer); bnTimer = setTimeout(function () { bnEl.style.opacity = 0; }, 900); }
@@ -2935,7 +2955,7 @@ function ragApply() {
 /* ---- stand-up: pose the rig as if riding where he came to rest, sample those joints as targets, hand back to the ragdoll ---- */
 function ragRideReset() {
   S.mode = "ride"; S.boardLocal = null; S.big = false; S.tumblePitch = 0; S.tumbleRate = 0; S.phase = 0; S.wRide = 0; S.pushing = false;
-  S.landT = S.landD = 0; S.landAmp = 0; S.landBlend = 0; S.v = 0; S.roll = 0; S.slAng = 0; S.slide = 0; S.revOff = 0; S.revU = 1; S.revLead = 0;
+  S.landT = S.landD = 0; S.landAmp = 0; S.landBlend = 0; S.v = 0; S.roll = 0; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.slide = 0; S.revOff = 0; S.revU = 1; S.revLead = 0;
   S.cb = S.cbC = S.charge = S.chargeV = 0; S.aero = 0; S.aeroOn = false; S.strain = 0; S.fly = false; S.switchT = -1;
   S.ol = null; S.oT = -1; S.kickflip = false; S.kfStart = -1; S.grabAmt = 0; S.slamAmt = 0; S.armPrev = null;
   S.dlZ = 0; S.armRoll = 0; S.idle = 0; S.slopeY = 0; S.bdip = 0; S.bfl = 0;
@@ -3007,7 +3027,7 @@ S.F = {px:0,py:0,cx:0,cy:0,hy:0,axl:0,axr:0,ayl:0,ayr:0,kx:0,ky:0}; S.lagH = S.l
 var FD = [{n:"weight shift",d:1.2},{n:"arm swing",d:.95},{n:"bump bounce",d:.55},{n:"shoulder roll",d:.85},{n:"glance",d:1.5},{n:"knee settle",d:.8}];
 /* damped spring: f = Hz, z = damping ratio (<1 overshoots = follow-through) */
 function spr(o, t, f, z, dt) { var w = 6.2832*f, n = 3, h = dt/n; for (var i = 0; i < n; i++) { o.v += (w*w*(t - o.x) - 2*z*w*o.v)*h; o.x += o.v*h; } return o.x; }
-S.grabAmt = 0; S.grabLatch = false; S.gHand = new V(); S.slide = 0; S.slDir = 1; S.slAng = 0; S.revU = 1; S.revDir = 1; S.revT = 0; S.revOff = 0; S.revLead = 0;
+S.grabAmt = 0; S.grabLatch = false; S.gHand = new V(); S.slide = 0; S.slDir = 1; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.revU = 1; S.revDir = 1; S.revT = 0; S.revOff = 0; S.revLead = 0;
 function flipBusy() { return S.kickflip && S.kfStart > 0 && performance.now()/1000 - S.kfStart < .40; }
 /* INDY GRAB: back hand takes the toe edge between the feet. The board is brought up to the hand (legs tuck), rolled toe-edge-up,
    and the grab point is solved from the live shoulder position so the hand meets the deck instead of reaching for a fixed spot. */
@@ -3142,9 +3162,22 @@ function sim(dt) {
   }
   /* board slide: hold S/down + A/D at speed. Board swings ~80 deg across the line of travel and scrubs speed. */
   var slideWant = !!brk && raw !== 0 && sp > (S.slide > .3 ? 3.5 : 9) && grounded && S.mode === "ride" && !S.crouch && S.switchT < 0 && S.revU >= 1;
-  if (slideWant) { if (S.slide < .05) banner("BOARD SLIDE"); S.slDir = raw; }
-  S.slAng = damp(S.slAng, slideWant ? -S.slDir * 1.38 : 0, slideWant ? 11 : 7, dt);
-  S.slide = Math.min(1, Math.abs(S.slAng) / 1.38); if (S.slide > .3) S.shake = Math.max(S.shake, .05 * S.slide);
+  var spN = cl(sp / 44, 0, 1.4);
+  if (slideWant && !S.slOn) {   // entry: brief counter-lean, longer and heavier the faster you are going
+    banner("BOARD SLIDE"); S.slWind = FEEL.windT * (.7 + .6 * Math.min(1, spN)); S.slDir = raw;
+    S.shake = Math.max(S.shake, FEEL.thump * spN); buzz(Math.round(10 + 30 * Math.min(1, spN)));
+  }
+  S.slOn = slideWant; if (slideWant) S.slDir = raw;
+  var heavyK = 1 + sp / FEEL.heavy, slTgt = 0, slK = FEEL.kRelease / heavyK, slZ = FEEL.zetaOut;
+  if (slideWant) {
+    if (S.slWind > 0) { S.slWind -= dt; slTgt = S.slDir * FEEL.windAng; slK = FEEL.kWind; slZ = .9; }
+    else { slTgt = -S.slDir * FEEL.maxAng; slK = FEEL.kIn / heavyK; slZ = FEEL.zetaIn; }
+  } else S.slWind = 0;
+  S.slAngV = S.slAngV || 0;
+  S.slAngV += (slK * (slTgt - S.slAng) - 2 * slZ * Math.sqrt(slK) * S.slAngV) * dt;
+  S.slAng = cl(S.slAng + S.slAngV * dt, -1.75, 1.75);
+  S.slide = cl(-S.slDir * S.slAng / FEEL.maxAng, 0, 1);   // measured in the slide direction, so the wind-up doesn't count
+  if (S.slide > .3) S.shake = Math.max(S.shake, FEEL.shake * S.slide * spN);
   yaw -= X * (1 - .85*S.slide) * (1.5 - .7*Ss) * (1 + .5*S.cbC) * dt * (grounded ? cl(sp/6 + .3, 0, 1) : .4);   // crouching sharpens the carve
   /* reverse: rolling tail-first -> the heading flips 180 and the rig is counter-rotated by the same amount (zero visual pop),
      then the offset eases out so he pivots around under his own weight and carries on nose-first. */
@@ -3159,8 +3192,18 @@ function sim(dt) {
   } else { S.revOff = 0; S.revLead = 0; }
   var fx = Math.sin(yaw), fz = Math.cos(yaw);
   fT.set(fx, 0, fz); fT.addScaledVector(nv, -fT.dot(nv)).normalize(); rT.crossVectors(fT, nv);
-  if (grounded) { vel.addScaledVector(fT, ((S.crouch ? 0 : thr)*24 + (shift ? 30 : 0)) * dt); if (stopNow) vel.multiplyScalar(1 - (2.5 + .9*S.slide)*dt); if (S.mode === "bail") vel.multiplyScalar(1 - (S.big ? 2.4 : 1.7)*dt);
-    vel.addScaledVector(rT, -vel.dot(rT) * cl(4.5*dt, 0, 1)); vel.multiplyScalar(1 - .1*dt);
+  if (grounded) { vel.addScaledVector(fT, ((S.crouch ? 0 : thr)*24 + (shift ? 30 : 0)) * dt); if (stopNow) vel.multiplyScalar(1 - 2.5*(1 - FEEL.brakeFade*S.slide)*dt); if (S.mode === "bail") vel.multiplyScalar(1 - (S.big ? 2.4 : 1.7)*dt);
+    var grip = 4.5 + (FEEL.slideGrip - 4.5) * S.slide;     // the board is sideways: the line stops being forced forward
+    vel.addScaledVector(rT, -vel.dot(rT) * cl(grip*dt, 0, 1)); vel.multiplyScalar(1 - .1*dt);
+    if (S.slide > .02) {   // friction from the real slip angle between the board's axis and where you are actually going
+      var vs = vel.length();
+      if (vs > 1) {
+        var ba = yaw + S.slAng, sinSlip = Math.abs(vel.x * Math.cos(ba) - vel.z * Math.sin(ba)) / vs;
+        var dec = FEEL.mu * 32 * sinSlip * (1 + vs / FEEL.muSpeed) * Math.min(1, S.slide * 1.5);
+        vel.multiplyScalar(Math.max(0, vs - Math.min(dec * dt, vs * .5)) / vs);
+        if (S.mode === "ride" && S.slide > .8 && vs > FEEL.catchSpeed && Math.random() < FEEL.catchRate * cl((vs - FEEL.catchSpeed) / 16, 0, 1) * sinSlip * dt) { banner("EDGE CATCH"); bail(true); }
+      }
+    }
     var cap = shift ? 62 : 44; if (sp > cap) vel.multiplyScalar(1 - 1.5*dt*(sp/cap - 1)); }
   // ollie: launched by RELEASING the crouch (charge scales the pop); authored mocap timeline, physics supplies the real height
   if (S.mode === "ride" && S.ollieReq > 0 && grounded) {
