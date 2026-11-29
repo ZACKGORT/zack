@@ -2121,7 +2121,7 @@ function olFeet(ol,bq,w0,c0L,c0R){
 /* ================= DESERT GAME (uses the skate.cx rider rig) ================= */
 var E = new T.Euler(), Q = new T.Quaternion(), RIDE0 = null;
 var S = {mode:"ride",oT:-1,ol:null,cruiseT:0,wRide:0,phase:0,v:0,cb:0,chargeV:.3,strain:0,aero:0,roll:0,armRoll:0,yawOff:0,
- landT:0,landD:0,landAmp:0,landBlend:0,switchT:-1,switchDir:1,switchFlipped:false,slamAmt:0,slamPow:0,kickflip:false,kfStart:-1,fly:false,
+ landT:0,landD:0,landAmp:0,landBlend:0,switchT:-1,switchDir:1,swAir:false,switchFlipped:false,slamAmt:0,slamPow:0,kickflip:false,kfStart:-1,fly:false,
  boardLocal:null,drop:0,spin:0,relDip:0,olBX:-0.095,preT:OL.lift,airT:.55,popMul:1,dlZ:0,slopeY:0,idle:0,t:0,shk:0,rip:0,fr:null,armPrev:null,bClip:"bail",bT:0,s:0,
  pushing:false,crouch:false,charge:0,holdT:0,armed:false,spaceWas:false,ollieReq:0,relCharge:0,cbC:0,aeroOn:false,rcT:0,pkT:0,tuckBreak:0,slam:false,slamWas:false,slamArmed:false,slamPow:0,rcWas:false,goofy:false,big:false,tumblePitch:0,tumbleRate:0,shake:0,airTime:0,stopping:false};
 function mapOllie(rt, airDur) {
@@ -2278,7 +2278,7 @@ function myHead() {
       spine.quaternion.multiply(Q.setFromAxisAngle(new V(0, 1, 0), angT * 0.8));
       chest.quaternion.multiply(Q.setFromAxisAngle(new V(0, 1, 0), angT));
       // Board: 180° spin centered on the flip — smootherstep edges for a seamless feel
-      var spinWin = 0.28;
+      var spinWin = S.swAir ? 0.84 : 0.28;
       var d = Math.abs(st - 0.5) / (spinWin * 0.5);
       var u = d >= 1 ? 0 : (1 - d);
       var spinEnv = u * u * u * (u * (u * 6 - 15) + 10);
@@ -2384,6 +2384,7 @@ function myHead() {
         Q.setFromAxisAngle(new V(1, 0, 0), flipAng);
         bq.multiply(Q);
       }
+      if (Math.abs(switchBoardYaw) > 1e-5) bq.premultiply(Q.setFromAxisAngle(new V(0, 1, 0), switchBoardYaw));
       if (S.grabAmt > .005 && !flipBusy()) grabAdjust(bq);
       board.quaternion.copy(bq);
       // Feet don't ride the full board spin — they flick, then catch (reference)
@@ -2394,7 +2395,7 @@ function myHead() {
       res = olFeet(ol, footBq, w0, new V(base[14], base[15], base[16]), new V(base[17], base[18], base[19]));
       aL = res[0].A; aR = res[1].A;
     } else if (S.fly && S.grabAmt > .005 && !flipBusy()) {
-      board.position.set(-0.095, BH, 0); bq.identity(); grabAdjust(bq); board.quaternion.copy(bq);
+      board.position.set(-0.095, BH, 0); bq.identity(); if (Math.abs(switchBoardYaw) > 1e-5) bq.premultiply(Q.setFromAxisAngle(new V(0, 1, 0), switchBoardYaw)); grabAdjust(bq); board.quaternion.copy(bq);
       res = olFeet({ t: 0, pitch: 0, by: BH, bx: 0, pdx: 0 }, bq, sm(S.grabAmt), new V(base[14], base[15], base[16]), new V(base[17], base[18], base[19]));
       aL = res[0].A; aR = res[1].A;
     } else if (S.fly && S.kickflip && S.kfStart > 0) {
@@ -2780,9 +2781,12 @@ function banner(t, col, ms) { if ((t === "CLEAN" || t === "CLEAN FLIP") && perfo
   if (col) bnEl.style.setProperty("--tc", col); else bnEl.style.removeProperty("--tc");
   bnEl.style.opacity = 1; clearTimeout(bnTimer); bnTimer = setTimeout(function () { bnEl.style.opacity = 0; }, ms || 900); }
 function switchStance() {
-  if (S.mode !== "ride" || S.switchT >= 0 || S.fly) return;
-  S.switchT = 0; S.switchFlipped = false; S.switchDir = S.goofy ? -1 : 1;           // twist toward the opposite stance
-  banner(S.goofy ? "SWITCH · REGULAR" : "SWITCH · GOOFY");
+  var air = ((S.mode === "ollie" && S.oT >= 0 && popped) || S.fly) && !S.slam;
+  if (S.switchT >= 0 || S.mode === "bail" || (S.mode !== "ride" && !air) || (air && flipBusy())) return;
+  S.swAir = air;                                                                      // in the air: hold a board grab through the spin
+  S.switchT = 0; S.switchFlipped = false;
+  S.switchDir = (S.goofy ? -1 : 1) * (air ? -1 : 1);                                  // ground: twist toward the opposite stance; air: counter-rotate (opposite way)
+  banner(air ? "SWITCH GRAB" : (S.goofy ? "SWITCH · REGULAR" : "SWITCH · GOOFY"));
 }
 /* ---------- mobile controls: floating stick (push / flick-ollie) + Ollie / Switch / Auto ---------- */
 var lastFlick = 0, tSteer = 0, usingTouch = false, autoPush = true, stick = null, STICK_R = 54;
@@ -3369,7 +3373,8 @@ function sim(dt) {
   }
   if (pressEdge && inAir) { S.grabLatch = true; S.armed = false; }   // tap while rising still flicks the kickflip; hold = grab (also after the flip)
   if (!space) S.grabLatch = false;
-  var gWant = S.grabLatch && space && !S.kfPend && inAir && gH && !flipBusy() && !S.slam && S.mode !== "bail";
+  var swGrab = !!S.swAir && S.switchT >= 0 && S.switchT < .9;
+  var gWant = (S.grabLatch && space || swGrab) && !S.kfPend && inAir && gH && !flipBusy() && !S.slam && S.mode !== "bail";
   if (gWant && S.grabAmt < .02) banner("INDY GRAB");
   S.grabAmt = damp(S.grabAmt, gWant ? 1 : 0, gWant ? 12 : (grounded ? 40 : 22), dt); if (S.grabAmt < .003) S.grabAmt = 0;
   camHold = space && S.holdT > .12 && S.mode !== "bail";   // camera push-in while Space is held (ground charge or air)
@@ -3402,9 +3407,9 @@ function sim(dt) {
   S.strain += ((hard ? cl(.22 + sp / 26, 0, 1) : 0) - S.strain) * Math.min(1, dt * 4);
   // stance switch: torso leads, hips follow, board spins end-to-end; orientation commits at the midpoint
   if (S.switchT >= 0) {
-    S.switchT += dt / .52;
+    S.switchT += dt / (S.swAir ? (grounded ? .10 : .62) : .52);
     if (!S.switchFlipped && S.switchT >= .5) { S.goofy = !S.goofy; S.switchFlipped = true; }
-    if (S.switchT >= 1) { if (!S.switchFlipped) { S.goofy = !S.goofy; S.switchFlipped = true; } S.switchT = -1; S.switchFlipped = false; }
+    if (S.switchT >= 1) { if (!S.switchFlipped) { S.goofy = !S.goofy; S.switchFlipped = true; } S.switchT = -1; S.switchFlipped = false; S.swAir = false; }
   }
   /* board slide: hold S/down + A/D at speed. Board swings ~80 deg across the line of travel and scrubs speed. */
   var slideWant = !!brk && raw !== 0 && sp > (S.slide > .3 ? 3.5 : 9) && grounded && S.mode === "ride" && !S.crouch && S.switchT < 0 && S.revU >= 1;
