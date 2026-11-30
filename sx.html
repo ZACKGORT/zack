@@ -2167,7 +2167,7 @@ function olFeet(ol,bq,w0,c0L,c0R){
 /* ================= DESERT GAME (uses the skate.cx rider rig) ================= */
 var E = new T.Euler(), Q = new T.Quaternion(), RIDE0 = null;
 var S = {glideAmt:0,glide:false,mode:"ride",oT:-1,ol:null,cruiseT:0,wRide:0,phase:0,v:0,cb:0,chargeV:.3,strain:0,aero:0,roll:0,armRoll:0,yawOff:0,
- landT:0,landD:0,landAmp:0,landBlend:0,switchT:-1,switchDir:1,swAir:false,launchTurn:0,turnG:0,switchFlipped:false,slamAmt:0,slamPow:0,kickflip:false,kfStart:-1,fly:false,
+ landT:0,landD:0,landAmp:0,landBlend:0,switchT:-1,switchDir:1,swAir:false,groundSwitchPending:false,groundSwitchAir:false,launchTurn:0,turnG:0,switchFlipped:false,slamAmt:0,slamPow:0,kickflip:false,kfStart:-1,fly:false,
  boardLocal:null,drop:0,spin:0,relDip:0,olBX:-0.095,preT:OL.lift,airT:.55,popMul:1,dlZ:0,slopeY:0,idle:0,t:0,shk:0,rip:0,fr:null,armPrev:null,bClip:"bail",bT:0,s:0,
  pushing:false,crouch:false,charge:0,holdT:0,armed:false,spaceWas:false,ollieReq:0,relCharge:0,cbC:0,aeroOn:false,rcT:0,pkT:0,tuckBreak:0,slam:false,slamWas:false,slamArmed:false,slamPow:0,rcWas:false,goofy:false,big:false,tumblePitch:0,tumbleRate:0,shake:0,airTime:0,stopping:false};
 function mapOllie(rt, airDur) {
@@ -2875,7 +2875,7 @@ function respawn() { RD = null; if (typeof CLK !== "undefined" && CLK) CLK.reset
   S.mode = "ride"; S.ol = null; S.oT = -1; S.boardLocal = null; S.big = false; S.tumblePitch = 0; S.tumbleRate = 0; S.shake = 0;
   S.kickflip = false; S.kfStart = -1; S.crouch = false; S.cb = S.cbC = S.charge = S.chargeV = 0; S.armed = false; S.ollieReq = 0;
   S.pushing = false; S.wRide = 0; S.slam = S.slamWas = S.slamArmed = false; S.slamAmt = S.slamPow = 0;
-  S.switchT = -1; S.switchFlipped = false; S.landT = 0; S.landBlend = 0; S.fly = false; S.airTime = 0; S.grabAmt = 0; S.grabLatch = false; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.slide = 0; S.revU = 1; S.revOff = 0; S.revLead = 0; }
+  S.switchT = -1; S.switchFlipped = false; S.groundSwitchPending = false; S.groundSwitchAir = false; S.landT = 0; S.landBlend = 0; S.fly = false; S.airTime = 0; S.grabAmt = 0; S.grabLatch = false; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.slide = 0; S.revU = 1; S.revOff = 0; S.revLead = 0; }
 var PUSH_V = 14;   // push strokes run below this speed; above it, holding push tucks (skate.html uses 9.4 / 8 on its slower track)
 var bnEl = document.getElementById("bn"), bnTimer = 0;
 var FLT = 0;
@@ -2886,8 +2886,16 @@ function banner(t, col, ms) { if ((t === "CLEAN" || t === "CLEAN FLIP") && perfo
   bnEl.style.opacity = 1; clearTimeout(bnTimer); bnTimer = setTimeout(function () { bnEl.style.opacity = 0; }, ms || 900); }
 function switchStance() {
   var air = ((S.mode === "ollie" && S.oT >= 0 && popped) || S.fly) && !S.slam;
-  if (S.switchT >= 0 || S.mode === "bail" || (S.mode !== "ride" && !air) || (air && flipBusy())) return;
-  S.swAir = air;                                                                      // in the air: hold a board grab through the spin
+  if (S.switchT >= 0 || S.groundSwitchPending || S.mode === "bail" || (S.mode !== "ride" && !air) || (air && flipBusy())) return;
+  if (!air) {
+    // A grounded switch is a linked trick: a deliberately small pop first,
+    // then the stance rotation begins at the instant the wheels leave the ground.
+    S.groundSwitchPending = true; S.groundSwitchAir = false;
+    S.ollieReq = .2; S.relCharge = 0;
+    S.crouch = false; S.armed = false; S.charge = S.chargeV = 0;
+    return;
+  }
+  S.swAir = true;                                                                      // in the air: hold a board grab through the spin
   S.switchT = 0; S.switchFlipped = false;
   if (air) {
     // Air spin follows the steer held at the ollie / run-off: right = clockwise 180, left = counter-clockwise 180 (seen from above).
@@ -3543,9 +3551,9 @@ function sim(dt) {
   S.strain += ((hard ? cl(.22 + sp / 26, 0, 1) : 0) - S.strain) * Math.min(1, dt * 4);
   // stance switch: torso leads, hips follow, board spins end-to-end; orientation commits at the midpoint
   if (S.switchT >= 0) {
-    S.switchT += dt / (S.swAir ? (grounded ? .10 : .62) : .52);
+    S.switchT += dt / (S.swAir ? (grounded ? .10 : .62) : (S.groundSwitchAir ? .34 : .52));
     if (!S.swAir && !S.switchFlipped && S.switchT >= .5) { S.goofy = !S.goofy; S.switchFlipped = true; }   // air: flip at the end of the turn instead
-    if (S.switchT >= 1) { if (!S.switchFlipped) { S.goofy = !S.goofy; S.switchFlipped = true; } S.switchT = -1; S.switchFlipped = false; S.swAir = false; }
+    if (S.switchT >= 1) { if (!S.switchFlipped) { S.goofy = !S.goofy; S.switchFlipped = true; } S.switchT = -1; S.switchFlipped = false; S.swAir = false; S.groundSwitchAir = false; }
   }
   /* board slide: hold S/down + A/D at speed. Board swings ~80 deg across the line of travel and scrubs speed. */
   var slideWant = !!brk && raw !== 0 && sp > (S.slide > .3 ? 3.5 : 9) && grounded && S.mode === "ride" && !S.crouch && S.switchT < 0 && S.revU >= 1;
@@ -3601,7 +3609,9 @@ function sim(dt) {
     S.mode = "ollie"; S.oT = 0; popped = false; S.ollieReq = 0; S.pushing = false;
     S.launchTurn = Math.abs(X) > .15 ? (X > 0 ? 1 : -1) : 0;   // steer held at ollie initiation: right = +1 (clockwise), left = -1 (counter-clockwise)
     var lc = cl(S.relCharge || 0, 0, 1), pm = Math.min(3.4, (1 + cl(sp/40, 0, .7)) * (1 + 1.12 * lc));
-    S.popMul = pm; S.airT = .55*Math.sqrt(pm); S.preT = OL.lift/(1 + .55*cl((pm-1)/1.1, 0, 1)); APEX_Y = .55*pm; S.olBX = board.position.x;
+    if (S.groundSwitchPending) { pm = .58; lc = 0; }
+    S.popMul = pm; S.airT = S.groundSwitchPending ? .34 : .55*Math.sqrt(pm);
+    S.preT = S.groundSwitchPending ? OL.lift : OL.lift/(1 + .55*cl((pm-1)/1.1, 0, 1)); APEX_Y = .55*pm; S.olBX = board.position.x;
     S.relDip = S.cb*(.14 + .16*S.chargeV);
     S.cb = 0; S.cbC = 0; S.charge = 0; S.chargeV = 0; S.crouch = false; S.relCharge = 0;
     S.slam = false; S.slamWas = false; S.slamAmt = 0; S.slamArmed = lc >= .35; S.slamPow = S.slamArmed ? lc : 0;   // slam only after a real charge
@@ -3611,7 +3621,15 @@ function sim(dt) {
     // slam on descent: compress the remaining air timeline; strength follows the charge that powered the ollie
     if (S.slam && mapOllie(S.oT, S.airT) >= OL.apex - .02) S.oT += dt * (2.2 + 3.2 * (.35 + .65 * (S.slamPow || .5)));
     else S.oT += dt;
-    if (!popped && S.oT >= S.preT) { popped = true; vel.addScaledVector(nv, 16*S.airT + 2); grounded = false; }
+    if (!popped && S.oT >= S.preT) {
+      popped = true; vel.addScaledVector(nv, 16*S.airT + 2); grounded = false;
+      if (S.groundSwitchPending) {
+        S.groundSwitchPending = false; S.groundSwitchAir = true;
+        S.swAir = false; S.switchT = 0; S.switchFlipped = false;
+        S.switchDir = S.goofy ? -1 : 1;
+        banner(S.goofy ? "SWITCH · REGULAR" : "SWITCH · GOOFY");
+      }
+    }
     var airEnd = S.preT + S.airT;
     if (popped && S.oT < airEnd && grounded && vel.dot(nv) < 1 && S.oT > S.preT + .1) S.oT = airEnd;
     if (popped && S.oT >= airEnd && !grounded && S.oT < ollieDur()) S.oT = airEnd - 1e-4;
