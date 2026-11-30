@@ -52,7 +52,7 @@ html,body{touch-action:none;overscroll-behavior:none}#spd,#help{pointer-events:n
 #score.bump b{animation:scb .4s ease-out}@keyframes scb{0%{transform:scale(1.2);color:var(--tc)}100%{transform:none}}
 #bar{position:fixed;top:calc(12px + var(--sa));right:12px;display:flex;gap:6px;align-items:center;z-index:6}
 .tb{all:unset;box-sizing:border-box;cursor:pointer;height:36px;min-width:36px;padding:0 13px;display:grid;place-items:center;border-radius:999px;font:700 11px system-ui,sans-serif;letter-spacing:.1em;-webkit-tap-highlight-color:transparent;background:var(--panel);border:1px solid var(--track);color:var(--fg);backdrop-filter:blur(8px)}
-.tb:hover{background:var(--fg);color:var(--panel)}.tb:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.tb:hover{background:var(--fg);color:var(--panel)}.tb.on{background:var(--acc);border-color:var(--acc);color:#fff}.tb:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #sxRecordWrap{position:relative;display:flex}
 #sxRecord.is-recording{background:#c9243a;border-color:#ff8a98;color:#fff;animation:sxRecPulse 1.4s ease-in-out infinite}
 #sxRecordNote{position:absolute;top:calc(100% + 8px);right:0;padding:4px 10px;border-radius:999px;background:var(--panel);border:1px solid var(--track);color:var(--fg);font:600 10px system-ui,sans-serif;letter-spacing:.06em;white-space:nowrap;pointer-events:none}#sxRecordNote:empty{display:none}
@@ -86,7 +86,7 @@ html,body{touch-action:none;overscroll-behavior:none}#spd,#help{pointer-events:n
 </style></head><body>
 <div id="hud"><button id="tg">Debug telemetry ▾</button><div id="bd"></div></div>
 <div id="spd"><b id="spN">0</b><span>km/h</span><i><u id="spB"></u></i></div><div id="bn"></div><div id="state"><b>Cruising</b><small></small><i></i></div>
-<div id="bar"><button class="tb" id="bHelp" type="button" aria-label="Controls" title="Controls (?)">?</button><button class="tb" id="bDbg" type="button" aria-label="Debug telemetry" title="Debug telemetry">⚙</button></div>
+<div id="bar"><button class="tb" id="bHelp" type="button" aria-label="Controls" title="Controls (?)">?</button><button class="tb" id="bBomb" type="button" aria-pressed="false" title="Toggle downhill-bomb course">BOMB RUN</button><button class="tb" id="bDbg" type="button" aria-label="Debug telemetry" title="Debug telemetry">⚙</button></div>
 <div id="sheet" hidden><div class="card" role="dialog" aria-label="Controls"><header><b>Controls &amp; scoring</b><button class="tb" id="shX" type="button" aria-label="Close">✕</button></header><div class="g"><section><h4>Move</h4><p><kbd>W ↑</kbd>push (hold at speed to tuck)</p><p><kbd>A D ← →</kbd>steer</p><p><kbd>S ↓</kbd>brake · with A/D at speed: board slide</p><p><kbd>Q C</kbd>switch stance</p><p><kbd>Shift</kbd>boost</p></section><section><h4>Tricks</h4><p><kbd>Space</kbd>hold to crouch, release to ollie</p><p><kbd>Space</kbd>tap mid-air: kickflip · hold: indy grab</p><p><kbd>E / right-click</kbd>slam after a charged ollie</p><p><kbd>roll back</kbd>auto revert</p></section><section><h4>Flow score</h4><p>Land parallel to the slope for a <b>CLEAN</b> transition (+10% speed)</p><p>Arc over a whole dune for a <b>DUNE GAP</b> bonus</p><p><kbd>push</kbd>in air to dive · release or brake to flare</p><p>Chain clean landings to build your flow multiplier; a case resets it</p></section><section><h4>Landing target</h4><p><span class="sw" style="background:#7dffb0"></span>clean &nbsp;<span class="sw" style="background:#7fd8ff"></span>good &nbsp;<span class="sw" style="background:#ffc24d"></span>rough &nbsp;<span class="sw" style="background:#ff5a5a"></span>case</p><h4 style="margin-top:12px">System</h4><p><kbd>B</kbd>bail <kbd>R</kbd>reset <kbd>?</kbd>this panel</p><p>Touch: stick steers, pushes and brakes · Ollie button: hold, release</p></section></div></div></div>
 <div id="touch" aria-label="Mobile controls"><div id="stick" class="idle" aria-hidden="true"><span class="lb u">push</span><span class="lb d">brake</span><span class="lb l">&#9664;</span><span class="lb r">&#9654;</span><i id="stickKnob"></i></div>
 <div id="acts"><button type="button" id="bAuto" aria-pressed="true" aria-label="Auto push on or off">Auto</button><button type="button" id="bTuck" data-k="Space" aria-label="Ollie: hold to charge, release to launch">Ollie<span class="hint">hold · release</span></button><button type="button" id="bSwitch" data-k="Switch" aria-label="Switch stance">Switch</button><button type="button" id="bJump" data-k="Space" aria-label="Ollie: hold to charge, release to launch">Jump<span class="hint">hold · release</span></button></div></div><div id="help">W push · A D steer · Space ollie · <b>?</b> all controls</div>
@@ -2684,8 +2684,16 @@ var hs = function (i, j) { var h = Math.sin(i * 127.1 + j * 311.7) * 43758.5453;
 function vn(x, y) { var i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, u = fx*fx*(3-2*fx), v = fy*fy*(3-2*fy);
   return lerp(lerp(hs(i,j), hs(i+1,j), u), lerp(hs(i,j+1), hs(i+1,j+1), u), v); }
 function fbm(x, y, o) { var s = 0, a = .5, n = 0; for (var i = 0; i < o; i++) { s += a * vn(x, y); n += a; x = x*2.03+17; y = y*2.03+9; a *= .5; } return s / n; }
-function terrH(x, z) { var wx = x + 34*vn(x*.008, z*.008), wz = z + 34*vn(x*.008+9, z*.008+4), r = 1 - Math.abs(2*fbm(wx*.011, wz*.011, 3) - 1);
-  return 15*r*r + 7*fbm(x*.02, z*.02, 3) + .12*vn(x*.18, z*.18); }
+var DOWNHILL = { on: false };
+function terrH(x, z) {
+  var wx = x + 34*vn(x*.008, z*.008), wz = z + 34*vn(x*.008+9, z*.008+4), r = 1 - Math.abs(2*fbm(wx*.011, wz*.011, 3) - 1);
+  var base = 15*r*r + 7*fbm(x*.02, z*.02, 3) + .12*vn(x*.18, z*.18);
+  if (!DOWNHILL.on) return base;
+  // A long fall line (+Z) with a broad, open valley floor and distant rising shoulders.
+  var side = cl((Math.abs(x) - 72) / 88, 0, 1);
+  side = side * side * (3 - 2*side);
+  return base - z*.28 + side*(68 + 2*Math.sin(z*.018 + x*.012));
+}
 function nrmAt(x, z, o) { var e = .7; return o.set(terrH(x-e,z) - terrH(x+e,z), 2*e, terrH(x,z-e) - terrH(x,z+e)).normalize(); }
 var NS = 160, CS = 2, tg = new T.PlaneGeometry(NS*CS, NS*CS, NS, NS); tg.rotateX(-PI/2);
 var tp = tg.attributes.position, tn = tg.attributes.normal, tc = new Float32Array(tp.count*3); tg.setAttribute("color", new T.BufferAttribute(tc, 3));
@@ -3701,6 +3709,16 @@ function hud() { if (bd.style.display !== "none") { bar("x", X, 1); bar("y", S.s
     : S.pushing ? "pushing" : grounded ? "grounded · " + (S.goofy ? "goofy" : "regular") : "airborne";
   var stT = st + (AD.f >= 0 ? " · fidget: " + FD[AD.f].n : "") + (S.bdip > .01 || S.bfl > .01 ? " · boost snap" : ""); if (stT !== hud.a) { hud.a = stT; document.getElementById("bst").textContent = stT; }
   var spK = Math.round(vel.length()*3.6); if (spK !== hud.b) { hud.b = spK; spN.textContent = spK; } spB.style.transform = "scaleX(" + cl(vel.length()/44, 0, 1).toFixed(3) + ")"; hudState(); }
+var bombBtn = document.getElementById("bBomb");
+bombBtn.addEventListener("click", function () {
+  DOWNHILL.on = !DOWNHILL.on;
+  bombBtn.classList.toggle("on", DOWNHILL.on);
+  bombBtn.setAttribute("aria-pressed", DOWNHILL.on ? "true" : "false");
+  bombBtn.textContent = DOWNHILL.on ? "BOMB RUN ON" : "BOMB RUN";
+  respawn();
+  buildTerrain(0, 0);
+  banner(DOWNHILL.on ? "DOWNHILL BOMB" : "FREE RIDE");
+});
 setTimeout(function () { document.getElementById("help").style.opacity = 0; }, 9000);
 var CLK = null;
 try { CLK = new __CLOAK.SandNinjaCloak(scene, { root: rig, pelvis: pelvis, chest: chest, neck: neck, head: head,
