@@ -87,7 +87,7 @@ html,body{touch-action:none;overscroll-behavior:none}#spd,#help{pointer-events:n
 <div id="hud"><button id="tg">Debug telemetry ▾</button><div id="bd"></div></div>
 <div id="spd"><b id="spN">0</b><span>km/h</span><i><u id="spB"></u></i></div><div id="bn"></div><div id="state"><b>Cruising</b><small></small><i></i></div>
 <div id="bar"><button class="tb" id="bHelp" type="button" aria-label="Controls" title="Controls (?)">?</button><button class="tb" id="bLandscape" type="button" aria-pressed="false" title="Toggle between level and sloped landscape">LEVEL</button><button class="tb" id="bDbg" type="button" aria-label="Debug telemetry" title="Debug telemetry">⚙</button></div>
-<div id="sheet" hidden><div class="card" role="dialog" aria-label="Controls"><header><b>Controls &amp; scoring</b><button class="tb" id="shX" type="button" aria-label="Close">✕</button></header><div class="g"><section><h4>Move</h4><p><kbd>W ↑</kbd>push · hold at speed to tuck</p><p><kbd>Right-click</kbd>push on ground · switch in air</p><p><kbd>A D ← →</kbd>steer</p><p><kbd>S ↓</kbd>brake · with A/D at speed: board slide · in air: airbrake chute + tail grab</p><p><kbd>Shift</kbd>boost</p></section><section><h4>Tricks</h4><p><kbd>Space</kbd>hold to crouch, release to ollie</p><p><kbd>Space</kbd>tap mid-air: kickflip · hold: indy grab</p><p><kbd>E</kbd>slam after a charged ollie</p><p><kbd>roll back</kbd>auto revert</p></section><section><h4>Flow score</h4><p>Land parallel to the slope for a <b>CLEAN</b> transition (+10% speed)</p><p>Arc over a whole dune for a <b>DUNE GAP</b> bonus</p><p><kbd>push</kbd>on ground to build speed · right-click in air to switch</p><p>Chain clean landings to build your flow multiplier; a case resets it</p></section><section><h4>Landing target</h4><p><span class="sw" style="background:#7dffb0"></span>clean &nbsp;<span class="sw" style="background:#7fd8ff"></span>good &nbsp;<span class="sw" style="background:#ffc24d"></span>rough &nbsp;<span class="sw" style="background:#ff5a5a"></span>case</p><h4 style="margin-top:12px">System</h4><p><kbd>B</kbd>bail <kbd>R</kbd>record / stop <kbd>Esc</kbd>reset <kbd>?</kbd>this panel</p><p>Touch: stick steers, pushes and brakes · Ollie button: hold, release</p></section></div></div></div>
+<div id="sheet" hidden><div class="card" role="dialog" aria-label="Controls"><header><b>Controls &amp; scoring</b><button class="tb" id="shX" type="button" aria-label="Close">✕</button></header><div class="g"><section><h4>Move</h4><p><kbd>W ↑</kbd>push · hold at speed to tuck</p><p><kbd>Right-click</kbd>push on ground · switch in air</p><p><kbd>A D ← →</kbd>steer</p><p><kbd>S ↓</kbd>at speed: crouch · with A/D: powerslide · in air: airbrake chute + tail grab</p><p><kbd>Shift</kbd>boost</p></section><section><h4>Tricks</h4><p><kbd>Space</kbd>hold to crouch, release to ollie</p><p><kbd>Space</kbd>tap mid-air: kickflip · hold: indy grab</p><p><kbd>E</kbd>slam after a charged ollie</p><p><kbd>roll back</kbd>auto revert</p></section><section><h4>Flow score</h4><p>Land parallel to the slope for a <b>CLEAN</b> transition (+10% speed)</p><p>Arc over a whole dune for a <b>DUNE GAP</b> bonus</p><p><kbd>push</kbd>on ground to build speed · right-click in air to switch</p><p>Chain clean landings to build your flow multiplier; a case resets it</p></section><section><h4>Landing target</h4><p><span class="sw" style="background:#7dffb0"></span>clean &nbsp;<span class="sw" style="background:#7fd8ff"></span>good &nbsp;<span class="sw" style="background:#ffc24d"></span>rough &nbsp;<span class="sw" style="background:#ff5a5a"></span>case</p><h4 style="margin-top:12px">System</h4><p><kbd>B</kbd>bail <kbd>R</kbd>record / stop <kbd>Esc</kbd>reset <kbd>?</kbd>this panel</p><p>Touch: stick steers, pushes and brakes · Ollie button: hold, release</p></section></div></div></div>
 <div id="touch" aria-label="Mobile controls"><div id="stick" class="idle" aria-hidden="true"><span class="lb u">push</span><span class="lb d">brake</span><span class="lb l">&#9664;</span><span class="lb r">&#9654;</span><i id="stickKnob"></i></div>
 <div id="acts"><button type="button" id="bAuto" aria-pressed="true" aria-label="Auto push on or off">Auto</button><button type="button" id="bTuck" data-k="Space" aria-label="Ollie: hold to charge, release to launch">Ollie<span class="hint">hold · release</span></button><button type="button" id="bSwitch" data-k="Switch" aria-label="Switch stance">Switch</button><button type="button" id="bJump" data-k="Space" aria-label="Ollie: hold to charge, release to launch">Jump<span class="hint">hold · release</span></button></div></div><div id="help">Right-click: push on ground · switch in air · move cursor to steer · Space ollie · <b>?</b> all controls</div>
 <script>
@@ -3485,7 +3485,7 @@ function sim(dt) {
   if (space && !S.spaceWas) { S.holdT = 0; S.armed = true; }
   if (space) S.holdT += dt;
   if (!space && S.spaceWas) {
-    if (wasCrouch) { S.ollieReq = .2; S.relCharge = S.charge; }                                        // release = launch
+    if (wasCrouch && S.spaceWas) { S.ollieReq = .2; S.relCharge = S.charge; }                                        // release = launch
     else if (S.mode === "ollie" && S.holdT < .25 && S.grabAmt < .3) { S.ollieReq = .2; S.relCharge = 0; }                // buffered tap -> pops on landing
     S.armed = false;
   }
@@ -3526,8 +3526,13 @@ function sim(dt) {
   S.grabAmt = damp(S.grabAmt, gWant ? 1 : 0, gWant ? 12 : (grounded ? 40 : 22), dt); if (S.grabAmt < .003) S.grabAmt = 0;
   camHold = space && S.holdT > .12 && S.mode !== "bail";   // camera push-in while Space is held (ground charge or air)
   S.spaceWas = space;
-  S.crouch = space && S.armed && S.mode === "ride" && !S.aeroOn;
-  S.charge = S.crouch ? cl((S.holdT - .10) / .95, 0, 1) : 0;
+  // Space remains the ollie-charge crouch. Down alone at speed is a separate,
+  // non-launching low stance; down+steer is reserved for the powerslide below.
+  var spaceCrouch = space && S.armed && S.mode === "ride" && !S.aeroOn;
+  var downCrouch = !!brk && raw === 0 && grounded && S.mode === "ride" &&
+    sp > 9 && S.switchT < 0 && S.revU >= 1;
+  S.crouch = spaceCrouch || downCrouch;
+  S.charge = spaceCrouch ? cl((S.holdT - .10) / .95, 0, 1) : 0;
   S.chargeV += ((S.crouch ? S.charge : 0) - S.chargeV) * Math.min(1, dt * (S.crouch ? 14 : 7));
   S.cbC += ((S.crouch ? 1 : 0) - S.cbC) * Math.min(1, dt * (S.crouch ? 12 : 8));
   S.ollieReq = Math.max(0, S.ollieReq - dt);
@@ -3559,7 +3564,10 @@ function sim(dt) {
     if (S.switchT >= 1) { if (!S.switchFlipped) { S.goofy = !S.goofy; S.switchFlipped = true; } S.switchT = -1; S.switchFlipped = false; S.swAir = false; S.groundSwitchAir = false; }
   }
   /* board slide: hold S/down + A/D at speed. Board swings ~80 deg across the line of travel and scrubs speed. */
-  var slideWant = !!brk && raw !== 0 && sp > (S.slide > .3 ? 3.5 : 9) && grounded && S.mode === "ride" && !S.crouch && S.switchT < 0 && S.revU >= 1;
+  var slideWant = !!brk && raw !== 0 && sp > (S.slide > .3 ? 3.5 : 9) && grounded && S.mode === "ride" && S.switchT < 0 && S.revU >= 1;
+  // Directional brake input wins over the low stance without a crouch/slide
+  // dead zone; retain the Space crouch only when it is intentionally charging.
+  if (slideWant && !spaceCrouch) S.crouch = false;
   var spN = cl(sp / 44, 0, 1.4);
   if (slideWant && !S.slOn) {   // entry: brief counter-lean, longer and heavier the faster you are going
     banner("BOARD SLIDE"); S.slWind = FEEL.windT * (.7 + .6 * Math.min(1, spN)); S.slDir = raw;
