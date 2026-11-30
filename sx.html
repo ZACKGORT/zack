@@ -2818,10 +2818,11 @@ var FEEL = {
   thump: .16,        // entry camera thump x speed
   catchSpeed: 46,    // edge-catch only above this speed (boost territory)
   catchRate: .35,    // catches per second at full slip, top speed (0 = off)
-  swoopResponse: 3.4, // steering force builds with a little lag instead of snapping on
-  swoopRelease: 1.15, // residual carve decays slowly after releasing the direction
-  swoopAccel: .24,    // lateral acceleration per m/s of speed
-  swoopMax: 10.0      // cap lateral acceleration so fast slides stay broad and controllable
+  swoopResponse: 4.8, // lateral intent builds decisively, without snapping
+  swoopRelease: .82,  // let the drift linger as traction returns
+  swoopAccel: .42,    // stronger speed-sensitive lateral acceleration
+  swoopBase: 8.0,    // meaningful breakaway force before the board reaches full slip
+  swoopMax: 22.0     // cap lateral acceleration while preserving a broad arc
 };
 /* ---------- state + sim ---------- */
 var KEY = {};
@@ -3579,7 +3580,11 @@ function sim(dt) {
   S.slideCarve = damp(S.slideCarve || 0, slideWant ? raw : 0,
     slideWant ? FEEL.swoopResponse : FEEL.swoopRelease, dt);
   if (S.slide > .3) S.shake = Math.max(S.shake, FEEL.shake * S.slide * spN);
-  yaw -= X * (1 - .85*S.slide) * (1.5 - .7*Ss) * (1 + .5*S.cbC) * dt * (grounded ? cl(sp/6 + .3, 0, 1) : .4);   // crouching sharpens the carve
+  // While a powerslide is engaged, stop ordinary steering from simply turning
+  // the board into the input. The board's slide spring controls its heading;
+  // the velocity vector is redirected by lateral force below.
+  var steerAuthority = S.slOn ? .10 : (1 - .85*S.slide);
+  yaw -= X * steerAuthority * (1.5 - .7*Ss) * (1 + .5*S.cbC) * dt * (grounded ? cl(sp/6 + .3, 0, 1) : .4);
   /* reverse: rolling tail-first -> the heading flips 180 and the rig is counter-rotated by the same amount (zero visual pop),
      then the offset eases out so he pivots around under his own weight and carries on nose-first. */
   var fwdV = vel.x*Math.sin(yaw) + vel.z*Math.cos(yaw);
@@ -3596,14 +3601,20 @@ function sim(dt) {
   if (grounded) { vel.addScaledVector(fT, (((S.crouch ? 0 : (thr || rc ? 1 : 0))*24) + (shift ? 30 : 0)) * dt); if (stopNow) vel.multiplyScalar(1 - 2.5*(1 - FEEL.brakeFade*S.slide)*dt); if (S.mode === "bail") vel.multiplyScalar(1 - (S.big ? 2.4 : 1.7)*dt);
     var grip = 4.5 + (FEEL.slideGrip - 4.5) * S.slide;     // the board is sideways: the line stops being forced forward
     vel.addScaledVector(rT, -vel.dot(rT) * cl(grip*dt, 0, 1)); vel.multiplyScalar(1 - .1*dt);
-    // Real momentum-driven swoop: push perpendicular to the current velocity,
-    // not toward the board's facing direction. This bends the travel path into
-    // a broad arc while preserving forward carry and allowing the slide to drift.
-    if (S.slide > .015 && Math.abs(S.slideCarve) > .01) {
+    // Momentum-driven powerslide: accelerate perpendicular to the ACTUAL travel
+    // vector, not the board's heading. Apply force from the instant the slide is
+    // engaged, then scale it up as the board breaks loose. On release, the
+    // lingering carve input lets the trajectory continue sweeping before grip
+    // and alignment recover.
+    if ((S.slOn || Math.abs(S.slideCarve) > .025) && Math.abs(S.slideCarve) > .01) {
       var sv = vel.length();
       if (sv > 2) {
         var slideRight = new V(vel.z / sv, 0, -vel.x / sv);
-        var swoopA = Math.min(FEEL.swoopMax, 1.6 + sv * FEEL.swoopAccel) * S.slide * S.slideCarve;
+        var slideFactor = S.slOn
+          ? (.42 + .58 * cl(S.slide / .42, 0, 1))
+          : (.42 * cl(Math.abs(S.slideCarve), 0, 1));
+        var swoopA = Math.min(FEEL.swoopMax, FEEL.swoopBase + sv * FEEL.swoopAccel)
+          * slideFactor * S.slideCarve;
         vel.addScaledVector(slideRight, swoopA * dt);
       }
     }
@@ -3679,7 +3690,8 @@ function sim(dt) {
   upS.lerp(grounded ? nv : UPV, cl((grounded ? 10 : 1.2)*dt, 0, 1)).normalize();
   // drive the rig state
   sp = vel.length(); S.v = sp; S.cruiseT += dt * (0.8 + Math.min(sp, 22) / 22 * 0.55); S.spin += vel.dot(fT)*dt/.03;
-  S.roll = damp(S.roll, cl(X*.42*(1 - .8*S.slide), -.42, .42), 8, dt); animDrive(dt); S.armRoll = useDL ? S.cA : S.roll; S.dlZ = useDL ? dl : 0;
+  var slideBodyLean = S.slideCarve * S.slide * .20;
+  S.roll = damp(S.roll, cl(X*.42*(1 - .8*S.slide) + slideBodyLean, -.48, .48), 8, dt); animDrive(dt); S.armRoll = useDL ? S.cA : S.roll; S.dlZ = useDL ? dl : 0;
   /* crouch: eased between the charge crouch (hold Space) and the passive speed stance sand_skate already had */
   var stanceCb = S.mode === "ride" ? cl(.55 * Ss + (thr ? 0 : .04), 0, .7) : 0;
   S.cb += ((S.mode === "ride" ? Math.max(S.cbC, stanceCb) : 0) - S.cb) * Math.min(1, dt * (S.crouch ? 12 : 8));
