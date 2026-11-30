@@ -302,6 +302,11 @@ class ClothSim {
         this.whipScale = new Float32Array(n).fill(1);
         this.pinFrom = new Float32Array(3 * n);
         this.pinTo = new Float32Array(3 * n);
+        this.gripIdx = new Uint16Array(0);
+        this.gripW = new Float32Array(0);
+        this.gripFrom = new Float32Array(0);
+        this.gripTo = new Float32Array(0);
+        this.grip = 0;
         this.pinIdx = o.pinIndices;
         this.pinned = new Uint8Array(n);
         for (let k = 0; k < o.pinIndices.length; k++) {
@@ -377,6 +382,7 @@ class ClothSim {
             this.lastH = h;
         }
         this.pinFrom.set(this.pinTo);
+        this.gripFrom.set(this.gripTo);
         this.capPrev.set(this.capCur);
         this.computeNormals();
     }
@@ -447,6 +453,15 @@ class ClothSim {
             p[o] = q[o] = x;
             p[o + 1] = q[o + 1] = y;
             p[o + 2] = q[o + 2] = z;
+        }
+        if (this.grip > 0) {   // hand-held corners (wing glide): soft-pinned to the hands, strength = grip * per-particle weight
+            const gi = this.gripIdx, gf = this.gripFrom, gt = this.gripTo, gw = this.gripW;
+            for (let m = 0; m < gi.length; m++) {
+                const o = gi[m] * 3, r = m * 3, k = this.grip * gw[m];
+                const x = gf[r] * g + gt[r] * f, y = gf[r + 1] * g + gt[r + 1] * f, z = gf[r + 2] * g + gt[r + 2] * f;
+                p[o] += (x - p[o]) * k; p[o + 1] += (y - p[o + 1]) * k; p[o + 2] += (z - p[o + 2]) * k;
+                q[o] += (x - q[o]) * k; q[o + 1] += (y - q[o + 1]) * k; q[o + 2] += (z - q[o + 2]) * k;
+            }
         }
     }
     solveConstraints(reverse) {
@@ -802,6 +817,19 @@ class SandNinjaCloak {
             }
         }
         this.sim.capCount = this.colliders.length;
+        {   // the two loose front hem corners (+ a little cloth above each) are what he grabs: side 0 = left arm (i = 0), side 1 = right arm
+            const gi = [], gw = [], gs = [];
+            for (let sd = 0; sd < 2; sd++) {
+                const ci = sd === 0 ? 0 : cols - 1;
+                [[rows - 1, 1], [rows - 2, 0.6], [rows - 3, 0.3]].forEach(([jj, w]) => { gi.push(jj * cols + ci); gw.push(w); gs.push(sd); });
+            }
+            this.gripSide = gs;
+            this.sim.gripIdx = new Uint16Array(gi);
+            this.sim.gripW = new Float32Array(gw);
+            this.sim.gripFrom = new Float32Array(gi.length * 3);
+            this.sim.gripTo = new Float32Array(gi.length * 3);
+            this.handV = new THREE.Vector3();
+        }
         this.wind = new WindField(o.wind);
         const posAttr = new THREE.BufferAttribute(this.sim.pos, 3).setUsage(THREE.DynamicDrawUsage);
         const nrmAttr = new THREE.BufferAttribute(this.sim.normals, 3).setUsage(THREE.DynamicDrawUsage);
@@ -895,6 +923,7 @@ class SandNinjaCloak {
             this.wind.sample(p[i * 3], p[i * 3 + 1], p[i * 3 + 2], wd, i * 3);
         this.applyStateToColliders(dt, st);
         this.writePins();
+        this.applyWing(dt, st);
         sim.shiftX = sx;
         sim.shiftY = sy;
         sim.shiftZ = sz;
@@ -970,6 +999,23 @@ class SandNinjaCloak {
         }
         if (this.first)
             this.sim.capPrev.set(cap);
+    }
+    applyWing(dt, st) {
+        const m = this.m, sim = this.sim, tgt = st.wing || 0;
+        m.wing = smooth(m.wing || 0, tgt, dt, tgt > (m.wing || 0) ? 0.09 : 0.12);
+        const was = sim.grip > 0.001;
+        sim.grip = m.wing > 0.02 ? Math.min(1, m.wing * 1.15) : 0;
+        sim.dragNormalLin = 0.35 * (1 + 1.0 * m.wing);   // the fabric catches more air while it's spread
+        if (sim.grip <= 0)
+            return;
+        const hands = [0, 1].map(s => { const v = this.handV.clone().set(0, -0.25, 0); this.rig.forearms[s].localToWorld(v); return v; });
+        const gt = sim.gripTo;
+        for (let m2 = 0; m2 < this.gripSide.length; m2++) {
+            const h = hands[this.gripSide[m2]];
+            gt[m2 * 3] = h.x; gt[m2 * 3 + 1] = h.y; gt[m2 * 3 + 2] = h.z;
+        }
+        if (!was)
+            sim.gripFrom.set(gt);
     }
     writePins() {
         const e0 = this.pinBones[0].matrixWorld.elements, e1 = this.pinBones[1].matrixWorld.elements, e2 = this.pinBones[2].matrixWorld.elements;
@@ -2120,7 +2166,7 @@ function olFeet(ol,bq,w0,c0L,c0R){
   }
 /* ================= DESERT GAME (uses the skate.cx rider rig) ================= */
 var E = new T.Euler(), Q = new T.Quaternion(), RIDE0 = null;
-var S = {mode:"ride",oT:-1,ol:null,cruiseT:0,wRide:0,phase:0,v:0,cb:0,chargeV:.3,strain:0,aero:0,roll:0,armRoll:0,yawOff:0,
+var S = {glideAmt:0,glide:false,mode:"ride",oT:-1,ol:null,cruiseT:0,wRide:0,phase:0,v:0,cb:0,chargeV:.3,strain:0,aero:0,roll:0,armRoll:0,yawOff:0,
  landT:0,landD:0,landAmp:0,landBlend:0,switchT:-1,switchDir:1,swAir:false,launchTurn:0,turnG:0,switchFlipped:false,slamAmt:0,slamPow:0,kickflip:false,kfStart:-1,fly:false,
  boardLocal:null,drop:0,spin:0,relDip:0,olBX:-0.095,preT:OL.lift,airT:.55,popMul:1,dlZ:0,slopeY:0,idle:0,t:0,shk:0,rip:0,fr:null,armPrev:null,bClip:"bail",bT:0,s:0,
  pushing:false,crouch:false,charge:0,holdT:0,armed:false,spaceWas:false,ollieReq:0,relCharge:0,cbC:0,aeroOn:false,rcT:0,pkT:0,tuckBreak:0,slam:false,slamWas:false,slamArmed:false,slamPow:0,rcWas:false,goofy:false,big:false,tumblePitch:0,tumbleRate:0,shake:0,airTime:0,stopping:false};
@@ -2162,6 +2208,16 @@ function myHead() {
   var gh = sm(S.grabAmt); if (gh > .01) { var Xh = new V(1,0,0); neck.quaternion.multiply(Q.setFromAxisAngle(Xh, -.22 * gh)); head.quaternion.multiply(Q.setFromAxisAngle(Xh, -.28 * gh)); }
 }
 /* --- the original pose() from skate.cx, patched with the hooks above --- */
+  /* ---------- GLIDE POSE (retargeted from Falling_Idle.fbx, Mixamo) ----------
+     Torso chain = bone-frame deltas from the T-pose, yawed so the body faces down the line (rig +X); arms = segment
+     directions scaled to the rig's 0.27 bones and fed to the same IK. Legs are NOT taken from the FBX: feet stay planted on the board. Blended in by S.glideAmt. */
+  var GP = (function () {
+    var D = {"pelvis":[-0.0039,0.793,0.0332,0.6083],"spine":[0.379,-0.0113,-0.1042,0.9195],"chest":[0.2563,-0.0058,-0.0681,0.9642],"neck":[0.005,0.0123,-0.0168,0.9998],"head":[0.005,0.0123,-0.0168,0.9998],"armL":{"elbow":[-0.1125,-0.039,-0.2423],"wrist":[-0.1915,-0.1457,-0.4774]},"armR":{"elbow":[0.0341,0.1738,0.2038],"wrist":[0.1486,0.2874,0.4203]},"legL":{"knee":[0.3382,-0.1364,-0.2279],"ankle":[0.0728,-0.4111,-0.0303],"toe":[0.0617,-0.9863,0.1531],"up":[0.4698,0.5632,-0.6798]},"legR":{"knee":[0.3964,-0.1383,0.0928],"ankle":[0.0626,-0.3956,0.0075],"toe":[-0.4191,-0.89,-0.1796],"up":[0.947,0.1976,0.2531]}};
+    var q = function (a) { return new T.Quaternion(a[0], a[1], a[2], a[3]); }, v = function (a) { return new V(a[0], a[1], a[2]); };
+    var leg = function (l) { var an = v(l.ankle), kn = v(l.knee); return { ankle: an, pole: kn.clone().addScaledVector(an, -.5).normalize(), toe: v(l.toe), up: v(l.up) }; };
+    return { q: { pelvis: q(D.pelvis), spine: q(D.spine), chest: q(D.chest), neck: q(D.neck), head: q(D.head) },
+      armE: [v(D.armL.elbow), v(D.armR.elbow)], armW: [v(D.armL.wrist), v(D.armR.wrist)], leg: [leg(D.legL), leg(D.legR)] };
+  })();
   function pose() {
     var base = fr(CLIP.cruise, S.cruiseT, true), o, ol = null, res = null, groundFeet = null, bq = new T.Quaternion(), rp = null;
     if (S.mode === "bail") {
@@ -2307,6 +2363,12 @@ function myHead() {
       var lookIn = -S.yawOff * 0.55 * carveAmt - S.roll * 0.2 * carveAmt;
       neck.quaternion.multiply(Q.setFromAxisAngle(new V(0, 1, 0), lookIn * 0.45));
       head.quaternion.multiply(Q.setFromAxisAngle(new V(0, 1, 0), lookIn * 0.7));
+    }
+    var gwk = S.mode === "bail" ? 0 : sm(S.glideAmt || 0);
+    if (gwk > 0.001) {   // glide: the whole torso chain goes to the Falling_Idle pose
+      pelvis.quaternion.slerp(GP.q.pelvis, gwk); spine.quaternion.slerp(GP.q.spine, gwk); chest.quaternion.slerp(GP.q.chest, gwk);
+      neck.quaternion.slerp(GP.q.neck, gwk); head.quaternion.slerp(GP.q.head, gwk);
+      pelvis.position.x *= 1 - gwk; pelvis.position.z *= 1 - gwk; pelvis.position.y -= .10 * gwk;   // knees soften; feet stay on the deck
     }
     rig.updateMatrixWorld(true);
 
@@ -2567,6 +2629,11 @@ function myHead() {
       }
       // Landing/coasting: pure mocap targets + natural pole (no residual offsets)
       if (!ol) { (S.armPrev = S.armPrev || [])[e[0]] = { w: wT.clone(), e: eT.clone() }; }
+      if (S.glideAmt > 0.001) {   // glide: Falling_Idle arms, hands holding the cloak corners
+        var wk = gwk;
+        wT.lerp(Sh.clone().add(GP.armW[e[0]]), wk); eT.lerp(Sh.clone().add(GP.armE[e[0]]), wk);
+        olliePole = null;
+      }
       var pl = olliePole || eT.clone().sub(Sh.clone().add(wT).multiplyScalar(0.5));
       if (pl.lengthSq() < 1e-6) pl.set(side, 0.2, -0.5);
       ik(A.up, A.lo, 0.27, 0.27, wT, pl);
@@ -3201,6 +3268,19 @@ function whoosh(k) { try {
   f.frequency.setValueAtTime(500, t); f.frequency.exponentialRampToValueAtTime(3200, t + .28);
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.2 * k, t + .06); g.gain.exponentialRampToValueAtTime(.001, t + .45);
   s.connect(f); f.connect(g); g.connect(AC.destination); s.start(t); } catch (_) {} }
+/* ---------- GLIDE: hold S / G / Down in the air -> hands grab the cloak corners, wingsuit / air-brake ----------
+   lift   fraction of gravity cancelled at full airspeed (extra hang on take-off)
+   sinkFast / sinkSlow  terminal sink rate (m/s) at full speed / at a stall; k = how hard the cloth reins the fall in
+   drag0 / drag1  air-brake: horizontal speed lost per second = drag0 + drag1 * speed
+   bank   how much of the steering yaw carries the velocity round (1 = fully carved turn) */
+var GL = { vRef: 22, lift: .32, sinkFast: 3.5, sinkSlow: 13, k: 12, drag0: .10, drag1: .007, bank: .9, steer: .9 };
+function applyGlide(v, amt, dt) {
+  var hs = Math.hypot(v.x, v.z), spd = cl(hs / GL.vRef, 0, 1);
+  v.y += 32 * GL.lift * spd * amt * dt;
+  var vyT = -(GL.sinkFast + (GL.sinkSlow - GL.sinkFast) * (1 - spd));
+  if (v.y < vyT) v.y += (vyT - v.y) * cl(GL.k * amt * dt, 0, 1);
+  var kd = 1 - cl(amt * (GL.drag0 + GL.drag1 * hs) * dt, 0, .5); v.x *= kd; v.z *= kd;
+}
 function flowTrack(dt, thr, brk) {
   var air = !grounded && S.mode !== "bail" && ((S.mode === "ollie" && popped) || S.fly);
   if (!air) { if (FL.on) { FL.on = false; ret.visible = false; flowHud(); } return; }
@@ -3212,8 +3292,8 @@ function flowTrack(dt, thr, brk) {
   FL.net = cl(((thr ? 1 : 0) - (brk ? 1 : 0)) - FL.p0, -1, 1);   // newly pressing push = dive, releasing push / braking = flare
   // landing reticle: ballistic prediction, tinted by the tier you'd get right now
   if (FL.t > .15) {
-    fP.copy(pos); fV.copy(vel); var ga = 32 + FL.net * FLOW.pitch, hit = false;
-    for (var i = 0; i < 70; i++) { fP.addScaledVector(fV, FLOW.step); fV.y -= ga * FLOW.step; var gh = terrH(fP.x, fP.z); if (fP.y <= gh) { fP.y = gh; hit = true; break; } }
+    fP.copy(pos); fV.copy(vel); var ga = 32 + FL.net * FLOW.pitch * (1 - S.glideAmt), hit = false;
+    for (var i = 0; i < 70; i++) { fP.addScaledVector(fV, FLOW.step); fV.y -= ga * FLOW.step; if (S.glideAmt > 0) applyGlide(fV, S.glideAmt, FLOW.step); var gh = terrH(fP.x, fP.z); if (fP.y <= gh) { fP.y = gh; hit = true; break; } }
     if (hit) { nrmAt(fP.x, fP.z, fN); var tr = flowTier(fV, fN);
       if (!ret.visible) { retP.copy(fP); retA = 0; }
       retP.lerp(fP, Math.min(1, dt * 16)); retCol.lerp(retTmp.setHex(FCOL[tr]), Math.min(1, dt * 12)); retA += (1 - retA) * Math.min(1, dt * 9);
@@ -3242,6 +3322,7 @@ function hudState() {
   else if (m === "ollie") a = S.slam ? "Slam" : S.grabAmt > .3 ? "Indy grab" : S.kickflip ? "Kickflip" : "Ollie";
   else if (S.crouch) a = "Charging";
   else if (S.switchT >= 0) a = "Switch";
+  else if (S.glideAmt > .4) a = "Glide";
   else if (S.fly) a = S.grabAmt > .3 ? "Indy grab" : S.kickflip ? "Kickflip" : "Airborne";
   else if (S.slide > .3) a = "Board slide";
   else if (S.revU < 1) a = "Revert";
@@ -3250,7 +3331,7 @@ function hudState() {
   else if (S.aeroOn) a = "Tuck";
   else if (S.pushing) a = "Pushing";
   else a = grounded ? "Cruising" : "Airborne";
-  if (FL.on && FL.t > .2 && (m === "ollie" || S.fly) && !S.slam) b = "push = dive · release / brake = flare";
+  if (FL.on && FL.t > .2 && (m === "ollie" || S.fly) && !S.slam) b = S.glideAmt > .4 ? "gliding · steer ←→ · release to drop" : "hold S / G / ↓ = glide · push = dive";
   if (a !== stA) { stA = a; stB.textContent = a; } if (b !== stSub) { stSub = b; stS.textContent = b; }
   stF.style.transform = "scaleX(" + (S.crouch ? S.charge : 0).toFixed(3) + ")"; }
 (function () {
@@ -3389,8 +3470,11 @@ function sim(dt) {
   }
   if (pressEdge && inAir) { S.grabLatch = true; S.armed = false; }   // tap while rising still flicks the kickflip; hold = grab (also after the flip)
   if (!space) S.grabLatch = false;
+  var glHt = pos.y - terrH(pos.x, pos.z), glWant = !!brk && inAir && !grounded && !S.slam && S.mode !== "bail" && !flipBusy() && glHt > (S.glide ? .4 : .7);
+  if (glWant && !S.glide) banner("GLIDE");
+  S.glide = glWant; S.glideAmt = damp(S.glideAmt || 0, glWant ? 1 : 0, glWant ? 9 : 7, dt); if (S.glideAmt < .003) S.glideAmt = 0;
   var swGrab = !!S.swAir && S.switchT >= 0 && S.switchT < .9;
-  var gWant = (S.grabLatch && space || swGrab) && !S.kfPend && inAir && gH && !flipBusy() && !S.slam && S.mode !== "bail";
+  var gWant = (S.grabLatch && space || swGrab) && !S.kfPend && inAir && gH && !flipBusy() && !S.slam && !S.glide && S.mode !== "bail";
   if (gWant && S.grabAmt < .02) banner("INDY GRAB");
   S.grabAmt = damp(S.grabAmt, gWant ? 1 : 0, gWant ? 12 : (grounded ? 40 : 22), dt); if (S.grabAmt < .003) S.grabAmt = 0;
   camHold = space && S.holdT > .12 && S.mode !== "bail";   // camera push-in while Space is held (ground charge or air)
@@ -3445,7 +3529,11 @@ function sim(dt) {
   S.slAng = cl(S.slAng + S.slAngV * dt, -1.75, 1.75);
   S.slide = cl(-S.slDir * S.slAng / FEEL.maxAng, 0, 1);   // measured in the slide direction, so the wind-up doesn't count
   if (S.slide > .3) S.shake = Math.max(S.shake, FEEL.shake * S.slide * spN);
-  yaw -= X * (1 - .85*S.slide) * (1.5 - .7*Ss) * (1 + .5*S.cbC) * dt * (grounded ? cl(sp/6 + .3, 0, 1) : .4);   // crouching sharpens the carve
+  var yaw0 = yaw;
+  yaw -= X * (1 - .85*S.slide) * (1.5 - .7*Ss) * (1 + .5*S.cbC) * dt * (grounded ? cl(sp/6 + .3, 0, 1) : .4 + GL.steer * S.glideAmt);
+  if (S.glideAmt > 0 && !grounded) {   // wings bank: the heading change carries the velocity round, so left / right steers the glide
+    var dyG = (yaw - yaw0) * GL.bank * S.glideAmt, cg = Math.cos(dyG), sg = Math.sin(dyG), vx0 = vel.x;
+    vel.x = vx0 * cg + vel.z * sg; vel.z = -vx0 * sg + vel.z * cg; }   // crouching sharpens the carve
   /* reverse: rolling tail-first -> the heading flips 180 and the rig is counter-rotated by the same amount (zero visual pop),
      then the offset eases out so he pivots around under his own weight and carries on nose-first. */
   var fwdV = vel.x*Math.sin(yaw) + vel.z*Math.cos(yaw);
@@ -3507,7 +3595,8 @@ function sim(dt) {
       if (sketch) bail(true);
     }
   }
-  if (FL.on && !S.slam) vel.y -= FL.net * FLOW.pitch * dt;   // mid-air dive / flare
+  if (FL.on && !S.slam) vel.y -= FL.net * FLOW.pitch * (1 - S.glideAmt) * dt;
+  if (S.glideAmt > 0 && !grounded && !S.slam) applyGlide(vel, S.glideAmt, dt);   // mid-air dive / flare
   vel.y -= 32*dt; if (S.slam && !grounded) vel.y -= (26 + 56 * S.slamPow) * dt; pos.addScaledVector(vel, dt);
   var g = terrH(pos.x, pos.z); nrmAt(pos.x, pos.z, nv);
   if (pos.y <= g) { pos.y = g; var vN = vel.dot(nv); if (vN < 0) {
@@ -3569,7 +3658,7 @@ function sim(dt) {
   }
   shadow.position.copy(pos).addScaledVector(nv, .05); if (RD) shadow.position.y = terrH(pos.x, pos.z) + .05;
   /* cloak reads FINAL bone matrices: after pose()/IK/ragdoll apply, before render */
-  if (CLK) CLK.update(dt, { crouch: Math.max(S.cb, S.cbC), charge: S.charge, slide: S.slide, grab: S.grabAmt, slam: S.slamAmt,
+  if (CLK) CLK.update(dt, { crouch: Math.max(S.cb, S.cbC), charge: S.charge, slide: S.slide, grab: S.grabAmt, slam: S.slamAmt, wing: S.glideAmt || 0,
     revU: S.revU, boost: boostB, bailing: S.mode === "bail", velocity: vel }); m4.makeBasis(fwV, new V().crossVectors(nv, fwV), nv); shadow.quaternion.setFromRotationMatrix(m4); shadow.scale.set(.52, .22, 1);
   // wake + sand
   tAcc += dt; if (tAcc > .03) { tAcc = 0; trail.unshift({x:pos.x - fwV.x*1.2, z:pos.z - fwV.z*1.2, rx:rtV.x, rz:rtV.z, w:grounded ? 1 : 0}); if (trail.length > NR) trail.pop(); }
