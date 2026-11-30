@@ -2602,6 +2602,27 @@ function myHead() {
         var fbk = sm(cl(S.airTime / .22, 0, 1)) * (1 - sm(S.grabAmt));
         if (fbk > 0.001) { wT.lerp(Sh.clone().add(new V(side * 0.43, 0.12, 0.025)), fbk); eT.lerp(Sh.clone().add(new V(side * 0.25, 0.10, -0.075)), fbk); }
       }
+      // Ground switch: keep both arms riding with the rotating chest instead of
+      // leaving their mocap targets behind in rig-space. The old targets made the
+      // shoulders sweep through them, pulling the elbows up and over the head.
+      // A compact, slightly bent counter-balance pose stays chest-local throughout
+      // the turn, then blends cleanly back to the authored ride pose.
+      if (!ol && S.mode === "ride" && S.switchT >= 0 && !S.swAir) {
+        var swU = cl(S.switchT, 0, 1);
+        var swArm = Math.sin(Math.PI * swU);
+        swArm = sm(swArm);
+        var swW = rig.worldToLocal(chest.localToWorld(new V(side * 0.43, 0.045, 0.055)));
+        var swE = rig.worldToLocal(chest.localToWorld(new V(side * 0.31, 0.125, -0.015)));
+        wT.lerp(swW, swArm);
+        eT.lerp(swE, swArm);
+      }
+      // Keep the rear/right elbow relaxed and level in the cruise/coast pose.
+      // A slight downward adjustment counters the authored upward angle without
+      // changing the arm during switch, ollie or airborne articulation.
+      if (!ol && S.mode === "ride" && e[0] === 1 && S.switchT < 0 && !S.fly) {
+        eT.x -= 0.022;
+        eT.y -= 0.018;
+      }
       // Landing/coasting: pure mocap targets + natural pole (no residual offsets)
       if (!ol) { (S.armPrev = S.armPrev || [])[e[0]] = { w: wT.clone(), e: eT.clone() }; }
       var pl = olliePole || eT.clone().sub(Sh.clone().add(wT).multiplyScalar(0.5));
@@ -2796,7 +2817,11 @@ var FEEL = {
   shake: .09,        // sustained camera shake x slide x speed
   thump: .16,        // entry camera thump x speed
   catchSpeed: 46,    // edge-catch only above this speed (boost territory)
-  catchRate: .35     // catches per second at full slip, top speed (0 = off)
+  catchRate: .35,    // catches per second at full slip, top speed (0 = off)
+  swoopResponse: 3.4, // steering force builds with a little lag instead of snapping on
+  swoopRelease: 1.15, // residual carve decays slowly after releasing the direction
+  swoopAccel: .24,    // lateral acceleration per m/s of speed
+  swoopMax: 10.0      // cap lateral acceleration so fast slides stay broad and controllable
 };
 /* ---------- state + sim ---------- */
 var KEY = {};
@@ -2845,7 +2870,7 @@ function respawn() { RD = null; if (typeof CLK !== "undefined" && CLK) CLK.reset
   S.mode = "ride"; S.ol = null; S.oT = -1; S.boardLocal = null; S.big = false; S.tumblePitch = 0; S.tumbleRate = 0; S.shake = 0;
   S.kickflip = false; S.kfStart = -1; S.crouch = false; S.cb = S.cbC = S.charge = S.chargeV = 0; S.armed = false; S.ollieReq = 0;
   S.pushing = false; S.wRide = 0; S.slam = S.slamWas = S.slamArmed = false; S.slamAmt = S.slamPow = 0;
-  S.switchT = -1; S.switchFlipped = false; S.groundSwitchPending = false; S.groundSwitchAir = false; S.landT = 0; S.landBlend = 0; S.fly = false; S.airTime = 0; S.grabAmt = 0; S.grabLatch = false; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.slide = 0; S.revU = 1; S.revOff = 0; S.revLead = 0; }
+  S.switchT = -1; S.switchFlipped = false; S.groundSwitchPending = false; S.groundSwitchAir = false; S.landT = 0; S.landBlend = 0; S.fly = false; S.airTime = 0; S.grabAmt = 0; S.grabLatch = false; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.slide = 0; S.slideCarve = 0; S.revU = 1; S.revOff = 0; S.revLead = 0; }
 var PUSH_V = 14;   // push strokes run below this speed; above it, holding push tucks (skate.html uses 9.4 / 8 on its slower track)
 var bnEl = document.getElementById("bn"), bnTimer = 0;
 var FLT = 0;
@@ -3381,7 +3406,7 @@ S.F = {px:0,py:0,cx:0,cy:0,hy:0,axl:0,axr:0,ayl:0,ayr:0,kx:0,ky:0}; S.lagH = S.l
 var FD = [{n:"weight shift",d:1.2},{n:"arm swing",d:.95},{n:"bump bounce",d:.55},{n:"shoulder roll",d:.85},{n:"glance",d:1.5},{n:"knee settle",d:.8}];
 /* damped spring: f = Hz, z = damping ratio (<1 overshoots = follow-through) */
 function spr(o, t, f, z, dt) { var w = 6.2832*f, n = 3, h = dt/n; for (var i = 0; i < n; i++) { o.v += (w*w*(t - o.x) - 2*z*w*o.v)*h; o.x += o.v*h; } return o.x; }
-S.grabAmt = 0; S.grabLatch = false; S.gTail = 0; S.gHand = new V(); S.slide = 0; S.slDir = 1; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.revU = 1; S.revDir = 1; S.revT = 0; S.revOff = 0; S.revLead = 0;
+S.grabAmt = 0; S.grabLatch = false; S.gTail = 0; S.gHand = new V(); S.slide = 0; S.slideCarve = 0; S.slDir = 1; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.revU = 1; S.revDir = 1; S.revT = 0; S.revOff = 0; S.revLead = 0;
 function flipBusy() { return S.kickflip && S.kfStart > 0 && performance.now()/1000 - S.kfStart < .40; }
 /* INDY GRAB: back hand takes the toe edge between the feet. The board is brought up to the hand (legs tuck), rolled toe-edge-up,
    and the grab point is solved from the live shoulder position so the hand meets the deck instead of reaching for a fixed spot.
@@ -3549,6 +3574,10 @@ function sim(dt) {
   S.slAngV += (slK * (slTgt - S.slAng) - 2 * slZ * Math.sqrt(slK) * S.slAngV) * dt;
   S.slAng = cl(S.slAng + S.slAngV * dt, -1.75, 1.75);
   S.slide = cl(-S.slDir * S.slAng / FEEL.maxAng, 0, 1);   // measured in the slide direction, so the wind-up doesn't count
+  // Steering a powerslide is a carve, not a heading command. Let the rider's
+  // lateral intent build with inertia, then let it linger briefly on release.
+  S.slideCarve = damp(S.slideCarve || 0, slideWant ? raw : 0,
+    slideWant ? FEEL.swoopResponse : FEEL.swoopRelease, dt);
   if (S.slide > .3) S.shake = Math.max(S.shake, FEEL.shake * S.slide * spN);
   yaw -= X * (1 - .85*S.slide) * (1.5 - .7*Ss) * (1 + .5*S.cbC) * dt * (grounded ? cl(sp/6 + .3, 0, 1) : .4);   // crouching sharpens the carve
   /* reverse: rolling tail-first -> the heading flips 180 and the rig is counter-rotated by the same amount (zero visual pop),
@@ -3567,6 +3596,17 @@ function sim(dt) {
   if (grounded) { vel.addScaledVector(fT, (((S.crouch ? 0 : (thr || rc ? 1 : 0))*24) + (shift ? 30 : 0)) * dt); if (stopNow) vel.multiplyScalar(1 - 2.5*(1 - FEEL.brakeFade*S.slide)*dt); if (S.mode === "bail") vel.multiplyScalar(1 - (S.big ? 2.4 : 1.7)*dt);
     var grip = 4.5 + (FEEL.slideGrip - 4.5) * S.slide;     // the board is sideways: the line stops being forced forward
     vel.addScaledVector(rT, -vel.dot(rT) * cl(grip*dt, 0, 1)); vel.multiplyScalar(1 - .1*dt);
+    // Real momentum-driven swoop: push perpendicular to the current velocity,
+    // not toward the board's facing direction. This bends the travel path into
+    // a broad arc while preserving forward carry and allowing the slide to drift.
+    if (S.slide > .015 && Math.abs(S.slideCarve) > .01) {
+      var sv = vel.length();
+      if (sv > 2) {
+        var slideRight = new V(vel.z / sv, 0, -vel.x / sv);
+        var swoopA = Math.min(FEEL.swoopMax, 1.6 + sv * FEEL.swoopAccel) * S.slide * S.slideCarve;
+        vel.addScaledVector(slideRight, swoopA * dt);
+      }
+    }
     if (S.slide > .02) {   // friction from the real slip angle between the board's axis and where you are actually going
       var vs = vel.length();
       if (vs > 1) {
