@@ -87,7 +87,7 @@ html,body{touch-action:none;overscroll-behavior:none}#spd,#help{pointer-events:n
 <div id="hud"><button id="tg">Debug telemetry ▾</button><div id="bd"></div></div>
 <div id="spd"><b id="spN">0</b><span>km/h</span><i><u id="spB"></u></i></div><div id="bn"></div><div id="state"><b>Cruising</b><small></small><i></i></div>
 <div id="bar"><button class="tb" id="bHelp" type="button" aria-label="Controls" title="Controls (?)">?</button><button class="tb" id="bLandscape" type="button" aria-pressed="false" title="Toggle between level and sloped landscape">LEVEL</button><button class="tb" id="bDbg" type="button" aria-label="Debug telemetry" title="Debug telemetry">⚙</button></div>
-<div id="sheet" hidden><div class="card" role="dialog" aria-label="Controls"><header><b>Controls &amp; scoring</b><button class="tb" id="shX" type="button" aria-label="Close">✕</button></header><div class="g"><section><h4>Move</h4><p><kbd>W ↑</kbd>push · hold at speed to tuck</p><p><kbd>Right-click</kbd>push on ground · switch in air</p><p><kbd>A D ← →</kbd>steer</p><p><kbd>S ↓</kbd>brake · with A/D at speed: board slide</p><p><kbd>Shift</kbd>boost</p></section><section><h4>Tricks</h4><p><kbd>Space</kbd>hold to crouch, release to ollie</p><p><kbd>Space</kbd>tap mid-air: kickflip · hold: indy grab</p><p><kbd>E</kbd>slam after a charged ollie</p><p><kbd>roll back</kbd>auto revert</p></section><section><h4>Flow score</h4><p>Land parallel to the slope for a <b>CLEAN</b> transition (+10% speed)</p><p>Arc over a whole dune for a <b>DUNE GAP</b> bonus</p><p><kbd>push</kbd>on ground to build speed · right-click in air to switch</p><p>Chain clean landings to build your flow multiplier; a case resets it</p></section><section><h4>Landing target</h4><p><span class="sw" style="background:#7dffb0"></span>clean &nbsp;<span class="sw" style="background:#7fd8ff"></span>good &nbsp;<span class="sw" style="background:#ffc24d"></span>rough &nbsp;<span class="sw" style="background:#ff5a5a"></span>case</p><h4 style="margin-top:12px">System</h4><p><kbd>B</kbd>bail <kbd>R</kbd>record / stop <kbd>Esc</kbd>reset <kbd>?</kbd>this panel</p><p>Touch: stick steers, pushes and brakes · Ollie button: hold, release</p></section></div></div></div>
+<div id="sheet" hidden><div class="card" role="dialog" aria-label="Controls"><header><b>Controls &amp; scoring</b><button class="tb" id="shX" type="button" aria-label="Close">✕</button></header><div class="g"><section><h4>Move</h4><p><kbd>W ↑</kbd>push · hold at speed to tuck</p><p><kbd>Right-click</kbd>push on ground · switch in air</p><p><kbd>A D ← →</kbd>steer</p><p><kbd>S ↓</kbd>brake · with A/D at speed: board slide · in air: airbrake chute + tail grab</p><p><kbd>Shift</kbd>boost</p></section><section><h4>Tricks</h4><p><kbd>Space</kbd>hold to crouch, release to ollie</p><p><kbd>Space</kbd>tap mid-air: kickflip · hold: indy grab</p><p><kbd>E</kbd>slam after a charged ollie</p><p><kbd>roll back</kbd>auto revert</p></section><section><h4>Flow score</h4><p>Land parallel to the slope for a <b>CLEAN</b> transition (+10% speed)</p><p>Arc over a whole dune for a <b>DUNE GAP</b> bonus</p><p><kbd>push</kbd>on ground to build speed · right-click in air to switch</p><p>Chain clean landings to build your flow multiplier; a case resets it</p></section><section><h4>Landing target</h4><p><span class="sw" style="background:#7dffb0"></span>clean &nbsp;<span class="sw" style="background:#7fd8ff"></span>good &nbsp;<span class="sw" style="background:#ffc24d"></span>rough &nbsp;<span class="sw" style="background:#ff5a5a"></span>case</p><h4 style="margin-top:12px">System</h4><p><kbd>B</kbd>bail <kbd>R</kbd>record / stop <kbd>Esc</kbd>reset <kbd>?</kbd>this panel</p><p>Touch: stick steers, pushes and brakes · Ollie button: hold, release</p></section></div></div></div>
 <div id="touch" aria-label="Mobile controls"><div id="stick" class="idle" aria-hidden="true"><span class="lb u">push</span><span class="lb d">brake</span><span class="lb l">&#9664;</span><span class="lb r">&#9654;</span><i id="stickKnob"></i></div>
 <div id="acts"><button type="button" id="bAuto" aria-pressed="true" aria-label="Auto push on or off">Auto</button><button type="button" id="bTuck" data-k="Space" aria-label="Ollie: hold to charge, release to launch">Ollie<span class="hint">hold · release</span></button><button type="button" id="bSwitch" data-k="Switch" aria-label="Switch stance">Switch</button><button type="button" id="bJump" data-k="Space" aria-label="Ollie: hold to charge, release to launch">Jump<span class="hint">hold · release</span></button></div></div><div id="help">Right-click: push on ground · switch in air · move cursor to steer · Space ollie · <b>?</b> all controls</div>
 <script>
@@ -454,7 +454,7 @@ class ClothSim {
             p[o + 1] = q[o + 1] = y;
             p[o + 2] = q[o + 2] = z;
         }
-        if (this.grip > 0) {   // hand-held corners (wing glide): soft-pinned to the hands, strength = grip * per-particle weight
+        if (this.grip > 0) {   // hand-held corners: soft-pinned to the hands, strength = grip * per-particle weight (the airbrake chute keeps grip at 0)
             const gi = this.gripIdx, gf = this.gripFrom, gt = this.gripTo, gw = this.gripW;
             for (let m = 0; m < gi.length; m++) {
                 const o = gi[m] * 3, r = m * 3, k = this.grip * gw[m];
@@ -1001,21 +1001,12 @@ class SandNinjaCloak {
             this.sim.capPrev.set(cap);
     }
     applyWing(dt, st) {
+        // airbrake chute: the hands are on the board tail now, so no hand-held corners. The cloak just catches air.
         const m = this.m, sim = this.sim, tgt = st.wing || 0;
-        m.wing = smooth(m.wing || 0, tgt, dt, tgt > (m.wing || 0) ? 0.09 : 0.12);
-        const was = sim.grip > 0.001;
-        sim.grip = m.wing > 0.02 ? Math.min(1, m.wing * 1.15) : 0;
-        sim.dragNormalLin = 0.35 * (1 + 1.0 * m.wing);   // the fabric catches more air while it's spread
-        if (sim.grip <= 0)
-            return;
-        const hands = [0, 1].map(s => { const v = this.handV.clone().set(0, -0.25, 0); this.rig.forearms[s].localToWorld(v); return v; });
-        const gt = sim.gripTo;
-        for (let m2 = 0; m2 < this.gripSide.length; m2++) {
-            const h = hands[this.gripSide[m2]];
-            gt[m2 * 3] = h.x; gt[m2 * 3 + 1] = h.y; gt[m2 * 3 + 2] = h.z;
-        }
-        if (!was)
-            sim.gripFrom.set(gt);
+        m.wing = smooth(m.wing || 0, tgt, dt, tgt > (m.wing || 0) ? 0.07 : 0.16);   // snaps open, collapses slowly
+        sim.grip = 0;
+        sim.dragNormalLin = 0.35 * (1 + 2.2 * m.wing);    // relative wind (the fall) pushes the cloth up and out
+        sim.dragNormalQuad = 0.05 * (1 + 2.5 * m.wing);
     }
     writePins() {
         const e0 = this.pinBones[0].matrixWorld.elements, e1 = this.pinBones[1].matrixWorld.elements, e2 = this.pinBones[2].matrixWorld.elements;
@@ -2166,7 +2157,7 @@ function olFeet(ol,bq,w0,c0L,c0R){
   }
 /* ================= DESERT GAME (uses the skate.cx rider rig) ================= */
 var E = new T.Euler(), Q = new T.Quaternion(), RIDE0 = null;
-var S = {glideAmt:0,glide:false,mode:"ride",oT:-1,ol:null,cruiseT:0,wRide:0,phase:0,v:0,cb:0,chargeV:.3,strain:0,aero:0,roll:0,armRoll:0,yawOff:0,
+var S = {abAmt:0,airbrake:false,chuteAmt:0,chuteFuel:1.4,gTail:0,mode:"ride",oT:-1,ol:null,cruiseT:0,wRide:0,phase:0,v:0,cb:0,chargeV:.3,strain:0,aero:0,roll:0,armRoll:0,yawOff:0,
  landT:0,landD:0,landAmp:0,landBlend:0,switchT:-1,switchDir:1,swAir:false,groundSwitchPending:false,groundSwitchAir:false,launchTurn:0,turnG:0,switchFlipped:false,slamAmt:0,slamPow:0,kickflip:false,kfStart:-1,fly:false,
  boardLocal:null,drop:0,spin:0,relDip:0,olBX:-0.095,preT:OL.lift,airT:.55,popMul:1,dlZ:0,slopeY:0,idle:0,t:0,shk:0,rip:0,fr:null,armPrev:null,bClip:"bail",bT:0,s:0,
  pushing:false,crouch:false,charge:0,holdT:0,armed:false,spaceWas:false,ollieReq:0,relCharge:0,cbC:0,aeroOn:false,rcT:0,pkT:0,tuckBreak:0,slam:false,slamWas:false,slamArmed:false,slamPow:0,rcWas:false,goofy:false,big:false,tumblePitch:0,tumbleRate:0,shake:0,airTime:0,stopping:false};
@@ -2208,16 +2199,6 @@ function myHead() {
   var gh = sm(S.grabAmt); if (gh > .01) { var Xh = new V(1,0,0); neck.quaternion.multiply(Q.setFromAxisAngle(Xh, -.22 * gh)); head.quaternion.multiply(Q.setFromAxisAngle(Xh, -.28 * gh)); }
 }
 /* --- the original pose() from skate.cx, patched with the hooks above --- */
-  /* ---------- GLIDE POSE (retargeted from Falling_Idle.fbx, Mixamo) ----------
-     Torso chain = bone-frame deltas from the T-pose, yawed so the body faces down the line (rig +X); arms = segment
-     directions scaled to the rig's 0.27 bones and fed to the same IK. Legs are NOT taken from the FBX: feet stay planted on the board. Blended in by S.glideAmt. */
-  var GP = (function () {
-    var D = {"pelvis":[-0.0039,0.793,0.0332,0.6083],"spine":[0.379,-0.0113,-0.1042,0.9195],"chest":[0.2563,-0.0058,-0.0681,0.9642],"neck":[0.005,0.0123,-0.0168,0.9998],"head":[0.005,0.0123,-0.0168,0.9998],"armL":{"elbow":[-0.1125,-0.039,-0.2423],"wrist":[-0.1915,-0.1457,-0.4774]},"armR":{"elbow":[0.0341,0.1738,0.2038],"wrist":[0.1486,0.2874,0.4203]},"legL":{"knee":[0.3382,-0.1364,-0.2279],"ankle":[0.0728,-0.4111,-0.0303],"toe":[0.0617,-0.9863,0.1531],"up":[0.4698,0.5632,-0.6798]},"legR":{"knee":[0.3964,-0.1383,0.0928],"ankle":[0.0626,-0.3956,0.0075],"toe":[-0.4191,-0.89,-0.1796],"up":[0.947,0.1976,0.2531]}};
-    var q = function (a) { return new T.Quaternion(a[0], a[1], a[2], a[3]); }, v = function (a) { return new V(a[0], a[1], a[2]); };
-    var leg = function (l) { var an = v(l.ankle), kn = v(l.knee); return { ankle: an, pole: kn.clone().addScaledVector(an, -.5).normalize(), toe: v(l.toe), up: v(l.up) }; };
-    return { q: { pelvis: q(D.pelvis), spine: q(D.spine), chest: q(D.chest), neck: q(D.neck), head: q(D.head) },
-      armE: [v(D.armL.elbow), v(D.armR.elbow)], armW: [v(D.armL.wrist), v(D.armR.wrist)], leg: [leg(D.legL), leg(D.legR)] };
-  })();
   function pose() {
     var base = fr(CLIP.cruise, S.cruiseT, true), o, ol = null, res = null, groundFeet = null, bq = new T.Quaternion(), rp = null;
     if (S.mode === "bail") {
@@ -2304,9 +2285,9 @@ function myHead() {
       spine.quaternion.premultiply(Q);
       chest.quaternion.premultiply(Q);
     }
-    // Indy grab: fold into the board (same X-fold convention as the slam)
+    // Indy / tail grab: fold into the board (same X-fold convention as the slam)
     if (S.grabAmt > .01 && (S.mode === "ollie" || S.fly)) {
-      Q.setFromAxisAngle(new V(1, 0, 0), .46 * sm(S.grabAmt)); spine.quaternion.premultiply(Q); chest.quaternion.premultiply(Q);
+      Q.setFromAxisAngle(new V(1, 0, 0), (.46 - .14 * sm(S.gTail)) * sm(S.grabAmt)); spine.quaternion.premultiply(Q); chest.quaternion.premultiply(Q);
     }
     // ---- Stance switch: torso leads, hips follow; board spins end-to-end with the hips ----
     // Board spin is quick but smooth (smootherstep). Feet stay planted on the deck.
@@ -2363,12 +2344,6 @@ function myHead() {
       var lookIn = -S.yawOff * 0.55 * carveAmt - S.roll * 0.2 * carveAmt;
       neck.quaternion.multiply(Q.setFromAxisAngle(new V(0, 1, 0), lookIn * 0.45));
       head.quaternion.multiply(Q.setFromAxisAngle(new V(0, 1, 0), lookIn * 0.7));
-    }
-    var gwk = S.mode === "bail" ? 0 : sm(S.glideAmt || 0);
-    if (gwk > 0.001) {   // glide: the whole torso chain goes to the Falling_Idle pose
-      pelvis.quaternion.slerp(GP.q.pelvis, gwk); spine.quaternion.slerp(GP.q.spine, gwk); chest.quaternion.slerp(GP.q.chest, gwk);
-      neck.quaternion.slerp(GP.q.neck, gwk); head.quaternion.slerp(GP.q.head, gwk);
-      pelvis.position.x *= 1 - gwk; pelvis.position.z *= 1 - gwk; pelvis.position.y -= .10 * gwk;   // knees soften; feet stay on the deck
     }
     rig.updateMatrixWorld(true);
 
@@ -2629,11 +2604,6 @@ function myHead() {
       }
       // Landing/coasting: pure mocap targets + natural pole (no residual offsets)
       if (!ol) { (S.armPrev = S.armPrev || [])[e[0]] = { w: wT.clone(), e: eT.clone() }; }
-      if (S.glideAmt > 0.001) {   // glide: Falling_Idle arms, hands holding the cloak corners
-        var wk = gwk;
-        wT.lerp(Sh.clone().add(GP.armW[e[0]]), wk); eT.lerp(Sh.clone().add(GP.armE[e[0]]), wk);
-        olliePole = null;
-      }
       var pl = olliePole || eT.clone().sub(Sh.clone().add(wT).multiplyScalar(0.5));
       if (pl.lengthSq() < 1e-6) pl.set(side, 0.2, -0.5);
       ik(A.up, A.lo, 0.27, 0.27, wT, pl);
@@ -3309,18 +3279,20 @@ function whoosh(k) { try {
   f.frequency.setValueAtTime(500, t); f.frequency.exponentialRampToValueAtTime(3200, t + .28);
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.2 * k, t + .06); g.gain.exponentialRampToValueAtTime(.001, t + .45);
   s.connect(f); f.connect(g); g.connect(AC.destination); s.start(t); } catch (_) {} }
-/* ---------- GLIDE: hold S / G / Down in the air -> hands grab the cloak corners, wingsuit / air-brake ----------
-   lift   fraction of gravity cancelled at full airspeed (extra hang on take-off)
-   sinkFast / sinkSlow  terminal sink rate (m/s) at full speed / at a stall; k = how hard the cloth reins the fall in
-   drag0 / drag1  air-brake: horizontal speed lost per second = drag0 + drag1 * speed
-   bank   how much of the steering yaw carries the velocity round (1 = fully carved turn) */
-var GL = { vRef: 22, lift: .32, sinkFast: 3.5, sinkSlow: 13, k: 12, drag0: .10, drag1: .007, bank: .9, steer: .9 };
-function applyGlide(v, amt, dt) {
-  var hs = Math.hypot(v.x, v.z), spd = cl(hs / GL.vRef, 0, 1);
-  v.y += 32 * GL.lift * spd * amt * dt;
-  var vyT = -(GL.sinkFast + (GL.sinkSlow - GL.sinkFast) * (1 - spd));
-  if (v.y < vyT) v.y += (vyT - v.y) * cl(GL.k * amt * dt, 0, 1);
-  var kd = 1 - cl(amt * (GL.drag0 + GL.drag1 * hs) * dt, 0, .5); v.x *= kd; v.z *= kd;
+/* ---------- AIRBRAKE CHUTE: hold S / G / Down in the air -> reverse Indy (tail grab) + the cloak fills with air ----------
+   Not a glide: it's drag. The canopy resists the fall quadratically (terminal sink ~ sqrt(32 / cdY) = 10 m/s at full strength),
+   bleeds some forward speed, and gives a touch of wing-suit lift while you're moving fast. It is TEMPORARY: it drains while held
+   (dur seconds of use), fades out over the last fade fraction, and refills on the ground. Net effect: a slightly longer flight.
+   dur / fade  seconds of canopy per jump / fraction of it spent fading out
+   lift        fraction of gravity cancelled at full airspeed (vRef)
+   cdY         vertical drag: dv/dt = cdY * v^2 while sinking
+   cdH / drag0 horizontal speed lost per second = drag0 + cdH * speed */
+var CH = { dur: 1.4, fade: .4, vRef: 22, lift: .08, cdY: .32, cdH: .006, drag0: .10 };
+function applyChute(v, amt, dt) {
+  var hs = Math.hypot(v.x, v.z), spd = cl(hs / CH.vRef, 0, 1);
+  v.y += 32 * CH.lift * spd * amt * dt;
+  if (v.y < 0) v.y += CH.cdY * amt * v.y * v.y * dt;
+  var kd = 1 - cl(amt * (CH.drag0 + CH.cdH * hs) * dt, 0, .5); v.x *= kd; v.z *= kd;
 }
 function flowTrack(dt, thr, brk) {
   var air = !grounded && S.mode !== "bail" && ((S.mode === "ollie" && popped) || S.fly);
@@ -3333,8 +3305,8 @@ function flowTrack(dt, thr, brk) {
   FL.net = cl(((thr ? 1 : 0) - (brk ? 1 : 0)) - FL.p0, -1, 1);   // newly pressing push = dive, releasing push / braking = flare
   // landing reticle: ballistic prediction, tinted by the tier you'd get right now
   if (FL.t > .15) {
-    fP.copy(pos); fV.copy(vel); var ga = 32 + FL.net * FLOW.pitch * (1 - S.glideAmt), hit = false;
-    for (var i = 0; i < 70; i++) { fP.addScaledVector(fV, FLOW.step); fV.y -= ga * FLOW.step; if (S.glideAmt > 0) applyGlide(fV, S.glideAmt, FLOW.step); var gh = terrH(fP.x, fP.z); if (fP.y <= gh) { fP.y = gh; hit = true; break; } }
+    fP.copy(pos); fV.copy(vel); var ga = 32 + FL.net * FLOW.pitch * (1 - S.abAmt), hit = false;
+    for (var i = 0; i < 70; i++) { fP.addScaledVector(fV, FLOW.step); fV.y -= ga * FLOW.step; if (S.chuteAmt > 0) applyChute(fV, S.chuteAmt, FLOW.step); var gh = terrH(fP.x, fP.z); if (fP.y <= gh) { fP.y = gh; hit = true; break; } }
     if (hit) { nrmAt(fP.x, fP.z, fN); var tr = flowTier(fV, fN);
       if (!ret.visible) { retP.copy(fP); retA = 0; }
       retP.lerp(fP, Math.min(1, dt * 16)); retCol.lerp(retTmp.setHex(FCOL[tr]), Math.min(1, dt * 12)); retA += (1 - retA) * Math.min(1, dt * 9);
@@ -3360,11 +3332,10 @@ var spN = document.getElementById("spN"), spB = document.getElementById("spB"), 
 function hudState() {
   var m = S.mode, a, b = "";
   if (m === "bail") a = (RD && RD.gu) ? "Getting up" : "Wipeout";
-  else if (m === "ollie") a = S.slam ? "Slam" : S.grabAmt > .3 ? "Indy grab" : S.kickflip ? "Kickflip" : "Ollie";
+  else if (m === "ollie") a = S.slam ? "Slam" : S.grabAmt > .3 ? (S.gTail > .5 ? "Tail grab" : "Indy grab") : S.kickflip ? "Kickflip" : "Ollie";
   else if (S.crouch) a = "Charging";
   else if (S.switchT >= 0) a = "Switch";
-  else if (S.glideAmt > .4) a = "Glide";
-  else if (S.fly) a = S.grabAmt > .3 ? "Indy grab" : S.kickflip ? "Kickflip" : "Airborne";
+  else if (S.fly) a = S.abAmt > .4 ? (S.grabAmt > .3 ? "Airbrake · tail grab" : "Airbrake") : S.grabAmt > .3 ? "Indy grab" : S.kickflip ? "Kickflip" : "Airborne";
   else if (S.slide > .3) a = "Board slide";
   else if (S.revU < 1) a = "Revert";
   else if (S.stopping) a = "Braking";
@@ -3372,7 +3343,7 @@ function hudState() {
   else if (S.aeroOn) a = "Tuck";
   else if (S.pushing) a = "Pushing";
   else a = grounded ? "Cruising" : "Airborne";
-  if (FL.on && FL.t > .2 && (m === "ollie" || S.fly) && !S.slam) b = S.glideAmt > .4 ? "gliding · steer ←→ · release to drop" : "hold S / G / ↓ = glide · push = dive";
+  if (FL.on && FL.t > .2 && (m === "ollie" || S.fly) && !S.slam) b = S.abAmt > .4 ? "airbrake · chute " + Math.round(100 * cl(S.chuteFuel / CH.dur, 0, 1)) + "% · release to drop" : "hold S / G / ↓ = airbrake + tail grab · push = dive";
   if (a !== stA) { stA = a; stB.textContent = a; } if (b !== stSub) { stSub = b; stS.textContent = b; }
   stF.style.transform = "scaleX(" + (S.crouch ? S.charge : 0).toFixed(3) + ")"; }
 (function () {
@@ -3410,16 +3381,19 @@ S.F = {px:0,py:0,cx:0,cy:0,hy:0,axl:0,axr:0,ayl:0,ayr:0,kx:0,ky:0}; S.lagH = S.l
 var FD = [{n:"weight shift",d:1.2},{n:"arm swing",d:.95},{n:"bump bounce",d:.55},{n:"shoulder roll",d:.85},{n:"glance",d:1.5},{n:"knee settle",d:.8}];
 /* damped spring: f = Hz, z = damping ratio (<1 overshoots = follow-through) */
 function spr(o, t, f, z, dt) { var w = 6.2832*f, n = 3, h = dt/n; for (var i = 0; i < n; i++) { o.v += (w*w*(t - o.x) - 2*z*w*o.v)*h; o.x += o.v*h; } return o.x; }
-S.grabAmt = 0; S.grabLatch = false; S.gHand = new V(); S.slide = 0; S.slDir = 1; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.revU = 1; S.revDir = 1; S.revT = 0; S.revOff = 0; S.revLead = 0;
+S.grabAmt = 0; S.grabLatch = false; S.gTail = 0; S.gHand = new V(); S.slide = 0; S.slDir = 1; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.revU = 1; S.revDir = 1; S.revT = 0; S.revOff = 0; S.revLead = 0;
 function flipBusy() { return S.kickflip && S.kfStart > 0 && performance.now()/1000 - S.kfStart < .40; }
 /* INDY GRAB: back hand takes the toe edge between the feet. The board is brought up to the hand (legs tuck), rolled toe-edge-up,
-   and the grab point is solved from the live shoulder position so the hand meets the deck instead of reaching for a fixed spot. */
+   and the grab point is solved from the live shoulder position so the hand meets the deck instead of reaching for a fixed spot.
+   TAIL GRAB (reverse Indy, hold S / G / Down in the air): S.gTail blends the same solver over to the tail: the tail kicks up
+   (pitch about the board's Z, nose is +X) and the back hand reaches behind for it instead of taking the toe edge. */
 function grabAdjust(bq) {
   var g = sm(S.grabAmt); if (g < .005) return;
-  bq.multiply(Q.setFromAxisAngle(new V(1,0,0), -.5*g)); bq.multiply(Q.setFromAxisAngle(new V(0,0,1), .08*g));
+  var tl = sm(S.gTail);
+  bq.multiply(Q.setFromAxisAngle(new V(1,0,0), -.5*g*(1 - tl))); bq.multiply(Q.setFromAxisAngle(new V(0,0,1), .08*g*(1 - tl) - .40*g*tl));
   var sh = rig.worldToLocal(arms[1].up.getWorldPosition(new V()));
-  var gOff = new V(-.02, .075, .10).applyQuaternion(bq);
-  var want = sh.clone().add(new V(-.04, -.46, .12)).sub(gOff), bp = board.position;
+  var gOff = new V(-.02 - .40*tl, .075 - .01*tl, .10 - .06*tl).applyQuaternion(bq);
+  var want = sh.clone().add(new V(-.04 - .18*tl, -.46 + .02*tl, .12 - .02*tl)).sub(gOff), bp = board.position;
   bp.y += cl(want.y - bp.y, 0, .33)*g; bp.x += cl(want.x - bp.x, -.12, .12)*g; bp.z += cl(want.z - bp.z, -.10, .10)*g;
   S.gHand.copy(bp).add(gOff);
 }
@@ -3514,12 +3488,15 @@ function sim(dt) {
   }
   if (pressEdge && inAir) { S.grabLatch = true; S.armed = false; }   // tap while rising still flicks the kickflip; hold = grab (also after the flip)
   if (!space) S.grabLatch = false;
-  var glHt = pos.y - terrH(pos.x, pos.z), glWant = !!brk && inAir && !grounded && !S.slam && S.mode !== "bail" && !flipBusy() && glHt > (S.glide ? .4 : .7);
-  if (glWant && !S.glide) banner("GLIDE");
-  S.glide = glWant; S.glideAmt = damp(S.glideAmt || 0, glWant ? 1 : 0, glWant ? 9 : 7, dt); if (S.glideAmt < .003) S.glideAmt = 0;
+  var abHt = pos.y - terrH(pos.x, pos.z), abWant = !!brk && inAir && !grounded && !S.slam && S.mode !== "bail" && !flipBusy() && abHt > (S.airbrake ? .4 : .7);
+  if (abWant && !S.airbrake) banner("AIRBRAKE");
+  S.airbrake = abWant; S.abAmt = damp(S.abAmt || 0, abWant ? 1 : 0, abWant ? 9 : 7, dt); if (S.abAmt < .003) S.abAmt = 0;
+  S.gTail = damp(S.gTail || 0, abWant ? 1 : 0, 14, dt); if (S.gTail < .003) S.gTail = 0;   // Indy -> tail grab blend
+  if (grounded || S.mode === "bail") S.chuteFuel = CH.dur; else if (abWant) S.chuteFuel = Math.max(0, S.chuteFuel - dt);
+  S.chuteAmt = S.abAmt * sm(cl(S.chuteFuel / (CH.fade * CH.dur), 0, 1));   // canopy strength: opens with the hold, fades as the fuel runs out
   var swGrab = !!S.swAir && S.switchT >= 0 && S.switchT < .9;
-  var gWant = (S.grabLatch && space || swGrab) && !S.kfPend && inAir && gH && !flipBusy() && !S.slam && !S.glide && S.mode !== "bail";
-  if (gWant && S.grabAmt < .02) banner("INDY GRAB");
+  var gWant = ((S.grabLatch && space) || swGrab || abWant) && !S.kfPend && inAir && gH && !flipBusy() && !S.slam && S.mode !== "bail";
+  if (gWant && S.grabAmt < .02 && !abWant) banner("INDY GRAB");
   S.grabAmt = damp(S.grabAmt, gWant ? 1 : 0, gWant ? 12 : (grounded ? 40 : 22), dt); if (S.grabAmt < .003) S.grabAmt = 0;
   camHold = space && S.holdT > .12 && S.mode !== "bail";   // camera push-in while Space is held (ground charge or air)
   S.spaceWas = space;
@@ -3573,11 +3550,7 @@ function sim(dt) {
   S.slAng = cl(S.slAng + S.slAngV * dt, -1.75, 1.75);
   S.slide = cl(-S.slDir * S.slAng / FEEL.maxAng, 0, 1);   // measured in the slide direction, so the wind-up doesn't count
   if (S.slide > .3) S.shake = Math.max(S.shake, FEEL.shake * S.slide * spN);
-  var yaw0 = yaw;
-  yaw -= X * (1 - .85*S.slide) * (1.5 - .7*Ss) * (1 + .5*S.cbC) * dt * (grounded ? cl(sp/6 + .3, 0, 1) : .4 + GL.steer * S.glideAmt);
-  if (S.glideAmt > 0 && !grounded) {   // wings bank: the heading change carries the velocity round, so left / right steers the glide
-    var dyG = (yaw - yaw0) * GL.bank * S.glideAmt, cg = Math.cos(dyG), sg = Math.sin(dyG), vx0 = vel.x;
-    vel.x = vx0 * cg + vel.z * sg; vel.z = -vx0 * sg + vel.z * cg; }   // crouching sharpens the carve
+  yaw -= X * (1 - .85*S.slide) * (1.5 - .7*Ss) * (1 + .5*S.cbC) * dt * (grounded ? cl(sp/6 + .3, 0, 1) : .4);   // crouching sharpens the carve
   /* reverse: rolling tail-first -> the heading flips 180 and the rig is counter-rotated by the same amount (zero visual pop),
      then the offset eases out so he pivots around under his own weight and carries on nose-first. */
   var fwdV = vel.x*Math.sin(yaw) + vel.z*Math.cos(yaw);
@@ -3649,8 +3622,8 @@ function sim(dt) {
       if (sketch) bail(true);
     }
   }
-  if (FL.on && !S.slam) vel.y -= FL.net * FLOW.pitch * (1 - S.glideAmt) * dt;
-  if (S.glideAmt > 0 && !grounded && !S.slam) applyGlide(vel, S.glideAmt, dt);   // mid-air dive / flare
+  if (FL.on && !S.slam) vel.y -= FL.net * FLOW.pitch * (1 - S.abAmt) * dt;   // holding the brake owns the flare: the chute replaces it
+  if (S.chuteAmt > 0 && !grounded && !S.slam) applyChute(vel, S.chuteAmt, dt);   // canopy drag
   vel.y -= 32*dt; if (S.slam && !grounded) vel.y -= (26 + 56 * S.slamPow) * dt; pos.addScaledVector(vel, dt);
   var g = terrH(pos.x, pos.z); nrmAt(pos.x, pos.z, nv);
   if (pos.y <= g) { pos.y = g; var vN = vel.dot(nv); if (vN < 0) {
@@ -3712,7 +3685,7 @@ function sim(dt) {
   }
   shadow.position.copy(pos).addScaledVector(nv, .05); if (RD) shadow.position.y = terrH(pos.x, pos.z) + .05;
   /* cloak reads FINAL bone matrices: after pose()/IK/ragdoll apply, before render */
-  if (CLK) CLK.update(dt, { crouch: Math.max(S.cb, S.cbC), charge: S.charge, slide: S.slide, grab: S.grabAmt, slam: S.slamAmt, wing: S.glideAmt || 0,
+  if (CLK) CLK.update(dt, { crouch: Math.max(S.cb, S.cbC), charge: S.charge, slide: S.slide, grab: S.grabAmt, slam: S.slamAmt, wing: S.chuteAmt || 0,
     revU: S.revU, boost: boostB, bailing: S.mode === "bail", velocity: vel }); m4.makeBasis(fwV, new V().crossVectors(nv, fwV), nv); shadow.quaternion.setFromRotationMatrix(m4); shadow.scale.set(.52, .22, 1);
   // wake + sand
   tAcc += dt; if (tAcc > .03) { tAcc = 0; trail.unshift({x:pos.x - fwV.x*1.2, z:pos.z - fwV.z*1.2, rx:rtV.x, rz:rtV.z, w:grounded ? 1 : 0}); if (trail.length > NR) trail.pop(); }
@@ -3746,10 +3719,10 @@ bd.style.display = "none"; document.getElementById("tg").textContent = "Debug te
 function bar(k, v, bi) { var b = els[k][0]; if (bi) { b.style.left = (50 + Math.min(v,0)*50) + "%"; b.style.width = Math.abs(v)*50 + "%"; } else { b.style.left = 0; b.style.width = v*100 + "%"; } els[k][1].textContent = v.toFixed(2); }
 function hud() { if (bd.style.display !== "none") { bar("x", X, 1); bar("y", S.slopeY, 1); bar("z", S.dlZ, 1); bar("s", cl(Ss*.5 + boostB*.5, 0, 1), 0); }
   var st = S.mode === "bail" ? (RD && RD.gu ? "getting back up" : S.big ? "WIPEOUT · ragdoll" : "caught · ragdoll")
-    : S.mode === "ollie" ? (S.slam ? "ollie · SLAM" : S.grabAmt > .3 ? "ollie · INDY GRAB" : S.kickflip ? "ollie · KICKFLIP" : "ollie")
+    : S.mode === "ollie" ? (S.slam ? "ollie · SLAM" : S.grabAmt > .3 ? (S.gTail > .5 ? "ollie · TAIL GRAB" : "ollie · INDY GRAB") : S.kickflip ? "ollie · KICKFLIP" : "ollie")
     : S.crouch ? "crouch · charge " + Math.round(S.charge * 100) + "%"
     : S.switchT >= 0 ? "switch stance · " + (S.goofy ? "goofy" : "regular")
-    : S.fly ? (S.grabAmt > .3 ? "air · INDY GRAB" : S.kickflip ? "air · KICKFLIP" : "airborne")
+    : S.fly ? (S.abAmt > .4 ? "air · AIRBRAKE" : S.grabAmt > .3 ? "air · INDY GRAB" : S.kickflip ? "air · KICKFLIP" : "airborne")
     : S.slide > .3 ? "BOARD SLIDE" : S.revU < 1 ? "revert · switching direction" : S.stopping ? "braking · foot drag"
     : S.aeroOn ? "TUCK · aero" : boostB > .5 ? "BOOST · aero tuck"
     : S.pushing ? "pushing" : grounded ? "grounded · " + (S.goofy ? "goofy" : "regular") : "airborne";
