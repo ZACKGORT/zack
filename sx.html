@@ -242,7 +242,7 @@ class ClothSim {
     constructor(o) {
         this.gravity = -9.8;
         this.damping = 1.4;
-        this.iterations = 4;
+        this.iterations = 6;
         this.maxSubSteps = 4;
         this.targetStep = 1 / 90;
         this.inertia = 0.85;
@@ -773,6 +773,7 @@ class SandNinjaCloak {
         add('hips', rig.pelvis, V(-0.09, -0.02, 0), V(0.09, -0.02, 0), 0.12);
         add('torso', rig.chest, V(0, -0.28, 0), V(0, 0.14, 0), 0.13);
         add('neck', rig.neck, V(0, 0, 0), V(0, 0.05, 0), 0.06);
+        add('head', rig.head, V(0, 0.09, 0), V(0, 0.19, 0), 0.15);   // head + hood volume, so the cape can't fold into it
         for (let s = 0; s < 2; s++) {
             add('thigh' + s, rig.thighs[s], V(0, -0.03, 0), V(0, -0.40, 0), 0.095);
             add('shin' + s, rig.shins[s], V(0, 0, 0), V(0, -0.40, 0), 0.07);
@@ -894,6 +895,22 @@ class SandNinjaCloak {
             this.wind.sample(p[i * 3], p[i * 3 + 1], p[i * 3 + 2], wd, i * 3);
         this.applyStateToColliders(dt, st);
         this.writePins();
+        {   // stance switch mirrors the whole rig (scale.z flips): the pins jump to the other side, so mirror the free cloth with them (cape is left/right symmetric: column i <-> cols-1-i)
+            const det = rig.root.matrixWorld.determinant() < 0 ? -1 : 1;
+            if (this._det !== undefined && det !== this._det && !this.first) {
+                const P = sim.pos, Q = sim.prev, C = sim.cols;
+                for (let j = 0; j < sim.rows; j++)
+                    for (let i = 0; i < (C >> 1); i++) {
+                        const a = (j * C + i) * 3, b = (j * C + C - 1 - i) * 3;
+                        for (let k = 0; k < 3; k++) {
+                            let t = P[a + k]; P[a + k] = P[b + k]; P[b + k] = t;
+                            t = Q[a + k]; Q[a + k] = Q[b + k]; Q[b + k] = t;
+                        }
+                    }
+                sim.pinFrom.set(sim.pinTo);
+            }
+            this._det = det;
+        }
         this.applyWing(dt, st);
         sim.shiftX = sx;
         sim.shiftY = sy;
@@ -959,6 +976,9 @@ class SandNinjaCloak {
             else if (nme === 'torso') {
                 cc.radiusAdd = 0.015 * any + 0.02 * m.grab + 0.025 * m.slam + 0.035 * (m.turn || 0);
                 cc.offZ = 0.02 * (m.grab + m.slam);
+            }
+            else if (nme === 'head') {
+                cc.radiusAdd = 0.02 * (m.turn || 0) + 0.015 * m.slam + 0.012 * Math.min(1, this.vel.length() / 25);   // thicker shell when fast: the cape is flung harder at speed
             }
             else if (nme.startsWith('shin')) {
                 cc.radiusAdd = 0.03 * m.grab;
