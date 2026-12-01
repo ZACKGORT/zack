@@ -659,7 +659,9 @@ function createCloakMaterial(opts = {}) {
 
 const DEFAULT_CLOAK = {
     cols: 29, rows: 23, length: 0.85,
-    topRadiusX: 0.30, topRadiusZ: 0.17, hemRadiusX: 0.52, hemRadiusZ: 0.34,
+    // Slightly broaden the shoulder yoke so the cloth clears the upper back
+    // without making the cape silhouette noticeably puffier.
+    topRadiusX: 0.34, topRadiusZ: 0.195, hemRadiusX: 0.52, hemRadiusZ: 0.34,
     collarY: 0.225, gapAngle: 1.25,
     wind: {}, sunDir: new THREE.Vector3(-0.5, 0.35, -0.8), sunColor: 0xffc27a, sunIntensity: 1.6,
     whipGain: 1.1, castShadow: false,
@@ -752,12 +754,24 @@ class SandNinjaCloak {
         const V = (x, y, z) => new THREE.Vector3(x, y, z);
         const add = (name, bone, a, b, r) => this.colliders.push(new ClothCollider(name, bone, a, b, r));
         add('hips', rig.pelvis, V(-0.09, -0.02, 0), V(0.09, -0.02, 0), 0.12);
+        // glutes: one capsule per cheek, fitted to the sport mesh's rear surface (the hips/thigh capsules stop ~7cm short of it)
+        add('glute0', rig.pelvis, V(0.082, 0.023, -0.064), V(0.082, -0.191, -0.064), 0.094);
+        add('glute1', rig.pelvis, V(-0.082, 0.023, -0.064), V(-0.082, -0.191, -0.064), 0.094);
+        // Broad shoulder / upper-back yoke collider. The shoulder shelf flares
+        // beyond the torso capsule, so span the full shoulder line and give the
+        // cloth a little extra clearance behind the deltoids and shoulder blades.
+        add('shoulders', rig.chest, V(-0.115, 0.155, -0.060), V(0.115, 0.155, -0.060), 0.116);
+        // A second, shallow upper-back capsule closes the gap between the neck
+        // and the torso collider during arm spread and torso twist.
+        add('upperBack', rig.chest, V(0, 0.105, -0.078), V(0, 0.205, -0.078), 0.092);
         add('torso', rig.chest, V(0, -0.28, 0), V(0, 0.14, 0), 0.13);
+        // Front-plane guard keeps loose cape panels from slipping around the torso.
+        add('frontGuard', rig.chest, V(0, -0.24, 0.105), V(0, 0.12, 0.105), 0.105);
         add('neck', rig.neck, V(0, 0, 0), V(0, 0.05, 0), 0.06);
         for (let s = 0; s < 2; s++) {
             add('thigh' + s, rig.thighs[s], V(0, -0.03, 0), V(0, -0.40, 0), 0.095);
             add('shin' + s, rig.shins[s], V(0, 0, 0), V(0, -0.40, 0), 0.07);
-            add('upperArm' + s, rig.shoulders[s], V(0, 0, 0), V(0, -0.25, 0), 0.068);
+            add('upperArm' + s, rig.shoulders[s], V(0, 0.04, 0), V(0, -0.25, 0), 0.068);
             add('forearm' + s, rig.forearms[s], V(0, 0, 0), V(0, -0.24, 0), 0.056);
         }
         this.thighSide = [Math.sign(rig.thighs[0].position.x) || 1, Math.sign(rig.thighs[1].position.x) || -1];
@@ -883,6 +897,27 @@ class SandNinjaCloak {
         if (teleport)
             this.placeAtBind();
         sim.update(dt);
+        // Keep the cape behind the rider's front plane. Capsule collisions alone
+        // can let a fast hem corner travel around the side and settle across the
+        // chest. Project affected cloth particles back and correct prev as well,
+        // avoiding a velocity spike on the following Verlet step.
+        const cp = sim.pos, cq = sim.prev, chest = rig.chest;
+        const local = SandNinjaCloak._frontTmp || (SandNinjaCloak._frontTmp = new THREE.Vector3());
+        const frontLimit = 0.035;
+        for (let j = PIN_ROWS; j < sim.rows; j++) {
+            for (let i = 0; i < sim.cols; i++) {
+                const o = (j * sim.cols + i) * 3;
+                local.set(cp[o], cp[o + 1], cp[o + 2]);
+                chest.worldToLocal(local);
+                if (local.z > frontLimit && Math.abs(local.x) < 0.39 && local.y < 0.17) {
+                    local.z = frontLimit;
+                    chest.localToWorld(local);
+                    cp[o] = cq[o] = local.x;
+                    cp[o + 1] = cq[o + 1] = local.y;
+                    cp[o + 2] = cq[o + 2] = local.z;
+                }
+            }
+        }
         this.mesh.geometry.attributes.position.needsUpdate = true;
         this.mesh.geometry.attributes.normal.needsUpdate = true;
         this.uniforms.uTime.value += dt;
@@ -928,7 +963,11 @@ class SandNinjaCloak {
                 cc.radiusScale = 1 + 0.10 * any + 0.20 * m.slide;
                 cc.offY = 0.03 * any;
             }
-            else if (nme === 'torso') {
+            else if (nme.startsWith('glute')) {
+                cc.radiusScale = 1 + 0.06 * any + 0.12 * m.slide;
+                cc.offY = 0.02 * any;
+            }
+            else if (nme === 'torso' || nme === 'shoulders' || nme === 'upperBack' || nme === 'frontGuard') {
                 cc.radiusAdd = 0.015 * any + 0.02 * m.grab + 0.025 * m.slam;
                 cc.offZ = 0.02 * (m.grab + m.slam);
             }
@@ -1867,12 +1906,17 @@ function myHead() {
         wT.lerp(swW, swArm);
         eT.lerp(swE, swArm);
       }
-      // Keep the rear/right elbow relaxed and level in the cruise/coast pose.
-      // A slight downward adjustment counters the authored upward angle without
-      // changing the arm during switch, ollie or airborne articulation.
-      if (!ol && S.mode === "ride" && e[0] === 1 && S.switchT < 0 && !S.fly) {
-        eT.x -= 0.022;
-        eT.y -= 0.018;
+      // Grounded cruise: rebuild the rear arm (arm[1]) from a clean chest-local
+      // pose instead of blending its unstable mocap targets. The elbow is kept
+      // outboard and slightly behind the torso; the wrist continues that line
+      // so the forearm cannot fold across the chest as the rider leans or turns.
+      // The lead arm keeps its authored cruise motion.
+      if (!ol && e[0] === 1 && S.mode === "ride" && S.switchT < 0 &&
+          !S.fly && S.cb < 0.05 && aw < 0.01 && S.grabAmt < 0.01) {
+        var rearElbowLocal = new V(-0.335, 0.105, -0.085);
+        var rearWristLocal = new V(-0.465, 0.035, -0.145);
+        eT.copy(rig.worldToLocal(chest.localToWorld(rearElbowLocal)));
+        wT.copy(rig.worldToLocal(chest.localToWorld(rearWristLocal)));
       }
       // Landing/coasting: pure mocap targets + natural pole (no residual offsets)
       if (!ol) { (S.armPrev = S.armPrev || [])[e[0]] = { w: wT.clone(), e: eT.clone() }; }
