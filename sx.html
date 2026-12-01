@@ -1746,6 +1746,11 @@ function myHead() {
         bq.setFromEuler(E.set(0, 0, -0.04 * lb));
         board.quaternion.multiply(bq);
       }
+      // Tail-drag brake check: front foot lifts a touch, tail dips and scrapes (nose is +X)
+      if (S.tcT >= 0) {
+        bq.setFromEuler(E.set(0, 0, 0.13 * Math.sin(PI * cl(S.tcT / 0.32, 0, 1))));
+        board.quaternion.multiply(bq);
+      }
       var clipAR = aR.clone();
       // During crouch/charge, advance olFeet so the rear foot slides onto the tail
       // (same prep stance as the ollie pop). Front foot stays near bolts.
@@ -2154,7 +2159,7 @@ function switchStance() {
   }
 }
 /* ---------- mobile controls: floating stick (push / flick-ollie) + Ollie / Switch / Auto ---------- */
-var lastFlick = 0, tSteer = 0, usingTouch = false, autoPush = true, stick = null, STICK_R = 54;
+var lastFlick = 0, lastTail = 0, tSteer = 0, usingTouch = false, autoPush = true, stick = null, STICK_R = 54;
 function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {} }
 var stickEl = document.getElementById("stick"), knobEl = document.getElementById("stickKnob"), upLb = stickEl.querySelector(".lb.u");
 function syncAuto() { upLb.textContent = "push"; }
@@ -2162,7 +2167,7 @@ syncAuto();
 function applyStick() {
   var x = stick ? stick.x : 0, y = stick ? stick.y : 0, dz = .14, ax = Math.abs(x);
   tSteer = ax < dz ? 0 : Math.pow((ax - dz) / (1 - dz), 1.15) * (x > 0 ? 1 : -1);      // +x = right, same sign as raw
-  KEY.KeyW = (y < -.4 && performance.now() - lastFlick > 450) ? 1 : 0; KEY.KeyS = y > .4 ? 1 : 0;                                 // hold up = push, upward flick = ollie, down = brake (+ steer at speed = board slide)
+  KEY.KeyW = (y < -.4 && performance.now() - lastFlick > 450) ? 1 : 0; KEY.KeyS = (y > .4 && performance.now() - lastTail > 450) ? 1 : 0;                                 // hold up = push, upward flick = ollie, down = brake (+ steer at speed = board slide)
 }
 function tapSpace() { KEY.Space = 1; buzz(12); setTimeout(function () { if (!(stick && stick.lp)) KEY.Space = 0; }, 110); }     // flick: tap = ollie on ground, kickflip in air
 function lpArm() { if (!stick) return; clearTimeout(stick.lpT); stick.lpT = setTimeout(function () {                         // long press (thumb parked near centre): hold = power ollie charge / indy grab
@@ -2172,7 +2177,10 @@ function flickCheck(e) { var n = performance.now(), h = stick.hist; h.push({ t: 
   // movements should remain steering input, not accidentally trigger a pop.
   if (!stick.lp && h.length > 1 && n - lastFlick > 320) {
     var up = h[0].y - e.clientY, sideways = Math.abs(e.clientX - h[0].x);
-    if (up > 82 && sideways < up * .55) { lastFlick = n; stick.hist = []; tapSpace(); }
+    var dn = e.clientY - h[0].y;
+    if (up > 82 && sideways < up * .55) { lastFlick = n; stick.hist = []; tapSpace(); }                                    // north: ollie
+    else if (up > 70 && sideways >= up * .55 && sideways < up * 2) { lastFlick = n; stick.hist = []; switchStance(); buzz(10); }   // NE / NW: switch stance
+    else if (dn > 70 && sideways < dn * .6 && grounded && S.mode === "ride" && !(S.tcT >= 0)) { lastFlick = lastTail = n; stick.hist = []; S.tcT = 0; buzz(7); }   // south: tail-drag brake check
   }
   if (Math.hypot(stick.x, stick.y) > .3) clearTimeout(stick.lpT); else if (!stick.lp) lpArm(); }
 function stickStart(e) { stick = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0, hist: [{ t: performance.now(), x: e.clientX, y: e.clientY }], lp: false, lpT: 0 }; lpArm();
@@ -2533,7 +2541,7 @@ X.addUrl=function(u){if(u){pl.push({n:u.split("/").pop().split("?")[0]||u,u:u});
 X.tick=function(dt){if(!ac||ac.state!="running")return;var sp=vel.length(),g=!!grounded,m=S.mode,ri=m=="ride"||m=="ollie",air=!g&&ri,sl=S.slide||0,q=P;
 st(L.roll,g&&ri?Math.min(1,sp/30)*.2:0,300+sp*45);st(L.rum,g&&ri?Math.min(1,sp/25)*.55:0,90+sp*7);st(L.wind,Math.pow(Math.min(1,sp/45),1.4)*(.2+.15*(S.aero||0)+(air?.1:0)),400+sp*40);
 st(L.sl,sl>.1&&g?sl*Math.min(1,sp/20)*.3:0,1500+sp*50);st(L.dr,S.stopping&&sp>2?Math.min(1,sp/15)*.25:0,500+sp*20);st(L.amb,.05);
-if(m=="bail"&&q.m!="bail")bail(S.big);if(m!="bail"&&q.m=="bail")bu({k:"s",f:1200,f2:500,d:.4,g:.12});q.m=m;
+if(m=="bail"&&q.m!="bail")bail(S.big);if(m!="bail"&&q.m=="bail")bu({k:"s",f:1200,f2:500,d:.4,g:.12});q.m=m;var tc=S.tcT>=0;if(tc&&!q.tc){bu({f:1700,f2:650,q:.8,d:.26,g:.32});bu({k:"b",ty:"lowpass",f:400,f2:150,d:.2,g:.25});ck(.18,0,1100)}q.tc=tc;
 var po=m=="ollie"&&popped;if(po&&!q.pop){ck(.5,0,2600);th(.25+.12*(S.popMul||1),0,110);bu({k:"s",f:900,f2:300,d:.15,g:.15,rv:.2})}q.pop=po;
 if(S.kickflip&&!q.kf){ck(.4,0,3000);for(var i=1;i<6;i++)bu({t:i*.055,f:2400+i*150,q:3,d:.03,g:.14/i});ck(.3,.38,1500)}q.kf=S.kickflip;
 var gr=S.grabAmt>.5;if(gr&&!q.gr)bu({k:"s",f:1600,f2:700,q:1.2,d:.2,g:.25});q.gr=gr;
@@ -2793,7 +2801,7 @@ function sim(dt) {
   } else { S.revOff = 0; S.revLead = 0; }
   var fx = Math.sin(yaw), fz = Math.cos(yaw);
   fT.set(fx, 0, fz); fT.addScaledVector(nv, -fT.dot(nv)).normalize(); rT.crossVectors(fT, nv);
-  if (grounded) { vel.addScaledVector(fT, (((S.crouch ? 0 : (thr || rc ? 1 : 0))*24) + (shift ? 30 : 0)) * dt); if (stopNow) vel.multiplyScalar(1 - 2.5*(1 - FEEL.brakeFade*S.slide)*dt); if (S.mode === "bail") vel.multiplyScalar(1 - (S.big ? 2.4 : 1.7)*dt);
+  if (grounded) { vel.addScaledVector(fT, (((S.crouch ? 0 : (thr || rc ? 1 : 0))*24) + (shift ? 30 : 0)) * dt); if (stopNow) vel.multiplyScalar(1 - 2.5*(1 - FEEL.brakeFade*S.slide)*dt); if (S.tcT >= 0) { S.tcT += dt; vel.multiplyScalar(1 - .8*Math.sin(PI*cl(S.tcT/.32, 0, 1))*dt); if (S.tcT >= .32 || S.mode !== "ride") S.tcT = -1; } if (S.mode === "bail") vel.multiplyScalar(1 - (S.big ? 2.4 : 1.7)*dt);
     var grip = 4.5 + (FEEL.slideGrip - 4.5) * S.slide;     // the board is sideways: the line stops being forced forward
     vel.addScaledVector(rT, -vel.dot(rT) * cl(grip*dt, 0, 1)); vel.multiplyScalar(1 - .1*dt);
     // Momentum-driven powerslide: accelerate perpendicular to the ACTUAL travel
