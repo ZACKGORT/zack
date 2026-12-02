@@ -2543,11 +2543,16 @@ function respawn() { RD = null; if (typeof CLK !== "undefined" && CLK) CLK.reset
   if (LANDSCAPE.slope) { sx = 0; sz = 96; }
   else if (LANDSCAPE.oasis) { sx = 88; sz = 120; }
   else { sx = 94; sz = 118; }  // LEVEL
-  // nrmAt: normal points up; its XZ points toward higher ground. Downhill is the opposite.
+  // Heightfield normal XZ points downhill (toward lower ground). Face that way.
   var n = new V(); nrmAt(sx, sz, n);
-  var dlx = -n.x, dlz = -n.z;
-  var dl = Math.hypot(dlx, dlz) || 1;
-  dlx /= dl; dlz /= dl;
+  var dlx = n.x, dlz = n.z;
+  var dl = Math.hypot(dlx, dlz);
+  if (dl < 1e-4) {
+    if (LANDSCAPE.slope) { dlx = 0; dlz = -1; }
+    else { dlx = 0; dlz = 1; }
+  } else { dlx /= dl; dlz /= dl; }
+  // On slope, fall line is -Z; force it if the sampled normal is nearly cross-slope
+  if (LANDSCAPE.slope && Math.abs(dlz) < 0.55) { dlx = 0; dlz = -1; }
   // yaw forward = (sin(yaw), cos(yaw))
   yaw = Math.atan2(dlx, dlz);
   vel.set(dlx * 8, 0, dlz * 8);
@@ -3634,12 +3639,12 @@ var CHAR_SCHEMES = {
   black: {
     label: "BLACK",
     pal: [null, [28, 28, 32], [18, 18, 20], [40, 40, 44], [240, 236, 226], [200, 190, 170]],
-    cape: { base: 0x1a1a1e, dust: 0x0a0a0c, edge: 0x050506, sss: 0x505058 }
+    cape: { base: 0xf4f4f8, dust: 0xc8c8d2, edge: 0x8a8a96, sss: 0xffffff }
   },
   pink: {
     label: "PINK",
     // The sporty model keeps its own original painted textures/colors.
-    cape: { base: 0xeef2f8, dust: 0x9aa3b5, edge: 0x3a4050, sss: 0xffffff }
+    cape: { base: 0xe8b41a, dust: 0xb07a0c, edge: 0x6a4808, sss: 0xffe08a }
   }
 };
 var CHAR_SCHEME_ORDER = ["red", "blue", "black", "pink"];
