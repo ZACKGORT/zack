@@ -1815,7 +1815,7 @@ function myHead() {
       o = base;
       if (S.wRide > 0) { rp = fr(CLIP.ride, S.phase * CLIP.ride.dur, true); o = mix(base, rp, S.wRide); }
     }
-    var tuck = S.mode === "ride" ? cl((S.v - 10) / 16, 0, 1) : 0;
+    var tuck = 0;  // no automatic speed-based tuck
     var dip = 0;
     if (S.landT > 0 && S.landD > 0) {
       // Landing absorb: compress, slow rise, tiny rebound — slam uses a deeper, slower curve
@@ -3576,7 +3576,7 @@ function sim(dt) {
   var stopNow = !!(brk || KEY.AltLeft || KEY.AltRight);
   var px = X; X = damp(X, raw, 9, dt); dl = damp(dl, cl((X - px) / dt / 7, -1, 1), 16, dt);   // Axis 1 + Axis 3
   var sp = vel.length(); Ss = damp(Ss, cl(sp/45, 0, 1), 4, dt);                              // Axis 4
-  if (shift && sp > 8 || sp > 36) boostOn = true; else if (sp < 30 && !shift) boostOn = false;
+  if (shift && sp > 8) boostOn = true; else if (!shift) boostOn = false;
   boostB = damp(boostB, boostOn ? 1 : 0, 7, dt); S.t += dt;
   nrmAt(pos.x, pos.z, nv); grounded = pos.y - terrH(pos.x, pos.z) < .3;
   /* ====== skate.html input state machine: crouch/charge, ollie, kickflip, tuck/strain, slam, stance switch, fly ====== */
@@ -3646,10 +3646,10 @@ function sim(dt) {
   }
   S.rcWas = slamKey;
   if (S.slam) S.slamAmt = Math.min(1, Math.max(S.slamAmt, S.slamPow) + dt * 6); else S.slamAmt = Math.max(0, S.slamAmt - dt * 4);
-  // tuck: long hold of push / right-click at speed. Boost (Shift / very fast) also tucks, as sand_skate already did.
+  // tuck: long hold of push / right-click at speed only (no automatic high-speed or boost tuck).
   var wantAero = !stopNow && S.mode === "ride" && !S.crouch && S.tuckBreak <= 0 && !S.slam && ((rc && S.rcT > .4) || (pk && S.pkT > .3)) && sp > (S.aeroOn ? 10 : 15);
   S.aeroOn = wantAero;
-  var aeroT = (wantAero || (boostOn && S.tuckBreak <= 0 && S.mode === "ride")) ? 1 : 0;
+  var aeroT = wantAero ? 1 : 0;
   S.aero += (aeroT - S.aero) * Math.min(1, dt * (aeroT ? 6 : (S.fly ? 22 : 9)));
   // hard push: push held but not (yet) tucked -> the strained lean + faster strokes
   var hard = (rc || pk) && !stopNow && S.mode === "ride" && !S.crouch && !S.aeroOn && grounded;
