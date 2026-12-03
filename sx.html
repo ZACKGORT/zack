@@ -13,7 +13,7 @@
  <div class="gateCard"><div class="eyebrow">zack.cx / sx</div><h1>Skate<br>Experience</h1><p id="sxGateCopy">A little room to move. Find your line, build speed, and take it from there.</p><button id="sxGateAction" type="button">Start skating</button></div>
 </div>
 <div id="spd"><b id="spN">0</b><span>km/h</span><i><u id="spB"></u></i></div>
-<button id="bLogo" type="button" aria-label="Open title card and reset session" title="zack.cx — title / reset"><iframe title="zack.cx globe logo" tabindex="-1"></iframe></button><div id="bar"><button class="tb" id="bMus" type="button" aria-label="Music on/off" title="Music on/off">♪</button><button class="tb" id="bPrev" type="button" hidden aria-label="Previous track" title="Previous track">⏮</button><button class="tb" id="bMPlay" type="button" hidden aria-label="Pause music" title="Pause music">Ⅱ</button><button class="tb" id="bNext" type="button" hidden aria-label="Next track" title="Next track">⏭</button><button class="tb" id="bSfx" type="button" aria-pressed="true" title="Sound effects on/off">SFX</button><button class="tb" id="bHelp" type="button" aria-label="Controls" title="Controls (?)">?</button><button class="tb" id="bLandscape" type="button" aria-pressed="false" title="Cycle between level, slope, and beach landscapes">BEACH</button></div>
+<button id="bLogo" type="button" aria-label="Open title card and reset session" title="zack.cx — title / reset"><iframe title="zack.cx globe logo" tabindex="-1"></iframe></button><div id="bar"><button class="tb" id="bMus" type="button" aria-label="Music on/off" title="Music on/off">♪</button><button class="tb" id="bPrev" type="button" hidden aria-label="Previous track" title="Previous track">⏮</button><button class="tb" id="bMPlay" type="button" hidden aria-label="Pause music" title="Pause music">Ⅱ</button><button class="tb" id="bNext" type="button" hidden aria-label="Next track" title="Next track">⏭</button><button class="tb" id="bSfx" type="button" aria-pressed="true" title="Sound effects on/off">SFX</button><button class="tb" id="bHelp" type="button" aria-label="Controls" title="Controls (?)">?</button><button class="tb" id="bLandscape" type="button" aria-pressed="false" title="Cycle between level, slope, and beach landscapes">BEACH</button><button class="tb on" id="bGroup" type="button" aria-pressed="true" title="Show or hide the group riders on every landscape">GROUP</button></div>
 <div id="sheet" hidden><div class="card" role="dialog" aria-label="Controls"><header><b>Controls</b><button class="tb" id="shX" type="button" aria-label="Close">✕</button></header><div class="g"><section><h4>Move</h4><p><kbd>W ↑</kbd>push · hold at speed to tuck</p><p><kbd>Right-click</kbd>push on ground · switch in air</p><p><kbd>A D ← →</kbd>steer</p><p><kbd>S ↓</kbd>brake · with A/D at speed: board slide · in air: tail grab</p><p><kbd>Shift</kbd>boost</p></section><section><h4>Tricks</h4><p><kbd>Space</kbd>hold to crouch, release to ollie</p><p><kbd>Space</kbd>tap mid-air: kickflip · hold: indy grab</p><p><kbd>E</kbd>slam after a charged ollie</p><p><kbd>roll back</kbd>auto revert</p></section><section><h4>Landing</h4><p>Land parallel to the slope to keep your speed (a clean landing gains a little) · a bad case scrubs it</p><p><kbd>push</kbd>on ground to build speed · right-click in air to switch</p><h4 style="margin-top:12px">System</h4><p><kbd>B</kbd>bail <kbd>R</kbd>record / stop <kbd>Esc</kbd> then <kbd>X</kbd>mute all <kbd>?</kbd>this panel</p><p>Touch: stick steers, pushes and brakes · Ollie button: hold, release</p></section></div></div></div>
 <div id="touch" aria-label="Mobile controls"><div id="stick" class="idle" aria-hidden="true"><span class="lb u">push</span><span class="lb d">brake</span><span class="lb l">&#9664;</span><span class="lb r">&#9654;</span><i id="stickKnob"></i></div>
 <div id="acts"><button type="button" id="bRec" aria-label="Record the skate scene">● REC</button><button type="button" id="bTuck" data-k="Space" aria-label="Ollie: hold to charge, release to launch">Ollie<span class="hint">hold · release</span></button><button type="button" id="bSwitch" data-k="Switch" aria-label="Switch stance">Switch</button></div></div><div id="help">Right-click: push on ground · switch in air · move cursor to steer · Space ollie · <b>?</b> all controls</div>
@@ -3780,12 +3780,20 @@ function syncLandscapeMode(){
   landscapeBtn.setAttribute("aria-pressed",(LANDSCAPE.slope||LANDSCAPE.beach)?"true":"false");
   landscapeBtn.textContent=LANDSCAPE.beach?"BEACH":(LANDSCAPE.slope?"SLOPE":"LEVEL");
   ENV.setMode(LANDSCAPE.beach);
+  // Landscape changes never switch the group off: the followers use the active terrain height.
 }
+var groupBtn = document.getElementById("bGroup"), groupEnabled = true;
+function syncGroup() {
+  groupBtn.classList.toggle("on", groupEnabled);
+  groupBtn.setAttribute("aria-pressed", groupEnabled ? "true" : "false");
+  if (typeof AMBIENT_SKATERS !== "undefined") AMBIENT_SKATERS.setVisible(groupEnabled);
+}
+groupBtn.addEventListener("click", function () { groupEnabled = !groupEnabled; syncGroup(); });
 landscapeBtn.addEventListener("click",function(){
   if(!LANDSCAPE.slope&&!LANDSCAPE.beach){LANDSCAPE.slope=true;LANDSCAPE.beach=false;}
   else if(LANDSCAPE.slope){LANDSCAPE.slope=false;LANDSCAPE.beach=true;}
   else{LANDSCAPE.slope=false;LANDSCAPE.beach=false;}
-  syncLandscapeMode(); respawn(); buildTerrain(pos.x, pos.z); ENV.rebuild(true);
+  syncLandscapeMode(); syncGroup(); respawn(); buildTerrain(pos.x, pos.z); ENV.rebuild(true);
 });
 
 /* ---------- character selection + color scheme ---------- */
@@ -3858,6 +3866,522 @@ try { CLK = new __CLOAK.SandNinjaCloak(scene, { root: rig, pelvis: pelvis, chest
   shoulders: [arms[0].up, arms[1].up], forearms: [arms[0].lo, arms[1].lo], thighs: [legs[0].up, legs[1].up], shins: [legs[0].lo, legs[1].lo] },
   { castShadow: true, sunDir: sunDir.clone(), wind: { dirX: -sunDir.z, dirZ: sunDir.x } }); }
 catch (err) { CLK = null; console.warn("cloak init failed", err); }
+
+/* ---------- BEACH FOLLOWERS ----------
+   Two shadow riders that follow the lead skater. Every frame the lead rig's full
+   pose (root transform + every bone) is recorded into a short ring buffer; each
+   follower replays that history a fraction of a second late, shifted to its own
+   side of the path. An adaptive trick randomizer lets Pink and Yellow decide
+   independently whether to mirror, skip, delay, or (when history allows) echo a
+   past existing trick segment — using only poses already recorded from the lead.
+   Cost control: no capes, no shadows, hoodie recolor at 512px once per colorway,
+   one follower built per frame. */
+var AMBIENT_SKATERS = (function () {
+  var TEX_SIZE = 512, CAP = 360;                 // CAP frames of history (~6s at 60fps)
+  // gap = metres behind the lead along its path, swing = how far that gap breathes in and out (+/- metres),
+  // lane = metres to the side of the lead's path, minDelay = smallest replay delay in seconds.
+  // The replay delay is derived from gap and the lead's speed, so spacing stays put at any speed.
+  // Yellow is the front-runner (right at the lead's shoulder); pink trails and drifts back.
+  var FOLLOWERS = [
+    // At speed, pack order is lead → yellow (2nd) → pink (3rd). gapFast/forwardFast blend in with speed.
+    { key: "pink",   gap: 4.4, gapFast: 5.6, swing: 1.0, lane: -2.3, minDelay: 0.28, forward: 0.0, forwardFast: 0.0, reaction: 0.42, variance: 0.34, pulseMin: 5.5, pulseMax: 9.0, pulseLag: 0.55, goofy: false,
+      // relaxed mirror bias: high chance to follow, occasional skip / late reaction
+      mirrorW: 0.62, skipW: 0.22, lateW: 0.12, echoW: 0.04, coolMin: 1.6, coolMax: 3.4, spontMin: 7.5, spontMax: 14.0 },
+    { key: "yellow", gap: 0.9, gapFast: 2.8, swing: 0.45, lane:  2.3, minDelay: 0.18, forward: 0.55, forwardFast: 0.0, reaction: 0.95, variance: 0.65, pulseMin: 3.2, pulseMax: 6.2, pulseLag: 1.05, goofy: true,
+      // adventurous: more skip / late / echo improvisation, shorter cooldown, more spontaneous
+      mirrorW: 0.34, skipW: 0.24, lateW: 0.22, echoW: 0.20, coolMin: 0.9, coolMax: 2.2, spontMin: 4.0, spontMax: 9.0 }
+  ];
+  var MAX_DELAY = 1.6, DELAY_SLEW = 0.6;   // seconds; slew = max change in delay per second
+  // Speed at which gap/forward fully blend to the "fast pack" values (m/s). Beach tops ~17–21; level higher.
+  var PACK_SPEED_SOFT = 8, PACK_SPEED_FULL = 18;
+  var npcs = [], spawned = 0, visible = false, leadWasBailing = false;
+  var maskData = null, maskRequested = false;
+  var hoodieTextures = {};
+  var palette = { pink: { hoodie: [255, 104, 178] }, yellow: { hoodie: [250, 207, 62] } };
+
+  /* ---- lead trick markers (existing player tricks only) ----
+     type is one of: ollie, kickflip, grab, switch, slam
+     start/end are clock times in the pose history. */
+  var TRICK_CAP = 24, tricks = [], trickCount = 0, trickStart = 0;
+  var leadEvt = { mode: "", kick: false, grab: false, sw: false, slam: false, air: false };
+  var activeTrick = null; // { type, t0 } while the lead is mid-trick
+
+  function pushTrick(type, t0, t1) {
+    if (t1 <= t0 + 0.08) return;
+    var idx;
+    if (trickCount < TRICK_CAP) { idx = (trickStart + trickCount) % TRICK_CAP; trickCount++; }
+    else { idx = trickStart; trickStart = (trickStart + 1) % TRICK_CAP; }
+    tricks[idx] = { type: type, t0: t0, t1: t1 };
+  }
+  function detectLeadTricks() {
+    var mode = S.mode || "", kick = !!S.kickflip, grab = (S.grabAmt || 0) > 0.28,
+        sw = (S.switchT || -1) >= 0, slam = (S.slamAmt || 0) > 0.25 || !!S.slam,
+        air = mode === "ollie" || !!S.fly || !!(S.ol);
+    // rising edges / state changes → open or close trick windows on the history clock
+    if (mode === "ollie" && leadEvt.mode !== "ollie") {
+      if (activeTrick) pushTrick(activeTrick.type, activeTrick.t0, clock);
+      activeTrick = { type: "ollie", t0: clock };
+    }
+    if (kick && !leadEvt.kick) {
+      if (activeTrick && activeTrick.type !== "kickflip") pushTrick(activeTrick.type, activeTrick.t0, clock);
+      activeTrick = { type: "kickflip", t0: clock };
+    }
+    if (grab && !leadEvt.grab && (mode === "ollie" || S.fly)) {
+      // hold/grab while already airborne — tag as grab segment
+      if (!activeTrick || (activeTrick.type !== "kickflip" && activeTrick.type !== "grab")) {
+        if (activeTrick) pushTrick(activeTrick.type, activeTrick.t0, clock);
+        activeTrick = { type: "grab", t0: clock };
+      } else if (activeTrick.type === "ollie") {
+        activeTrick.type = "grab";
+      }
+    }
+    if (sw && !leadEvt.sw) {
+      if (activeTrick) pushTrick(activeTrick.type, activeTrick.t0, clock);
+      activeTrick = { type: "switch", t0: clock };
+    }
+    if (slam && !leadEvt.slam) {
+      if (activeTrick) pushTrick(activeTrick.type, activeTrick.t0, clock);
+      activeTrick = { type: "slam", t0: clock };
+    }
+    // close when returning to grounded ride without air flags
+    var settled = mode === "ride" && !S.fly && !S.ol && (S.oT < 0 || S.oT === undefined) && !kick && !grab && !sw && !slam;
+    if (activeTrick && settled) {
+      pushTrick(activeTrick.type, activeTrick.t0, clock);
+      activeTrick = null;
+    }
+    // bail aborts any open window
+    if (mode === "bail" && activeTrick) {
+      pushTrick(activeTrick.type, activeTrick.t0, clock);
+      activeTrick = null;
+    }
+    leadEvt.mode = mode; leadEvt.kick = kick; leadEvt.grab = grab; leadEvt.sw = sw; leadEvt.slam = slam; leadEvt.air = air;
+  }
+  function latestTrickOf(preferTypes, maxAge) {
+    var best = null, age0 = maxAge || 5.5;
+    for (var i = 0; i < trickCount; i++) {
+      var tr = tricks[(trickStart + i) % TRICK_CAP];
+      if (!tr) continue;
+      var age = clock - tr.t1;
+      if (age < 0.15 || age > age0) continue;
+      if (preferTypes && preferTypes.indexOf(tr.type) < 0) continue;
+      if (!best || tr.t1 > best.t1) best = tr;
+    }
+    // fallback: any recent trick
+    if (!best && preferTypes) return latestTrickOf(null, age0);
+    return best;
+  }
+  function leadTrickSignal() {
+    // current live lead action the NPCs can react to
+    if (S.mode === "bail") return null;
+    if (S.kickflip) return "kickflip";
+    if ((S.grabAmt || 0) > 0.28 && (S.mode === "ollie" || S.fly)) return "grab";
+    if ((S.switchT || -1) >= 0) return "switch";
+    if ((S.slamAmt || 0) > 0.25 || S.slam) return "slam";
+    if (S.mode === "ollie" || (S.ol && S.oT >= 0)) return "ollie";
+    if (S.fly) return "air";
+    return null;
+  }
+
+  /* ---- pose history ring buffer ----
+     frame layout: [0..2] rig.position  [3..6] rig.quaternion  [7..9] rig.scale
+                   [10..12] physics pos  [13..] 7 floats per rig node (pos3 + quat4) */
+  var srcNodes = null, stride = 0, H = null, times = new Float64Array(CAP);
+  var hStart = 0, hCount = 0, clock = 0, fr0 = 0, fr1 = 0, ff = 0;
+
+  function ensureHistory() {
+    if (srcNodes) return;
+    srcNodes = [];
+    rig.traverse(function (o) { if (o !== rig) srcNodes.push(o); });
+    stride = 13 + srcNodes.length * 7;
+    H = new Float32Array(CAP * stride);
+  }
+  function record(dt) {
+    clock += dt;
+    if (hCount) {                                  // teleport (respawn): drop the old trail
+      var lo = ((hStart + hCount - 1) % CAP) * stride, dx = pos.x - H[lo + 10], dz = pos.z - H[lo + 12];
+      if (dx * dx + dz * dz > 36) { hCount = 0; trickCount = 0; activeTrick = null; }
+    }
+    var idx;
+    if (hCount < CAP) { idx = (hStart + hCount) % CAP; hCount++; }
+    else { idx = hStart; hStart = (hStart + 1) % CAP; }
+    var o = idx * stride; times[idx] = clock;
+    H[o] = rig.position.x; H[o + 1] = rig.position.y; H[o + 2] = rig.position.z;
+    H[o + 3] = rig.quaternion.x; H[o + 4] = rig.quaternion.y; H[o + 5] = rig.quaternion.z; H[o + 6] = rig.quaternion.w;
+    H[o + 7] = rig.scale.x; H[o + 8] = rig.scale.y; H[o + 9] = rig.scale.z;
+    H[o + 10] = pos.x; H[o + 11] = pos.y; H[o + 12] = pos.z;
+    for (var i = 0, b = o + 13; i < srcNodes.length; i++, b += 7) {
+      var nd = srcNodes[i], q = nd.quaternion;
+      H[b] = nd.position.x; H[b + 1] = nd.position.y; H[b + 2] = nd.position.z;
+      H[b + 3] = q.x; H[b + 4] = q.y; H[b + 5] = q.z; H[b + 6] = q.w;
+    }
+  }
+  // find the two recorded frames around time T; sets fr0 / fr1 / ff. false if T predates the history.
+  function locate(T) {
+    if (!hCount || T < times[hStart]) return false;
+    var lo = 0, hi = hCount - 1;
+    while (lo < hi) { var mid = (lo + hi + 1) >> 1; if (times[(hStart + mid) % CAP] <= T) lo = mid; else hi = mid - 1; }
+    fr0 = (hStart + lo) % CAP; fr1 = lo < hCount - 1 ? (hStart + lo + 1) % CAP : fr0;
+    ff = fr1 === fr0 ? 0 : Math.min(1, (T - times[fr0]) / (times[fr1] - times[fr0]));
+    return true;
+  }
+  function nlerpInto(target, o0, o1, f) {          // H[o0..o0+3] -> H[o1..o1+3], written to a THREE.Quaternion
+    var x0 = H[o0], y0 = H[o0 + 1], z0 = H[o0 + 2], w0 = H[o0 + 3];
+    var s = (x0 * H[o1] + y0 * H[o1 + 1] + z0 * H[o1 + 2] + w0 * H[o1 + 3]) < 0 ? -1 : 1;
+    var x = x0 + (s * H[o1] - x0) * f, y = y0 + (s * H[o1 + 1] - y0) * f, z = z0 + (s * H[o1 + 2] - z0) * f, w = w0 + (s * H[o1 + 3] - w0) * f;
+    var l = 1 / (Math.sqrt(x * x + y * y + z * z + w * w) || 1);
+    target.set(x * l, y * l, z * l, w * l);
+  }
+
+  /* ---- hoodie recolor (512px, once per colorway) ---- */
+  function prepareMask() {
+    if (maskData || maskRequested) return;
+    maskRequested = true;
+    var img = new Image();
+    img.onload = function () {
+      var c = document.createElement("canvas"); c.width = c.height = TEX_SIZE;
+      var cx = c.getContext("2d", { willReadFrequently: true });
+      cx.imageSmoothingEnabled = false;      // nearest-neighbour: keep mask region values exact
+      cx.drawImage(img, 0, 0, TEX_SIZE, TEX_SIZE);
+      maskData = cx.getImageData(0, 0, TEX_SIZE, TEX_SIZE).data;
+      npcs.forEach(applyHoodie);
+    };
+    img.src = GWEN_MASK;
+  }
+  function makeHoodieTexture(source, key) {
+    if (hoodieTextures[key]) return hoodieTextures[key];
+    if (!source || !source.image || !maskData) return null;
+    try {
+      var w = TEX_SIZE, h = TEX_SIZE;
+      var canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h;
+      var cx = canvas.getContext("2d", { willReadFrequently: true });
+      cx.drawImage(source.image, 0, 0, w, h);
+      var im = cx.getImageData(0, 0, w, h), d = im.data, md = maskData, pal = palette[key].hoodie;
+      for (var k = 0, n = w * h * 4; k < n; k += 4) {
+        if (Math.round(md[k] / 40) === 1) {
+          var shade = Math.max(d[k], d[k + 1], d[k + 2]) / 255;
+          d[k] = pal[0] * shade; d[k + 1] = pal[1] * shade; d[k + 2] = pal[2] * shade;
+        }
+      }
+      cx.putImageData(im, 0, 0);
+      var tex = new T.CanvasTexture(canvas);
+      tex.flipY = source.flipY; tex.wrapS = source.wrapS; tex.wrapT = source.wrapT;
+      tex.colorSpace = source.colorSpace; tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+      tex.needsUpdate = true; hoodieTextures[key] = tex; return tex;
+    } catch (e) { console.warn("follower hoodie texture failed", e); return null; }
+  }
+  function applyHoodie(n) {
+    if (n.hooded || !maskData || !n.body || !n.body.material || !n.body.material.map) return;
+    var tex = makeHoodieTexture(n.body.material.map, n.key);
+    if (!tex) return;
+    n.hooded = true;
+    n.body.material.map = tex;
+    if (n.body.material.emissiveMap) n.body.material.emissiveMap = tex;
+    n.body.material.needsUpdate = true;
+  }
+
+  /* ---- clone the lead's skinned rig ---- */
+  function pairHierarchy(src, dst, map) {
+    var a = [], b = [];
+    src.traverse(function (o) { a.push(o); }); dst.traverse(function (o) { b.push(o); });
+    for (var i = 0; i < Math.min(a.length, b.length); i++) map.set(a[i], b[i]);
+  }
+  function cloneSkinnedRig() {
+    var root = rig.clone(true), map = new Map();
+    pairHierarchy(rig, root, map);
+    rig.traverse(function (o) {
+      if (!o.isSkinnedMesh) return;
+      var c = map.get(o);
+      if (!c || !o.skeleton) return;
+      var bones = o.skeleton.bones.map(function (bone) { return map.get(bone) || bone; });
+      var sk = new T.Skeleton(bones, o.skeleton.boneInverses.map(function (m) { return m.clone(); }));
+      c.bind(sk, c.bindMatrix.clone());
+      c.bindMode = o.bindMode;
+      c.frustumCulled = false;
+    });
+    // Give the cloned rider and board the same real-time shadow treatment as the lead.
+    root.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    var srcBody = null, dstBody = null;
+    rig.traverse(function (o) { if (o.isSkinnedMesh && o.name === "SpiderGwen") srcBody = o; });
+    root.traverse(function (o) { if (o.isSkinnedMesh && o.name === "SpiderGwen") dstBody = o; });
+    if (srcBody && dstBody && srcBody.material) dstBody.material = srcBody.material.clone();
+    return { root: root, map: map, body: dstBody };
+  }
+  function packBlend() {
+    var sp = Math.sqrt(vel.x * vel.x + vel.z * vel.z);
+    return Math.max(0, Math.min(1, (sp - PACK_SPEED_SOFT) / Math.max(0.001, PACK_SPEED_FULL - PACK_SPEED_SOFT)));
+  }
+  function delayFor(gap, minDelay) {
+    // Physical spacing only. Honour minDelay so a rider never collapses onto the lead
+    // at high speed (which made Yellow sample an empty history window and vanish).
+    var sp = Math.sqrt(vel.x * vel.x + vel.z * vel.z);
+    var d = Math.max(0, gap) / Math.max(sp, 2.5);
+    return Math.max(0.05, minDelay || 0.05, Math.min(MAX_DELAY, d));
+  }
+  function effectiveGap(n) {
+    var b = packBlend();
+    var g0 = n.gap, g1 = (n.gapFast != null ? n.gapFast : n.gap);
+    return g0 + (g1 - g0) * b + n.swing * Math.sin(n.t * 0.23 + n.phase) * (1 - 0.35 * b);
+  }
+  function effectiveForward(n) {
+    var b = packBlend();
+    var f0 = n.forward || 0, f1 = (n.forwardFast != null ? n.forwardFast : 0);
+    return f0 + (f1 - f0) * b;
+  }
+  function spawnOne(i) {
+    prepareMask();
+    var cfg = FOLLOWERS[i], cloned = cloneSkinnedRig();
+    cloned.root.visible = false;                       // shown once the history reaches back far enough
+    scene.add(cloned.root);
+    var n = {
+      root: cloned.root, body: cloned.body, key: cfg.key, gap: cfg.gap, gapFast: cfg.gapFast != null ? cfg.gapFast : cfg.gap, swing: cfg.swing, minDelay: cfg.minDelay, delay: delayFor(cfg.gap, cfg.minDelay), hooded: false,
+      nodes: srcNodes.map(function (o) { return cloned.map.get(o); }),
+      lat: cfg.lane, laneT: cfg.lane, forward: cfg.forward || 0, forwardFast: cfg.forwardFast != null ? cfg.forwardFast : 0, hx: 0, hz: 1, hasDir: false,
+      reaction: cfg.reaction || 0, variance: cfg.variance || 0, pulseMin: cfg.pulseMin || 5, pulseMax: cfg.pulseMax || 9, pulseLag: cfg.pulseLag || 0,
+      pulseWait: (cfg.pulseMin || 5) + Math.random() * ((cfg.pulseMax || 9) - (cfg.pulseMin || 5)), pulseT: 0, pulseDur: 0,
+      goofy: !!cfg.goofy, t: Math.random() * 20, phase: Math.random() * Math.PI * 2,
+      // adaptive trick randomizer state
+      mirrorW: cfg.mirrorW, skipW: cfg.skipW, lateW: cfg.lateW, echoW: cfg.echoW,
+      coolMin: cfg.coolMin, coolMax: cfg.coolMax,
+      coolUntil: 0, lastSignal: null,
+      react: "follow", reactUntil: 0, reactLagBoost: 0,
+      holdPoseT: 0, // frozen cruise sample time while skipping a lead trick
+      echo: null,   // { src0, src1, local0, local1 }
+      spontWait: (cfg.spontMin || 6) + Math.random() * ((cfg.spontMax || 12) - (cfg.spontMin || 6)),
+      spontMin: cfg.spontMin || 6, spontMax: cfg.spontMax || 12
+    };
+    npcs.push(n);
+    applyHoodie(n);
+  }
+
+  function rollReaction(n, signal) {
+    // Independent decision. Weights sum to ~1; residual = pure follow with normal lag.
+    var r = Math.random(), a = n.mirrorW, b = a + n.skipW, c = b + n.lateW, d = c + n.echoW;
+    var choice;
+    if (r < a) choice = "mirror";
+    else if (r < b) choice = "skip";
+    else if (r < c) choice = "late";
+    else if (r < d) choice = "echo";
+    else choice = "follow";
+
+    // echo needs a past existing trick segment in history; fall back if none
+    if (choice === "echo") {
+      // Prefer a *different* existing trick when possible (yellow improvisation)
+      var prefer = null;
+      if (signal === "ollie" || signal === "air") prefer = ["kickflip", "grab", "switch", "ollie"];
+      else if (signal === "kickflip") prefer = ["ollie", "grab", "switch"];
+      else if (signal === "grab") prefer = ["kickflip", "ollie", "switch"];
+      else if (signal === "switch") prefer = ["ollie", "kickflip", "grab"];
+      else prefer = ["ollie", "kickflip", "grab", "switch"];
+      var tr = latestTrickOf(prefer, 5.0);
+      if (!tr) { choice = n.key === "yellow" ? "late" : "mirror"; }
+      else {
+        var dur = Math.min(1.35, Math.max(0.35, tr.t1 - tr.t0));
+        n.echo = { src0: tr.t0, src1: tr.t0 + dur, local0: clock + 0.05 + Math.random() * 0.18, local1: 0 };
+        n.echo.local1 = n.echo.local0 + dur;
+        n.react = "echo";
+        n.reactUntil = n.echo.local1 + 0.12;
+        n.coolUntil = n.reactUntil + n.coolMin + Math.random() * (n.coolMax - n.coolMin);
+        n.reactLagBoost = 0;
+        n.holdPoseT = 0;
+        return;
+      }
+    }
+
+    if (choice === "skip") {
+      // Freeze a recent grounded-ish cruise pose: sample slightly before current base.
+      // Avoid starting a skip while already committed to an echo.
+      n.react = "skip";
+      n.holdPoseT = Math.max(times[hStart] + 0.05, clock - n.delay - 0.35 - Math.random() * 0.4);
+      n.reactUntil = clock + 0.55 + Math.random() * 0.85;
+      n.reactLagBoost = 0;
+      n.echo = null;
+    } else if (choice === "late") {
+      n.react = "late";
+      n.reactLagBoost = (n.key === "yellow" ? 0.35 : 0.22) + Math.random() * (n.key === "yellow" ? 0.45 : 0.28);
+      n.reactUntil = clock + 0.7 + Math.random() * 0.9;
+      n.holdPoseT = 0;
+      n.echo = null;
+    } else if (choice === "mirror") {
+      n.react = "mirror";
+      // slightly tighter lag so the mirror reads as intentional, still not identical
+      n.reactLagBoost = -0.08 + Math.random() * 0.06;
+      n.reactUntil = clock + 0.85 + Math.random() * 0.7;
+      n.holdPoseT = 0;
+      n.echo = null;
+    } else {
+      n.react = "follow";
+      n.reactLagBoost = 0;
+      n.reactUntil = clock + 0.4;
+      n.holdPoseT = 0;
+      n.echo = null;
+    }
+    n.coolUntil = n.reactUntil + n.coolMin + Math.random() * (n.coolMax - n.coolMin);
+  }
+
+  function maybeSpontaneous(n) {
+    if (n.react === "echo" || n.react === "skip") return;
+    if (clock < n.coolUntil) return;
+    if (leadTrickSignal()) return; // don't spontaneous-overlap a live lead trick decision window
+    var tr = latestTrickOf(["ollie", "kickflip", "grab", "switch"], n.key === "yellow" ? 6.0 : 4.5);
+    if (!tr) return;
+    // only fire when lead is settled on the ground so the echo reads as the NPC's own move
+    if (S.mode !== "ride" || S.fly || S.ol) return;
+    var dur = Math.min(1.25, Math.max(0.32, tr.t1 - tr.t0));
+    n.echo = { src0: tr.t0, src1: tr.t0 + dur, local0: clock + 0.08 + Math.random() * 0.25, local1: 0 };
+    n.echo.local1 = n.echo.local0 + dur;
+    n.react = "echo";
+    n.reactUntil = n.echo.local1 + 0.15;
+    n.coolUntil = n.reactUntil + n.coolMin + Math.random() * (n.coolMax - n.coolMin);
+    n.reactLagBoost = 0;
+    n.holdPoseT = 0;
+  }
+
+  /* ---- per-frame: record the lead, then pose each follower from the past ---- */
+  function update(dt) {
+    if (!visible) return;
+    ensureHistory();
+    if (S.mode === "bail") {
+      if (!leadWasBailing) { hCount = 0; trickCount = 0; activeTrick = null; } // followers do not copy the lead's ragdoll; they regroup from a clean trail after recovery
+      leadWasBailing = true;
+    } else {
+      leadWasBailing = false;
+      record(dt);
+      detectLeadTricks();
+    }
+    if (spawned < FOLLOWERS.length) spawnOne(spawned++);   // one follower per frame
+
+    var signal = leadTrickSignal();
+
+    npcs.forEach(function (n) {
+      n.t += dt;
+      // Each rider has their own reaction profile. Random delay pulses create occasional
+      // hesitation/recovery instead of a constant, perfectly synchronized replay.
+      n.pulseWait -= dt;
+      if (n.pulseWait <= 0 && n.pulseT <= 0) {
+        n.pulseDur = 0.7 + Math.random() * 1.15;
+        n.pulseT = n.pulseDur;
+        n.pulseWait = n.pulseMin + Math.random() * (n.pulseMax - n.pulseMin);
+      }
+      if (n.pulseT > 0) n.pulseT = Math.max(0, n.pulseT - dt);
+      var pulse = n.pulseT > 0 ? Math.sin(Math.PI * (1 - n.pulseT / n.pulseDur)) : 0;
+      var jitter = Math.sin(n.t * (n.key === "pink" ? 0.41 : 0.73) + n.phase) * n.variance;
+      // Physical spacing follows the lead closely. At speed Yellow settles into
+      // 2nd and Pink into 3rd — both tight behind the lead. Personality only
+      // affects pose/trick timing, not world position.
+      var wantGap = effectiveGap(n);
+      var wantFwd = effectiveForward(n);
+      n.forward = n.forward + (wantFwd - n.forward) * Math.min(1, dt * 3);
+      var dd = delayFor(wantGap, n.minDelay) - n.delay, ds = (n.key === "pink" ? 0.85 : 1.1) * dt;
+      n.delay += dd > ds ? ds : dd < -ds ? -ds : dd;
+      // Never ask for history older than we have — prevents vanishing at high speed / after respawn.
+      var oldest = hCount ? times[hStart] : clock;
+      var baseT = Math.max(oldest + 0.02, clock - n.delay);
+
+      // --- adaptive trick decision (independent per NPC) ---
+      if (signal && signal !== n.lastSignal && clock >= n.coolUntil && n.react !== "echo") {
+        // small per-NPC hesitation before the decision itself (Pink more measured)
+        if (!n._pendSig) {
+          n._pendSig = signal;
+          n._pendAt = clock + (n.key === "pink" ? (0.08 + Math.random() * 0.22) : (0.02 + Math.random() * 0.12));
+        }
+      }
+      if (!signal) n._pendSig = null;
+      if (n._pendSig && clock >= n._pendAt && clock >= n.coolUntil) {
+        rollReaction(n, n._pendSig);
+        n.lastSignal = n._pendSig;
+        n._pendSig = null;
+      }
+      if (!signal) n.lastSignal = null;
+
+      // spontaneous existing-trick echoes (Yellow more often)
+      n.spontWait -= dt;
+      if (n.spontWait <= 0) {
+        n.spontWait = n.spontMin + Math.random() * (n.spontMax - n.spontMin);
+        if (Math.random() < (n.key === "yellow" ? 0.55 : 0.28)) maybeSpontaneous(n);
+      }
+      if (n.react !== "follow" && clock > n.reactUntil) {
+        n.react = "follow";
+        n.reactLagBoost = 0;
+        n.holdPoseT = 0;
+        n.echo = null;
+      }
+
+      // Sample the lead's path at the spacing time for root position and heading.
+      var px, pz, ppx, ppz;
+      if (!locate(baseT - 0.3)) { if (!locate(baseT)) { /* keep last pose; history still warming */ return; } ppx = null; }
+      else { ppx = H[fr0 * stride + 10] + (H[fr1 * stride + 10] - H[fr0 * stride + 10]) * ff; ppz = H[fr0 * stride + 12] + (H[fr1 * stride + 12] - H[fr0 * stride + 12]) * ff; }
+      if (!locate(baseT)) return;
+      var r0 = fr0 * stride, r1 = fr1 * stride, rf = ff;
+      px = H[r0 + 10] + (H[r1 + 10] - H[r0 + 10]) * rf; var py = H[r0 + 11] + (H[r1 + 11] - H[r0 + 11]) * rf; pz = H[r0 + 12] + (H[r1 + 12] - H[r0 + 12]) * rf;
+
+      // Reaction, hesitation and jitter remain visible in the animation, but are
+      // capped so a long pause cannot make the rider look disconnected from its path.
+      // Also clamp lag so pose sample stays inside available history (avoids hide-at-speed).
+      var poseLag = Math.max(0.06, Math.min(0.85, n.reaction + jitter + n.pulseLag * pulse + (n.reactLagBoost || 0)));
+      poseLag = Math.min(poseLag, Math.max(0, baseT - oldest - 0.02));
+      var T = baseT - poseLag;
+
+      // skip: hold a pre-trick cruise pose for the bones only (root path still tracks)
+      if (n.react === "skip" && n.holdPoseT > 0) {
+        T = Math.max(oldest + 0.02, n.holdPoseT);
+      }
+      // echo: remap a past existing trick segment onto the local reaction window
+      if (n.react === "echo" && n.echo && clock >= n.echo.local0) {
+        var e = n.echo;
+        var u = Math.min(1, Math.max(0, (clock - e.local0) / Math.max(0.001, e.local1 - e.local0)));
+        T = Math.max(oldest + 0.02, e.src0 + (e.src1 - e.src0) * u);
+      }
+
+      if (!locate(T)) { if (!locate(baseT)) return; }
+      var a0 = fr0 * stride, a1 = fr1 * stride, f = ff;
+      if (ppx !== null) {
+        var dx = px - ppx, dz = pz - ppz, len = Math.sqrt(dx * dx + dz * dz);
+        if (len > 0.25) {
+          dx /= len; dz /= len;
+          if (!n.hasDir) { n.hx = dx; n.hz = dz; n.hasDir = true; }
+          else { var k = Math.min(1, dt * 5); n.hx += (dx - n.hx) * k; n.hz += (dz - n.hz) * k; var hl = Math.sqrt(n.hx * n.hx + n.hz * n.hz) || 1; n.hx /= hl; n.hz /= hl; }
+        }
+      }
+      n.lat += (n.laneT + 0.3 * Math.sin(n.t * 0.5 + n.phase) - n.lat) * Math.min(1, dt * 2);
+      var ox = -n.hz * n.lat + n.hx * n.forward, oz = n.hx * n.lat + n.hz * n.forward; // lane + individual pace offset
+      var dy = terrH(px + ox, pz + oz) - terrH(px, pz);                // stay on the current landscape, keep the lead's jump height
+
+      // root: the lead's path transform, translated onto the follower's lane
+      // During skip/echo the ROOT still follows the path so spacing stays correct;
+      // only the bone pose (below) uses the alternate sample time.
+      n.root.position.set(H[r0] + (H[r1] - H[r0]) * rf + ox, H[r0 + 1] + (H[r1 + 1] - H[r0 + 1]) * rf + dy, H[r0 + 2] + (H[r1 + 2] - H[r0 + 2]) * rf + oz);
+      // When echoing a jump, lift the root by the historical jump height so feet leave the sand.
+      if (n.react === "echo" && n.echo && clock >= n.echo.local0) {
+        var srcPy = H[a0 + 11] + (H[a1 + 11] - H[a0 + 11]) * f;
+        var pathPy = H[r0 + 11] + (H[r1 + 11] - H[r0 + 11]) * rf;
+        var lift = srcPy - pathPy;
+        if (lift > 0.02) n.root.position.y += lift;
+      }
+      nlerpInto(n.root.quaternion, r0 + 3, r1 + 3, rf);
+      // for bone/scale pose, prefer the reaction sample (a0/a1); for pure path follow use path sample for orientation stability
+      var so = f < 0.5 ? a0 : a1;                                      // scale.z flips with stance: take the nearer frame, never blend
+      var stanceZ = H[so + 9];
+      // Yellow rides goofy/switch by default, independent of the lead's current stance.
+      if (n.goofy) stanceZ = -Math.abs(stanceZ || 1);
+      n.root.scale.set(H[so + 7], H[so + 8], stanceZ);
+      // every bone: sampled local pose (mirrors lead, held cruise, or echoed past trick)
+      for (var i = 0, b0 = a0 + 13, b1 = a1 + 13; i < n.nodes.length; i++, b0 += 7, b1 += 7) {
+        var c = n.nodes[i];
+        c.position.set(H[b0] + (H[b1] - H[b0]) * f, H[b0 + 1] + (H[b1 + 1] - H[b0 + 1]) * f, H[b0 + 2] + (H[b1 + 2] - H[b0 + 2]) * f);
+        nlerpInto(c.quaternion, b0 + 3, b1 + 3, f);
+      }
+      n.root.visible = true;
+      n.root.updateMatrixWorld(true);
+    });
+  }
+  function setVisible(v) {
+    visible = !!v;
+    if (!visible) { hCount = 0; trickCount = 0; activeTrick = null; }                         // restart cleanly when Group is enabled again
+    npcs.forEach(function (n) { n.root.visible = false; });
+  }
+  return { update: update, setVisible: setVisible };
+})();
+
 // Start with the original hooded model in its RED colorway.
 applyCharScheme("red");
 /* ---------- RIGDBG: pop detector + inertialization (J = overlay, K = inertialization on/off) ----------
@@ -3943,7 +4467,7 @@ sxShowTitle(false);
   var dt = Math.min((now - last)/1000, 1/30); last = now;
   if (dt <= 0 || document.hidden) return;
   if (SX_SESSION.started && !SX_SESSION.paused) {
-    sim(dt); ENV.update(dt); WU.uTime.value += dt; OASIS_FX.update(dt,pos,grounded); SX.tick(dt); camUpdate(dt); hud();
+    sim(dt); ENV.update(dt); WU.uTime.value += dt; OASIS_FX.update(dt,pos,grounded); AMBIENT_SKATERS.update(dt); SX.tick(dt); camUpdate(dt); hud();
   }
   renderer.render(scene, cam);
 })(last);
@@ -4050,12 +4574,7 @@ sxShowTitle(false);
   });
 })();
 (function () {
-  var $ = function (i) { return document.getElementById(i); }, pl = $("pl"), rb = $("bRec"), r0 = $("sxRecord");
-  function tg(on) { pl.hidden = on === undefined ? !pl.hidden : !on; if (!pl.hidden) SX.UI.sync(); }
-  $("bMus").onclick = function () { SX.init(); tg(); this.blur(); }; $("plX").onclick = function () { tg(false); };
-  pl.addEventListener("click", function (e) { if (e.target === pl) tg(false); });
-  $("plPlay").onclick = SX.toggle; $("plPrev").onclick = function () { SX.next(-1); }; $("plNext").onclick = function () { SX.next(1); };
-  $("vM").oninput = function () { SX.vol("m", +this.value); }; $("vS").oninput = function () { SX.vol("s", +this.value); };
+  var $ = function (i) { return document.getElementById(i); }, rb = $("bRec"), r0 = $("sxRecord");
   rb.addEventListener("pointerdown", function (e) { e.preventDefault(); e.stopPropagation(); if (r0) r0.click(); });
   if (r0) new MutationObserver(function () { var on = r0.classList.contains("is-recording"); rb.classList.toggle("is-recording", on); rb.textContent = on ? "■ STOP" : "● REC"; }).observe(r0, { attributes: true, attributeFilter: ["class"] });
   addEventListener("keydown", function (e) { if (e.key === "m" || e.key === "M") SX.toggle(); });
