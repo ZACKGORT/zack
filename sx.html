@@ -2706,7 +2706,7 @@ var PROG = { on: false, q: 0, qB: 0, sp: 0, build: false, v0: 4, v1: 40, lift: 2
 var PROG_A1 = 1.1, PROG_SP1 = 1.5, PROG_SP2 = 1;
 function progBigH(x, z) {   // broad mountain massifs (PROG), a little ridge-crease blended into rounded crests
   var wx = x + 70 * natNoise(x * .0031 + 2.2, z * .0031), wz = z + 70 * natNoise(x * .0031, z * .0031 + 7.7);
-  var f = natFbm(wx / NAT.bigL, wz / NAT.bigL, 4), r = 1 - 2 * Math.abs(natFbm(wz / 700 + 3.1, wx / 700, 3));
+  var f = natFbm(wx / NAT.bigL, wz / NAT.bigL, 3), r = 1 - 2 * Math.abs(natFbm(wz / 700 + 3.1, wx / 700, 2));
   return 46 * (.7 * f + .3 * (r * .5));
 }
 /* SCALE slider (sc, shared by SLOPES and PROG): higher = TALLER and CLOSER summits (halfpipe / skatepark transitions).
@@ -2734,7 +2734,7 @@ function natFbm(x, z, oct) {   // octaves are rotated ~37 deg each so the lattic
 var NAT = { w: 28, hill: 150, bigL: 520 };   // warp strength, hill wavelength, massif wavelength (m)
 function topoH(x, z) {   // natural rolling terrain (SLOPES): warped fBm, wavelengths ~150 m down to ~20 m
   var wx = x + NAT.w * natNoise(x * .0071 + 5.2, z * .0071), wz = z + NAT.w * natNoise(x * .0071, z * .0071 + 11.7);
-  var f = natFbm(wx / NAT.hill, wz / NAT.hill, 4);
+  var f = natFbm(wx / NAT.hill, wz / NAT.hill, 3);
   return 11 * (f + .5 * f * Math.abs(f));   // a touch of contrast: broader lowlands, rounder summits
 }
 ENV.h = function (x, z) {
@@ -2844,15 +2844,15 @@ var tcx = 1e9, tcz = 1e9, hg = new Float32Array(TW*TW), ag = new Float32Array(TW
     topoLayer = new Float32Array(TW*TW), progHillLayer = new Float32Array(TW*TW), progMassifLayer = new Float32Array(TW*TW),
     tb = { ph: -1, j: 0, cx: 0, cz: 0, recache: true, cacheX: NaN, cacheZ: NaN, cacheScale: NaN, cacheTopo: false, cacheProg: false };
 function tbStart(cx, cz) {
-  PROG.qB = PROG.q; TOPO.sB = TOPO.s;
-  tb.recache = cx !== tb.cacheX || cz !== tb.cacheZ || TOPO.sB !== tb.cacheScale || (TOPO.k > 0) !== tb.cacheTopo || (PROG.qB > 0) !== tb.cacheProg;
+  PROG.qB = PROG.q; TOPO.sB = TOPO.s; tb.k = TOPO.k;   // k, q and scale are all frozen for the whole build
+  tb.recache = cx !== tb.cacheX || cz !== tb.cacheZ || TOPO.sB !== tb.cacheScale || (tb.k > 0) !== tb.cacheTopo || (PROG.qB > 0) !== tb.cacheProg;
   tcx = cx; tcz = cz; tb.cx = cx; tb.cz = cz; tb.ph = 0; tb.j = 0;
 }
 function tbRun(ms) {   // cached terrain layers -> cheap PROG blend -> normals -> one commit; time-sliced as before
   if (tb.ph < 0) return; var t0 = performance.now(), W = TW, i, j, k, cx = tb.cx, cz = tb.cz;
   while (tb.ph >= 0 && performance.now() - t0 < ms) {
     if (tb.ph === 0) { j = tb.j; ENV.A(true);
-      var sc = TOPO.sB, r = Math.sqrt(sc), q = PROG.qB, kTopo = TOPO.k;
+      var sc = TOPO.sB, r = Math.sqrt(sc), q = PROG.qB, kTopo = tb.k;
       for (i = 0; i < W; i++) {
         k = j*W + i;
         if (tb.recache) {
