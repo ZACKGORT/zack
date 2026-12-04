@@ -3657,9 +3657,9 @@ for(i=0;i<8;i++){if(Math.random()<.6)lead(r+ch[(i*3+T.i)%6]+(i%2?24:12),t+i*bt/2
 function sched(){if(!gen||!ac)return;var T=gen;while(T.nx<ac.currentTime+.6){bar(T,T.nx);T.nx+=T.bl;if(T.i>=T.len){play(cur+1);return}}}
 function init(){if(ac){if(ac.state!="running")ac.resume();return true}
 try{ac=new(window.AudioContext||window.webkitAudioContext)()}catch(_){return false}
-var cp=ac.createDynamicsCompressor();cp.threshold.value=-16;cp.ratio.value=4;M=ac.createGain();M.gain.value=X.muted?0:1;M.connect(cp);cp.connect(ac.destination);X.dest=ac.createMediaStreamDestination();cp.connect(X.dest);
-sf=ac.createGain();sf.gain.value=(X.sfxOn&&!X.muted)?vS*X.sfxVol:0;sf.connect(M);mu=ac.createGain();mu.gain.value=vM*X.musVol;mu.connect(M);
-rev=ac.createConvolver();var n=ac.sampleRate*2.4|0,ir=ac.createBuffer(2,n,ac.sampleRate);for(var c=0;c<2;c++){var d=ir.getChannelData(c);for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3)}rev.buffer=ir;var rg=ac.createGain();rg.gain.value=.45;rev.connect(rg);rg.connect(M);
+var cp=ac.createDynamicsCompressor();cp.threshold.value=-16;cp.ratio.value=4;M=ac.createGain();M.gain.value=X.muted?0:1;M.connect(cp);cp.connect(ac.destination);X.dest=ac.createMediaStreamDestination();cp.connect(X.dest);X.recDest=ac.createMediaStreamDestination();
+sf=ac.createGain();sf.gain.value=(X.sfxOn&&!X.muted)?vS*X.sfxVol:0;sf.connect(M);mu=ac.createGain();mu.gain.value=vM*X.musVol;mu.connect(M);X.recSfx=ac.createGain();X.recSfx.gain.value=1;sf.connect(X.recSfx);X.recSfx.connect(X.recDest);X.recMus=ac.createGain();X.recMus.gain.value=1;mu.connect(X.recMus);X.recMus.connect(X.recDest);
+rev=ac.createConvolver();var n=ac.sampleRate*2.4|0,ir=ac.createBuffer(2,n,ac.sampleRate);for(var c=0;c<2;c++){var d=ir.getChannelData(c);for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3)}rev.buffer=ir;var rg=ac.createGain();rg.gain.value=.45;rev.connect(rg);rg.connect(M);rg.connect(X.recDest);
 X.mb=ac.createGain();X.mb.connect(mu);var dl=ac.createDelay(1),fb=ac.createGain(),df=ac.createBiquadFilter(),mr=ac.createGain();dl.delayTime.value=.46;fb.gain.value=.5;df.type="lowpass";df.frequency.value=2200;mr.gain.value=.9;X.mb.connect(dl);dl.connect(df);df.connect(fb);fb.connect(dl);df.connect(mu);X.mb.connect(mr);mr.connect(rev);
 X.fz=new Float32Array(257);for(i=0;i<257;i++){var x=(i-128)/64;X.fz[i]=Math.tanh(x*3)}
 N.w=nb("w");N.s=nb("s");N.b=nb("b");
@@ -3718,6 +3718,9 @@ if(pills){
 X.init=init;X.sweet=swe;X.ui=function(){if(X.sfxOn&&!X.muted)bu({f:3200,f2:2400,q:6,d:.025,g:.12})};
 X.toggle=function(){init();if(scOn()){if(scPlay){X.off=1;sw.pause()}else{X.off=0;if(!X.muted)sw.play()}UI.sync();return}if(X.off||cur<0){X.off=0;if(cur<0)startMusic();else if(gen===null)play(cur)}else pause();UI.sync()};
 X.next=function(d){init();X.off=0;if(scOn()){d>0?sw.next():sw.prev();if(!X.muted)sw.play();UI.sync();return}play(cur+d);UI.sync()};
+X.nudgeRec=function(){if(!ac)return;try{if(ac.state==="suspended")ac.resume()}catch(_){}
+  try{var o=ac.createOscillator(),g=ac.createGain();g.gain.value=0.0001;o.frequency.value=40;o.connect(g);g.connect(M);o.start();o.stop(ac.currentTime+0.08);}catch(_){}
+};
 X.selectTrack=function(i){init();i=+i;if(!Number.isInteger(i)||i<0)return;X.off=0;if(scOn()){if(i>=scList.length)return;sw.skip(i);if(!X.muted)sw.play();UI.sync();return}if(i>=pl.length)return;play(i);UI.sync()};
 X.setSfx=function(on){X.sfxOn=!!on;sf&&(sf.gain.value=X.sfxOn&&!X.muted?vS*X.sfxVol:0);UI.sync()};
 function applyVol(){var m=vM*X.musVol;if(mu)mu.gain.value=m;if(sf)sf.gain.value=X.sfxOn&&!X.muted?vS*X.sfxVol:0;if(sw&&scReady){try{sw.setVolume(m*100)}catch(_){}}}
@@ -6025,7 +6028,7 @@ sxShowTitle(false);
   recBtn.setAttribute("aria-label", "Record the skate scene only");
   var recNote = document.createElement("span"); recNote.id = "sxRecordNote"; recNote.setAttribute("role", "status"); recNote.setAttribute("aria-live", "polite");
   var recWrap = document.createElement("div"); recWrap.id = "sxRecordWrap"; recWrap.appendChild(recBtn); recWrap.appendChild(recNote); document.body.appendChild(recWrap);
-  var recorder = null, sceneStream = null, chunks = [], startedAt = 0, ticker = 0, finishing = false;
+  var recorder = null, sceneStream = null, tabAudioStream = null, chunks = [], startedAt = 0, ticker = 0, finishing = false, audioLabel = "sfx";
   var normalPixelRatio = renderer.getPixelRatio ? renderer.getPixelRatio() : (window.devicePixelRatio || 1);
   var recordingQualityActive = false;
   function setRecordingQuality(on) {
@@ -6085,35 +6088,131 @@ sxShowTitle(false);
       // Reduce GPU and encoder load before opening the stream. High-DPI
       // mobile canvases are particularly expensive at native resolution.
       setRecordingQuality(true);
-      sceneStream = canvas.captureStream(30);
-      try { if (SX.init() && SX.dest) SX.dest.stream.getAudioTracks().forEach(function (t) { sceneStream.addTrack(t.clone()); }); } catch (_) {}
-      var videoTrack = sceneStream.getVideoTracks()[0];
+      var canvasStream = canvas.captureStream(30);
+      var videoTrack = canvasStream.getVideoTracks()[0];
       if (!videoTrack) throw new Error("Canvas did not provide a video track");
       try { videoTrack.contentHint = "motion"; } catch (_) {}
+
+      audioLabel = "none";
+      tabAudioStream = null;
+      var audioTracks = [];
+
+      // 1) Always tap game audio from a dedicated MediaStreamDestination (SFX +
+      // procedural music + reverb). Clone tracks so stopping the recording never
+      // kills the live game bus.
+      try {
+        if (typeof SX !== "undefined" && SX.init) SX.init();
+        var tap = null;
+        if (typeof SX !== "undefined") tap = SX.recDest || SX.dest;
+        if (tap && tap.stream) {
+          tap.stream.getAudioTracks().forEach(function (t) {
+            if (!t || t.readyState === "ended") return;
+            try {
+              var c = t.clone();
+              c.enabled = true;
+              try { c.contentHint = "sound"; } catch (__ ) {}
+              audioTracks.push(c);
+            } catch (__1) {}
+          });
+          if (audioTracks.length) {
+            audioLabel = "webaudio";
+            try { if (SX.nudgeRec) SX.nudgeRec(); } catch (__ ) {}
+          }
+        }
+      } catch (waErr) { console.warn("WebAudio rec tap failed", waErr); }
+
+      // 2) Optional: tab audio so SoundCloud (iframe) can be included. Mux WITH
+      // game audio rather than replacing it — tab capture often misses WebAudio
+      // depending on OS, so keeping the graph tap is safer for SFX.
+      var wantScAudio = false;
+      try {
+        if (window.SX && typeof SX.scActive === "function") wantScAudio = !!SX.scActive();
+      } catch (_) {}
+      if (!wantScAudio) {
+        try { wantScAudio = !!document.querySelector('iframe[src*="soundcloud.com/player"]'); } catch (_) {}
+      }
+      if (wantScAudio && navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+        setNote("Allow this tab + audio for SoundCloud…");
+        try {
+          tabAudioStream = await navigator.mediaDevices.getDisplayMedia({
+            video: { frameRate: 1, width: 16, height: 16 },
+            audio: {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false
+            },
+            preferCurrentTab: true,
+            selfBrowserSurface: "include",
+            systemAudio: "include"
+          });
+          var aTracks = tabAudioStream.getAudioTracks();
+          if (aTracks && aTracks.length) {
+            aTracks.forEach(function (t) {
+              try { t.contentHint = "music"; } catch (_) {}
+              audioTracks.push(t);
+            });
+            tabAudioStream.getVideoTracks().forEach(function (t) { try { t.stop(); } catch (_) {} });
+            audioLabel = audioLabel === "webaudio" ? "mix" : "tab+sc";
+            setNote("Tab audio linked");
+          } else {
+            tabAudioStream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} });
+            tabAudioStream = null;
+          }
+        } catch (shareErr) {
+          tabAudioStream = null;
+          console.warn("Tab audio share declined or unavailable", shareErr);
+        }
+      }
+
+      // Build the recording stream with video + audio from the start (more reliable
+      // than addTrack after MediaRecorder creation in some browsers).
+      sceneStream = new MediaStream([videoTrack].concat(audioTracks));
+
       // Allow several live render frames to pass before starting the encoder.
       await new Promise(function (resolve) {
         requestAnimationFrame(function () { requestAnimationFrame(function () { requestAnimationFrame(resolve); }); });
       });
+      // Keep the audio graph warm
+      try { if (typeof SX !== "undefined" && SX.nudgeRec) SX.nudgeRec(); } catch (_) {}
+
       var settings = videoTrack.getSettings ? videoTrack.getSettings() : {};
       var pixels = (settings.width || canvas.width) * (settings.height || canvas.height);
-      // Stable 30 FPS at a sane bitrate is preferable to a choppy 60 FPS encode.
       var bitrate = pixels >= 1920 * 1080 ? 12000000 : 8000000;
-      var mime = supportedMime(), opts = mime ? { mimeType: mime, videoBitsPerSecond: bitrate } : { videoBitsPerSecond: bitrate };
+      var mime = supportedMime();
+      var opts = { videoBitsPerSecond: bitrate };
+      if (audioTracks.length) opts.audioBitsPerSecond = 192000;
+      if (mime) opts.mimeType = mime;
+      // If chosen mime has no audio codec and we have audio, prefer an opus-capable type
+      if (audioTracks.length && mime && mime.indexOf("opus") === -1 && mime.indexOf("mp4a") === -1) {
+        var prefer = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+        for (var pi = 0; pi < prefer.length; pi++) {
+          if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(prefer[pi])) {
+            opts.mimeType = prefer[pi];
+            break;
+          }
+        }
+      }
       chunks = []; finishing = false; recorder = new MediaRecorder(sceneStream, opts);
       recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
       recorder.onerror = function (e) { console.warn("Recording error", e); setNote("Recording error"); };
       recorder.onstop = function () {
         saveRecording();
-        if (sceneStream) sceneStream.getTracks().forEach(function (t) { t.stop(); });
-        sceneStream = null; recorder = null; finishing = false;
+        if (sceneStream) sceneStream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} });
+        if (tabAudioStream) tabAudioStream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} });
+        sceneStream = null; tabAudioStream = null; recorder = null; finishing = false;
         setRecordingQuality(false);
       };
       videoTrack.addEventListener("ended", function () { if (recorder && recorder.state !== "inactive") stopRecording(); });
-      recorder.start(1000); startedAt = Date.now(); recBtn.textContent = "■ STOP"; recBtn.classList.add("is-recording"); recBtn.setAttribute("aria-label", "Stop scene recording and save video"); setNote("00:00 · scene only · smooth 30 FPS");
-      ticker = setInterval(function () { if (recorder && recorder.state === "recording") setNote(elapsed() + " · scene only · 30 FPS"); }, 1000);
+      recorder.start(1000); startedAt = Date.now(); recBtn.textContent = "■ STOP"; recBtn.classList.add("is-recording"); recBtn.setAttribute("aria-label", "Stop scene recording and save video"); setNote("00:00 · " + (audioLabel === "tab+sc" ? "scene + SoundCloud" : "scene + audio") + " · 30 FPS");
+      ticker = setInterval(function () {
+        if (recorder && recorder.state === "recording") {
+          setNote(elapsed() + " · " + (audioLabel === "tab+sc" ? "scene + SoundCloud" : "scene + audio") + " · 30 FPS");
+        }
+      }, 1000);
     } catch (err) {
-      if (sceneStream) sceneStream.getTracks().forEach(function (t) { t.stop(); });
-      sceneStream = null; recorder = null; finishing = false;
+      if (sceneStream) sceneStream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} });
+      if (tabAudioStream) tabAudioStream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} });
+      sceneStream = null; tabAudioStream = null; recorder = null; finishing = false;
       setRecordingQuality(false);
       setNote("Scene recording unavailable"); console.warn("Scene recording unavailable", err);
     } finally { recBtn.disabled = false; }
