@@ -3077,6 +3077,7 @@ var NS = 160, CS = 2, TW = NS + 1, tg = new T.PlaneGeometry(NS*CS, NS*CS, NS, NS
 var tp = tg.attributes.position, tn = tg.attributes.normal, tA = new T.BufferAttribute(new Float32Array(TW*TW*4), 4); tg.setAttribute("aG", tA);
 var OFF = new Float32Array(TW);
 for (var oi = 0; oi < TW; oi++) { var ot = oi - NS/2, oa = Math.abs(ot); OFF[oi] = (ot < 0 ? -1 : 1) * (oa <= 36 ? oa*CS : 36*CS + (oa - 36)*CS*(1 + (oa - 36)*.11)); }
+var INVDX = new Float32Array(TW); for (var ii = 0; ii < TW; ii++) INVDX[ii] = 1 / (OFF[Math.min(ii + 1, NS)] - OFF[Math.max(ii - 1, 0)]);
 var terrain = new T.Mesh(tg, makeGroundMat()); ENV.classic = terrain.material; ENV.mat = terrain.material; // sandbox: level asphalt only
 terrain.receiveShadow = true; terrain.frustumCulled = false; scene.add(terrain);
 if (typeof oasisMix !== "undefined") oasisMix.value = 0;
@@ -3113,11 +3114,32 @@ function tbRun(ms) {   // cached terrain layers -> cheap PROG blend -> normals -
     else if (tb.ph === 1) { j = tb.j;
       for (i = 0; i < W; i++) { k = j*W + i;
         var hl = hg[j*W+Math.max(i-1,0)], hr = hg[j*W+Math.min(i+1,NS)], hu = hg[Math.max(j-1,0)*W+i], hd = hg[Math.min(j+1,NS)*W+i];
-        var dx = OFF[Math.min(i+1,NS)] - OFF[Math.max(i-1,0)], dz = OFF[Math.min(j+1,NS)] - OFF[Math.max(j-1,0)], nx = (hl-hr)/dx, nz = (hu-hd)/dz, l = Math.hypot(nx, 1, nz);
+        var dx = OFF[Math.min(i+1,NS)] - OFF[Math.max(i-1,0)], dz = OFF[Math.min(j+1,NS)] - OFF[Math.max(j-1,0)], nx = (hl-hr)/dx, nz = (hu-hd)/dz, l = Math.sqrt(nx*nx + 1 + nz*nz);
         tsP[k*3] = cx + OFF[i]; tsP[k*3+1] = hg[k]; tsP[k*3+2] = cz + OFF[j]; tsN[k*3] = nx/l; tsN[k*3+1] = 1/l; tsN[k*3+2] = nz/l; }
       if (++tb.j >= W) tb.ph = 2; }
     else { tp.array.set(tsP); tn.array.set(tsN); tA.array.set(ag); tp.needsUpdate = tn.needsUpdate = tA.needsUpdate = true; tb.ph = -1; }
   } }
+/* Morph fast path. While PROG / SLOPES only change q or k (same centre, same scale), the three noise layers are already cached, so the
+   mesh is re-blended and re-lit directly in ONE synchronous pass (~1 ms): heights and normals always match the live ground exactly,
+   with no multi-frame rebuild whose result is already stale when it lands (that staleness was the visible jitter). */
+function tbFastOK() {
+  var kT = TOPO.k > 0;
+  return tb.ph < 0 && tb.cacheX === tcx && tb.cacheZ === tcz && TOPO.sB === TOPO.s && tb.cacheScale === TOPO.s &&
+    (!kT || tb.cacheTopo) && (!(PROG.q > 0) || tb.cacheProg);
+}
+function tbFast() {
+  var q = PROG.q, q2 = q * q, kT = tb.k = TOPO.k, W = TW, N = W * W, i, j, k, P = tp.array, Nn = tn.array;
+  PROG.qB = q;
+  for (k = 0; k < N; k++) hg[k] = kT * topoLayer[k] + q * progHillLayer[k] + q2 * progMassifLayer[k];
+  for (j = 0; j < W; j++) for (i = 0; i < W; i++) {
+    k = j * W + i;
+    var nx = (hg[j * W + (i > 0 ? i - 1 : 0)] - hg[j * W + (i < NS ? i + 1 : NS)]) * INVDX[i],
+        nz = (hg[(j > 0 ? j - 1 : 0) * W + i] - hg[(j < NS ? j + 1 : NS) * W + i]) * INVDX[j],
+        l = Math.sqrt(nx * nx + 1 + nz * nz);
+    P[k * 3 + 1] = hg[k]; Nn[k * 3] = nx / l; Nn[k * 3 + 1] = 1 / l; Nn[k * 3 + 2] = nz / l;
+  }
+  tp.needsUpdate = tn.needsUpdate = true;
+}
 function buildTerrain(cx, cz) { tbStart(cx, cz); tbRun(1e9); }
 var OASIS_WATER_LEVEL = 0;   // beach sea level (OASIS_FX spray uses it)
 var WTEX = new T.DataTexture(new Float32Array(TW*TW), TW, TW, T.RedFormat, T.FloatType);
@@ -4693,11 +4715,17 @@ function sim(dt) {
   if (CLK) CLK.update(dt, { crouch: Math.max(S.cb, S.cbC), charge: S.charge, slide: S.slide, grab: S.grabAmt, slam: S.slamAmt, wing: 0,
     revU: S.revU, boost: boostB, bailing: S.mode === "bail", velocity: vel }); m4.makeBasis(fwV, new V().crossVectors(nv, fwV), nv); shadow.quaternion.setFromRotationMatrix(m4); shadow.scale.set(.52, .22, 1);
   FX.update(dt, grounded, sp, boostOn);
+  // the ground itself moves while PROG / SLOPES morph: carry a rider who is in contact with it, so they ride the surface up/down
+  // instead of snapping up late (ground rising) or hovering, then dropping in steps (ground falling)
+  var gC0 = terrH(pos.x, pos.z), rideC = S.mode !== "bail" && grounded && pos.y - gC0 < .08;
   topoStep(dt);
   progStep(dt);
+  if (rideC) pos.y += terrH(pos.x, pos.z) - gC0;
+  if (tbFastOK() && (PROG.q !== PROG.qB || TOPO.k !== tb.k)) { tbFast(); TOPO.need = false; }   // morph only: re-blend the cached layers now, no slow rebuild
   if (tb.ph < 0 && Math.hypot(pos.x - tcx, pos.z - tcz) > 24) tbStart(Math.round(pos.x/CS)*CS, Math.round(pos.z/CS)*CS);
   else if (tb.ph < 0 && TOPO.need) { TOPO.need = false; tbStart(tcx, tcz); }
   tbRun(TOPO.busy ? 6 : 2.5);
+  if (tbFastOK() && (PROG.q !== PROG.qB || TOPO.k !== tb.k)) { tbFast(); TOPO.need = false; }   // also re-syncs the frame a slow build commits
   sun.position.copy(pos).addScaledVector(sunDir, 90); sun.target.position.copy(pos); sun.target.updateMatrixWorld();
 }
 function camUpdate(dt) {
