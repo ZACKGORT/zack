@@ -898,24 +898,26 @@ class ClothSim {
         for (let i = 0, e = K * S; i < e; i++)
             gs[i] = g0[i] * w + g1[i] * f;
         const p = this.pos, q = this.prev, n = this.count, aLim = this.gateFront;
+        // Body-column gate: keep free cloth out of the front-centre strip of the torso.
+        // Tunneled particles (were behind, now in front) go back behind the body.
+        // Side-slides into the strip are pushed laterally off the chest — never across it.
         for (let idx = this.gateFirstRow * this.cols; idx < n; idx++) {
-            const o = idx * 3, x = p[o], y = p[o + 1], z = p[o + 2];
+            if (this.pinned[idx]) continue;
+            const o = idx * 3;
+            const x = p[o], y = p[o + 1], z = p[o + 2];
             let seg = -1, st = 0, bd = 0.36;
             for (let k = 0; k < K - 1; k++) {
                 const a = k * S, b = a + S;
                 const ex = gs[b] - gs[a], ey = gs[b + 1] - gs[a + 1], ez = gs[b + 2] - gs[a + 2];
                 const l2 = ex * ex + ey * ey + ez * ez;
-                if (l2 < 1e-9)
-                    continue;
+                if (l2 < 1e-9) continue;
                 const t = ((x - gs[a]) * ex + (y - gs[a + 1]) * ey + (z - gs[a + 2]) * ez) / l2;
-                if (t < 0 || t > 1)
-                    continue;
+                if (t < 0 || t > 1) continue;
                 const cx = gs[a] + ex * t - x, cy = gs[a + 1] + ey * t - y, cz = gs[a + 2] + ez * t - z;
                 const d = cx * cx + cy * cy + cz * cz;
                 if (d < bd) { bd = d; seg = k; st = t; }
             }
-            if (seg < 0)
-                continue;   // above the head / below the knees / nowhere near the body
+            if (seg < 0) continue;
             const a = seg * S, b = a + S, u = 1 - st;
             const cx = gs[a] * u + gs[b] * st, cy = gs[a + 1] * u + gs[b + 1] * st, cz = gs[a + 2] * u + gs[b + 2] * st;
             let fx = gs[a + 3] * u + gs[b + 3] * st, fy = gs[a + 4] * u + gs[b + 4] * st, fz = gs[a + 5] * u + gs[b + 5] * st;
@@ -923,24 +925,26 @@ class ClothSim {
             fx /= fl; fy /= fl; fz /= fl;
             const dx = x - cx, dy = y - cy, dz = z - cz;
             const fa = dx * fx + dy * fy + dz * fz;
-            if (fa <= aLim)
-                continue;   // behind the front-centre plane: legal
+            if (fa <= aLim) continue;   // behind the front-centre plane: legal
             let rx = gs[a + 6] * u + gs[b + 6] * st, ry = gs[a + 7] * u + gs[b + 7] * st, rz = gs[a + 8] * u + gs[b + 8] * st;
             const rl = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1;
             rx /= rl; ry /= rl; rz /= rl;
             const zone = gs[a + 11] * u + gs[b + 11] * st;
             const lat = dx * rx + dy * ry + dz * rz;
-            if (lat >= zone || lat <= -zone)
-                continue;   // beside the body, not in the strip
+            if (lat >= zone || lat <= -zone) continue;   // beside the body, not in the strip
             const back = gs[a + 9] * u + gs[b + 9] * st;
             const pdx = q[o] - cx, pdy = q[o + 1] - cy, pdz = q[o + 2] - cz;
             const pa = pdx * fx + pdy * fy + pdz * fz;
+            // Mild continuous check: midpoint of the step also counts as "was behind"
+            const mx = (x + q[o]) * 0.5 - cx, my = (y + q[o + 1]) * 0.5 - cy, mz = (z + q[o + 2]) * 0.5 - cz;
+            const ma = mx * fx + my * fy + mz * fz;
             let nx, ny, nz, dist;
-            if (pa < -back * 0.7) {   // was behind the body, now in front: it went through
+            if (pa < -back * 0.7 || ma < -back * 0.7) {
+                // Was behind the body (or crossed through mid-step): put back just behind the back surface
                 dist = fa + back + 0.012;
                 nx = -fx; ny = -fy; nz = -fz;
-            }
-            else {                    // slid into the strip: out sideways, off the chest
+            } else {
+                // Slid into the strip: out sideways, off the chest
                 let sg = lat >= 0 ? 1 : -1;
                 if (lat < 0.01 && lat > -0.01)
                     sg = (pdx * rx + pdy * ry + pdz * rz) >= 0 ? 1 : -1;
@@ -948,9 +952,9 @@ class ClothSim {
                 nx = rx * sg; ny = ry * sg; nz = rz * sg;
             }
             p[o] += nx * dist; p[o + 1] += ny * dist; p[o + 2] += nz * dist;
-            q[o] += nx * dist; q[o + 1] += ny * dist; q[o + 2] += nz * dist;   // carry the previous position along: no velocity is invented
+            q[o] += nx * dist; q[o + 1] += ny * dist; q[o + 2] += nz * dist;
             const vn = (p[o] - q[o]) * nx + (p[o + 1] - q[o + 1]) * ny + (p[o + 2] - q[o + 2]) * nz;
-            if (vn < 0) { q[o] += nx * vn; q[o + 1] += ny * vn; q[o + 2] += nz * vn; }   // drop only the speed that points back into the strip
+            if (vn < 0) { q[o] += nx * vn; q[o + 1] += ny * vn; q[o + 2] += nz * vn; }
         }
     }
     // Keep fabric from settling across the chest like a bib, but do not clamp
@@ -971,7 +975,9 @@ class ClothSim {
                 if (p[o + 1] >= headReleaseY) continue;
                 const dx = p[o] - ox, dy = p[o + 1] - oy, dz = p[o + 2] - oz;
                 const front = dx * fx + dy * fy + dz * fz;
-                const limit = 0.015 + 0.025 * (1 - rowW);
+                // Slightly stricter than the original 0.015 floor so a settled bib is rejected,
+                // but still allows natural side drape and motion.
+                const limit = 0.008 + 0.022 * (1 - rowW);
                 if (front <= limit) continue;
                 const push = (front - limit) * (0.9 + 0.1 * rowW);
                 p[o] -= fx * push; p[o + 1] -= fy * push; p[o + 2] -= fz * push;
@@ -1226,7 +1232,7 @@ class SandNinjaCloak {
         const V = (x, y, z) => new THREE.Vector3(x, y, z);
         const add = (name, bone, a, b, r) => this.colliders.push(new ClothCollider(name, bone, a, b, r));
         add('hips', rig.pelvis, V(-0.09, -0.02, 0), V(0.09, -0.02, 0), 0.12);
-        add('torso', rig.chest, V(0, -0.28, 0), V(0, 0.14, 0), 0.14);
+        add('torso', rig.chest, V(0, -0.28, 0), V(0, 0.14, 0), 0.145);
         // Torso stack: pelvis -> abdomen -> chest each get their own volume, wide as well as tall, so there is no thin spot for the cape to slip into.
         add('pelvisCore', rig.pelvis, V(0, -0.10, -0.012), V(0, 0.09, -0.012), 0.13);
         const spB = rig.spine || rig.pelvis, spY = rig.spine ? 0 : 0.1;   // spine joint sits 0.1 above the pelvis; fall back to the pelvis bone with that offset
@@ -1403,9 +1409,62 @@ class SandNinjaCloak {
         sim.swirlCz = this.anchor.z;
         if (teleport)
             this.placeAtBind();
+        // Body-column gate frames (head -> low thigh). Cape is owned by the rider's back.
+        {
+            const GK = 6, S = 12;
+            const ga = this._gateArr || (this._gateArr = new Float32Array(GK * S));
+            const bones = [
+                rig.head, rig.neck, rig.chest,
+                (rig.spine || rig.pelvis), rig.pelvis,
+                (rig.thighs && rig.thighs[0] ? rig.thighs[0] : rig.pelvis)
+            ];
+            const localY = [0.12, 0.04, 0.02, 0.06, 0.0, -0.18];
+            const localZ = [0.0, -0.01, -0.02, -0.015, -0.012, -0.01];
+            const backD = [0.09, 0.10, 0.12, 0.11, 0.10, 0.09];
+            const zoneH = [0.07, 0.08, 0.10, 0.09, 0.08, 0.07];
+            const tmpC = this._gateTmpC || (this._gateTmpC = new THREE.Vector3());
+            const tmpF = this._gateTmpF || (this._gateTmpF = new THREE.Vector3());
+            const tmpR = this._gateTmpR || (this._gateTmpR = new THREE.Vector3());
+            let fl, rl;
+            for (let k = 0; k < GK; k++) {
+                const bone = bones[k];
+                const e = bone.matrixWorld.elements;
+                tmpC.set(e[4] * localY[k] + e[8] * localZ[k] + e[12],
+                         e[5] * localY[k] + e[9] * localZ[k] + e[13],
+                         e[6] * localY[k] + e[10] * localZ[k] + e[14]);
+                tmpF.set(e[8], e[9], e[10]);
+                fl = Math.sqrt(tmpF.x * tmpF.x + tmpF.y * tmpF.y + tmpF.z * tmpF.z) || 1;
+                tmpF.x /= fl; tmpF.y /= fl; tmpF.z /= fl;
+                tmpR.set(e[0], e[1], e[2]);
+                rl = Math.sqrt(tmpR.x * tmpR.x + tmpR.y * tmpR.y + tmpR.z * tmpR.z) || 1;
+                tmpR.x /= rl; tmpR.y /= rl; tmpR.z /= rl;
+                const o = k * S;
+                ga[o] = tmpC.x; ga[o + 1] = tmpC.y; ga[o + 2] = tmpC.z;
+                ga[o + 3] = tmpF.x; ga[o + 4] = tmpF.y; ga[o + 5] = tmpF.z;
+                ga[o + 6] = tmpR.x; ga[o + 7] = tmpR.y; ga[o + 8] = tmpR.z;
+                ga[o + 9] = backD[k];
+                ga[o + 10] = zoneH[k];
+                ga[o + 11] = zoneH[k];
+            }
+            if (rig.thighs && rig.thighs[1]) {
+                const e0 = rig.thighs[0].matrixWorld.elements;
+                const e1 = rig.thighs[1].matrixWorld.elements;
+                const o = 5 * S;
+                ga[o] = (e0[12] + e1[12]) * 0.5;
+                ga[o + 1] = (e0[13] + e1[13]) * 0.5 - 0.05;
+                ga[o + 2] = (e0[14] + e1[14]) * 0.5;
+                const ep = rig.pelvis.matrixWorld.elements;
+                tmpF.set(ep[8], ep[9], ep[10]);
+                fl = Math.sqrt(tmpF.x * tmpF.x + tmpF.y * tmpF.y + tmpF.z * tmpF.z) || 1;
+                ga[o + 3] = tmpF.x / fl; ga[o + 4] = tmpF.y / fl; ga[o + 5] = tmpF.z / fl;
+                tmpR.set(ep[0], ep[1], ep[2]);
+                rl = Math.sqrt(tmpR.x * tmpR.x + tmpR.y * tmpR.y + tmpR.z * tmpR.z) || 1;
+                ga[o + 6] = tmpR.x / rl; ga[o + 7] = tmpR.y / rl; ga[o + 8] = tmpR.z / rl;
+            }
+            sim.setGate(ga, GK);
+        }
         sim.update(dt);
-        // Body capsules resolve shoulders, neck and head. The chest-only bib guard
-        // deliberately releases at head height so a real drape over the hood is possible.
+        // Chest-plane bib guard (releases at head height for hood drape)
         const headPos = rig.head.getWorldPosition(this._headPos || (this._headPos = new THREE.Vector3()));
         sim.keepBehind(rig.chest.matrixWorld, headPos.y + 0.13);
         this.mesh.geometry.attributes.position.needsUpdate = true;
