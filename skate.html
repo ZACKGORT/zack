@@ -940,6 +940,7 @@ function createCloakMaterial(opts = {}) {
         uTime: { value: 0 }, uSpeed: { value: 0 },
         uSunDirView: { value: new THREE.Vector3(0, 1, 0) },
         uSunColor: { value: new THREE.Color(0xffc27a) }, uSunIntensity: { value: 1.6 }, uNight: { value: 0 },
+        uRimTint: { value: new THREE.Color(0x4a9bff) }, uRimMix: { value: 0 },
     };
     const material = new THREE.MeshStandardMaterial({ color: (_a = opts.baseColor) !== null && _a !== void 0 ? _a : 0xc4162a, roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
     const dust = new THREE.Color((_b = opts.dustColor) !== null && _b !== void 0 ? _b : 0x6e0f1a);
@@ -969,7 +970,7 @@ function createCloakMaterial(opts = {}) {
         sh.fragmentShader = sh.fragmentShader
             .replace('#include <common>', `#include <common>
         uniform float uTime; uniform vec3 uDust; uniform vec3 uEdge; uniform vec3 uSssColor; uniform float uSssK;
-        uniform vec3 uSunDirView; uniform vec3 uSunColor; uniform float uSunIntensity; uniform float uNight;
+        uniform vec3 uSunDirView; uniform vec3 uSunColor; uniform float uSunIntensity; uniform float uNight; uniform vec3 uRimTint; uniform float uRimMix;
         varying vec2 vCUv;
         float ch(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
@@ -1006,7 +1007,7 @@ function createCloakMaterial(opts = {}) {
           float wrapN = clamp(0.35 - dot(N, L), 0.0, 1.0) * 1.4;
           vec3 trans = uSssColor * uSunColor * uSunIntensity * back * wrapN * thin;
           float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0) * clamp(dot(N, L) * 0.5 + 0.6, 0.0, 1.0);
-          vec3 rimC = uSunColor * uSunIntensity * rim * 0.35;
+          vec3 rimC = mix(uSunColor * uSunIntensity, uRimTint, uRimMix) * rim * mix(0.35, 1.0, uRimMix);
           outgoingLight += (trans * 1.2 + rimC) * uSssK;
           // night: the blue moon/hemisphere light multiplies the cloth to near-black, so add back a neutral, colour-true fill (diffuse x constant, no tint)
           outgoingLight += diffuseColor.rgb * uNight * 0.62;
@@ -1196,6 +1197,7 @@ class SandNinjaCloak {
         if (c.dust != null && this._cloakColors) this._cloakColors.dust.set(c.dust);
         if (c.edge != null && this._cloakColors) this._cloakColors.edge.set(c.edge);
         if (c.sss != null && this._cloakColors) this._cloakColors.sss.set(c.sss);
+        if (this.uniforms) { if (c.rim != null) this.uniforms.uRimTint.value.set(c.rim); this.uniforms.uRimMix.value = c.rim != null ? (c.rimMix != null ? c.rimMix : 1) : 0; }
         // Every colorway starts from the original woven-fabric finish. Surf alone
         // opts into the chrome environment; explicitly clear it when cycling away.
         const mat = this.mesh.material;
@@ -2066,7 +2068,7 @@ function myHead() {
       var u = d >= 1 ? 0 : (1 - d);
       var spinEnv = u * u * u * (u * (u * 6 - 15) + 10);
       if (S.swAir) spinEnv = airE(st);                                           // board: same single smooth turn, 0 -> 180°
-      switchBoardYaw = yawSign * PI * spinEnv;
+      switchBoardYaw = yawSign * PI * spinEnv; S.swBoardYaw = switchBoardYaw;
       // Light load through the middle of the switch
       pelvis.position.y -= Math.sin(st * PI) * 0.05;
       // Leap-frog: stretch long on the way up, then pull/tuck over the top, torso twisting into the steer
@@ -4415,13 +4417,24 @@ function sim(dt) {
     else if (S.mode === "ollie" && S.holdT < .25 && S.grabAmt < .3) { S.ollieReq = .2; S.relCharge = 0; }                // buffered tap -> pops on landing
     S.armed = false;
   }
+  // desktop: while right-click (push / tuck) is held, a fresh LEFT click overrides it - grounded = immediate ollie (no charge), airborne = stance switch
+  var m0 = !!KEY.Mouse0, m0Edge = m0 && !S.m0Was, ovr = false; S.m0Was = m0;
+  if (m0Edge && rc && S.mode !== "bail" && !S.slam) {
+    var ovAir = (S.mode === "ollie" && S.oT >= 0 && popped) || S.fly;
+    if (ovAir) { ovr = true; S.armed = false; S.holdT = 0; switchStance(); }
+    else if (S.mode === "ride" && grounded) {
+      ovr = true;
+      S.ollieReq = .25; S.relCharge = .55; S.aeroOn = false; S.aero = 0; S.rcT = 0; S.pkT = 0; S.tuckBreak = .35;
+      S.armed = false; S.holdT = 0; S.crouch = false; S.cb = 0; S.cbC = 0; S.charge = 0; S.chargeV = 0;
+    }
+  }
   // while tucked / boosting, Space overrides for an immediate ollie
   if (space && !S.spaceWas && (S.aeroOn || S.aero > .35) && S.mode === "ride" && !S.fly) {
     S.ollieReq = .25; S.relCharge = .55; S.aeroOn = false; S.aero = 0; S.rcT = 0; S.pkT = 0; S.tuckBreak = .35;
     S.armed = false; S.holdT = 0; S.crouch = false; S.cb = 0; S.cbC = 0; S.charge = 0; S.chargeV = 0;
   }
   // double-tap Space while still rising = kickflip (ollies and dune-lip launches)
-  if (space && !S.spaceWas && !S.kickflip && S.mode !== "bail") {
+  if (space && !S.spaceWas && !S.kickflip && !ovr && S.mode !== "bail") {
     var canFlip = false;
     if (S.mode === "ollie" && S.oT >= 0) canFlip = mapOllie(S.oT, S.airT) < OL.apex - .02;
     else if (S.fly && S.airTime < .5 && vel.dot(nv) > .5) canFlip = true;
@@ -4438,7 +4451,7 @@ function sim(dt) {
     gH = !grounded && gHt > .6 && gTtg > .14;
     if (S.mode === "ollie") gH = gH && mapOllie(S.oT, S.airT) > OL.lift + .06;
   }
-  if (pressEdge && inAir) { S.grabLatch = true; S.armed = false; }   // tap while rising still flicks the kickflip; hold = grab (also after the flip)
+  if (pressEdge && inAir && !ovr) { S.grabLatch = true; S.armed = false; }   // tap while rising still flicks the kickflip; hold = grab (also after the flip)
   if (!space) S.grabLatch = false;
   var abHt = pos.y - terrH(pos.x, pos.z), abWant = !!brk && inAir && !grounded && !S.slam && S.mode !== "bail" && !flipBusy() && abHt > (S.airbrake ? .4 : .7);
   S.airbrake = abWant; S.abAmt = damp(S.abAmt || 0, abWant ? 1 : 0, abWant ? 9 : 7, dt); if (S.abAmt < .003) S.abAmt = 0;
@@ -4798,7 +4811,7 @@ var CHAR_SCHEMES = {
   white: {
     label: "WHITE",
     pal: [null, [255, 255, 255], [248, 248, 250], [232, 232, 238], [240, 236, 226], [200, 190, 170]],
-    cape: { base: 0xffffff, dust: 0xe3e3e8, edge: 0xb8b8c2, sss: 0xffffff }
+    cape: { base: 0x06070b, dust: 0x0a1330, edge: 0x2f7bff, sss: 0x3d8bff, rim: 0x5aa8ff, rimMix: 1, metalness: .55, roughness: .3, envMapIntensity: 1.1 }
   }
 };
 var CHAR_SCHEME_ORDER = ["red", "blue", "black", "white"];
@@ -5468,6 +5481,45 @@ var RIGDBG = (function () {
 if (typeof applyCharScheme === "function") applyCharScheme(charScheme || "red");
 syncLandscapeMode(); ENV.setMode(false); respawn(); buildTerrain(pos.x, pos.z); ENV.rebuild(true);
 progSetUI();   // slopes are the default terrain: sync the HUD buttons, scale slider and group-rider visibility
+/* ---------- switch motion blur: the board spin is smeared, not hidden ----------
+   N translucent copies of the board trail behind it along the spin (yaw lagged by angular velocity x shutter), fading toward the tail.
+   Strength follows the board's measured angular speed, so it peaks mid-spin and vanishes as the board settles. */
+var BLUR = (function () {
+  var N = 7, SHUTTER = .075, MAXLAG = 1.5, ghosts = null, prevYaw = 0, w = 0, amt = 0, qy = new T.Quaternion(), UPY = new V(0, 1, 0);
+  function build() {
+    ghosts = [];
+    for (var k = 0; k < N; k++) {
+      var g = board.clone(true);
+      g.traverse(function (o) {
+        o.castShadow = false; o.receiveShadow = false;
+        if (o.isMesh && o.material) {
+          o.material = Array.isArray(o.material) ? o.material.map(function (m) { return m.clone(); }) : o.material.clone();
+          [].concat(o.material).forEach(function (m) { m.transparent = true; m.depthWrite = false; m.opacity = 0; });
+        }
+      });
+      g.visible = false; g.renderOrder = 5; board.parent.add(g); ghosts.push(g);
+    }
+  }
+  function setOpacity(g, a) { g.traverse(function (o) { if (o.isMesh && o.material) [].concat(o.material).forEach(function (m) { m.opacity = a; }); }); }
+  return function (dt) {
+    if (!board || !board.parent || dt <= 0) return;
+    var yawNow = S.switchT >= 0 ? (S.swBoardYaw || 0) : 0;
+    var wNow = (yawNow - prevYaw) / dt; prevYaw = yawNow;
+    if (Math.abs(wNow) > 60) wNow = 0;                                   // reset discontinuity
+    w += (wNow - w) * Math.min(1, dt * 30);
+    var want = (S.switchT >= 0 && board.visible) ? Math.min(1, Math.abs(w) / 5) : 0;
+    amt += (want - amt) * Math.min(1, dt * (want > amt ? 25 : 14));
+    if (amt < .01) { if (ghosts) ghosts.forEach(function (g) { g.visible = false; }); return; }
+    if (!ghosts) build();
+    var lag = Math.max(-MAXLAG, Math.min(MAXLAG, w * SHUTTER));
+    for (var k = 0; k < N; k++) {
+      var f = (k + 1) / N, g = ghosts[k];
+      g.position.copy(board.position); g.scale.copy(board.scale);
+      g.quaternion.copy(board.quaternion).premultiply(qy.setFromAxisAngle(UPY, -lag * f));
+      g.visible = true; setOpacity(g, amt * .5 * (1 - f * .8) / (1 + k * .15));
+    }
+  };
+})();
 var last = performance.now();
 var SX_SESSION = { started:false, paused:false };
 var sxGate = document.getElementById("sxGate"), sxGateAction = document.getElementById("sxGateAction"), sxGateCopy = document.getElementById("sxGateCopy");
@@ -6103,7 +6155,10 @@ var sxPortal = (function () {
      with no terminal speed in the air, so a free fall of FALL_T seconds from rest-ish (vy = -1.5) covers
      DROP = 1.5*T + 16*T^2 metres (4.2 s -> ~288 m). The grace is also kept alive while the rider is still airborne
      (dropWatch), so a slow frame rate (the sim clamps dt at 1/30) can never stretch the fall past the window. */
-  var FALL_T = 4.2, DROP = 1.5 * FALL_T + 16 * FALL_T * FALL_T;
+  /* Launch-arc exit (replaces the straight drop): the exit sits LOW (EXIT_H) and its mouth is tilted EXIT_PITCH above the horizon, so the
+     rider leaves along that tilted axis carrying the entry speed, climbs, tops out and falls back in an arc. No extra tuning for 'slow = steeper':
+     a slow entry means a small horizontal speed, so the same gravity brings it down on a steeper line. */
+  var EXIT_H = 55, EXIT_PITCH = 40 * Math.PI / 180, EXIT_VMIN = 8;
   var dropWatch = 0;   // wall-clock deadline (ms) until which the landing grace is refreshed while airborne
   var HOLD = .42;     // normalized age the dome idles at while open (swirl holes + ~85% grown)
   var DOME_R = .95;   // hero dome base radius (world units at scale 1)
@@ -6516,14 +6571,18 @@ var sxPortal = (function () {
         if (themeNext) { sxTheme.set(themeNext === "night"); themeNext = null; }   // theme portal: the world changes as you drop out
         buildTerrain(destination.x, destination.z);
         var groundY = terrH(destination.x, destination.z);
-        pos.set(destination.x, groundY + DROP, destination.z);
-        // Keep the travel heading and horizontal speed; a short drop supplies the descent.
-        if (savedHorizontal.length() < 2) savedHorizontal.set(forward.x*8,0,forward.z*8);
-        vel.x = savedHorizontal.x; vel.z = savedHorizontal.z; vel.y = -1.5;
-        yaw = Math.atan2(savedHorizontal.x, savedHorizontal.z);
+        pos.set(destination.x, groundY + EXIT_H, destination.z);
+        // Launch along the tilted exit axis at the entry speed: horizontal heading kept, pitched up by EXIT_PITCH, speed carried through.
+        if (savedHorizontal.length() < EXIT_VMIN) savedHorizontal.set(forward.x, 0, forward.z).normalize().multiplyScalar(EXIT_VMIN);
+        var vIn = savedHorizontal.length(), hx = savedHorizontal.x / vIn, hz = savedHorizontal.z / vIn;
+        vel.x = hx * vIn * Math.cos(EXIT_PITCH); vel.z = hz * vIn * Math.cos(EXIT_PITCH); vel.y = vIn * Math.sin(EXIT_PITCH);
+        yaw = Math.atan2(hx, hz);
+        // the portal mouth itself: the exit burst is oriented along the launch axis (tilted up), sitting just behind the rider
+        var exN = new V(hx * Math.cos(EXIT_PITCH), Math.sin(EXIT_PITCH), hz * Math.cos(EXIT_PITCH));
+        try { sxVFX.fireAt(evKey, pos.x - exN.x * .6, pos.y - exN.y * .6, pos.z - exN.z * .6, 1, exN); } catch (_) {}
         window.sxLandGrace = now + 5000; dropWatch = now + 180000;   // a portal landing never counts as "slammed in" (see sim landing check)
         if (typeof CLK !== "undefined" && CLK) CLK.reset();
-        forward.copy(savedHorizontal).normalize();
+        forward.set(hx, 0, hz);
         riderScale = .05; rig.scale.set(.05, .05, (S.goofy?-1:1)*.05);
         phase = "exit"; exitAt = now;
         buttonOff(); if (wipe) wipe.classList.remove("open");
@@ -7010,7 +7069,7 @@ sxShowTitle(false);
   var dt = Math.min((now - last)/1000, 1/30); last = now;
   if (dt <= 0 || document.hidden) return;
   if (SX_SESSION.started && !SX_SESSION.paused) {
-    sim(dt); ENV.update(dt); WU.uTime.value += dt; OASIS_FX.update(dt,pos,grounded); AMBIENT_SKATERS.update(dt); SX.tick(dt); camUpdate(dt); hud(); SMOKE.update(dt); sxPortal.update(dt); sxTheme.update(dt); if (sxDeckGlow) { var nk = ENV.nightK || 0; sxDeckGlow.intensity = nk * 2.1; sxDeckGlowCore.material.opacity = 0; } sxVFX.update(dt);
+    sim(dt); ENV.update(dt); WU.uTime.value += dt; OASIS_FX.update(dt,pos,grounded); AMBIENT_SKATERS.update(dt); SX.tick(dt); camUpdate(dt); hud(); SMOKE.update(dt); sxPortal.update(dt); sxTheme.update(dt); if (sxDeckGlow) { var nk = ENV.nightK || 0; sxDeckGlow.intensity = nk * 2.1; sxDeckGlowCore.material.opacity = 0; } sxVFX.update(dt); BLUR(dt);
   }
   AIM.update(dt);
   sxPortal.render();
