@@ -3020,7 +3020,8 @@ function progStep(dt) {
     PROG.q = Math.abs(d) <= m ? target : PROG.q + (d > 0 ? m : -m);
   }
   // keep the mesh within a few cm of the analytic ground: rebuild while q drifts, plus once more when it settles
-  if (Math.abs(PROG.q - PROG.qB) > .0015 || (PROG.q === prev && PROG.q !== PROG.qB)) TOPO.need = TOPO.busy = true;
+  var dHdqR = Math.abs(progH(pos.x, pos.z, Math.min(1, PROG.q + .01), TOPO.s) - progH(pos.x, pos.z, PROG.q, TOPO.s)) / .01;   // metres of ground per unit q, right under the rider
+  if (Math.abs(PROG.q - PROG.qB) * Math.max(dHdqR, 1) > .012 || (PROG.q === prev && PROG.q !== PROG.qB)) TOPO.need = TOPO.busy = true;   // rebuild when the mesh is ~1 cm off, at any scale
   var uli = terrain.material.userData && terrain.material.userData.uLi;
   if (uli) uli.value = TOPO_CONTOURS * Math.max(TOPO.k, Math.min(1, PROG.q * 3));   // contour lines fade in as the relief grows
 }
@@ -3113,7 +3114,7 @@ function tbRun(ms) {   // cached terrain layers -> cheap PROG blend -> normals -
     else if (tb.ph === 1) { j = tb.j;
       for (i = 0; i < W; i++) { k = j*W + i;
         var hl = hg[j*W+Math.max(i-1,0)], hr = hg[j*W+Math.min(i+1,NS)], hu = hg[Math.max(j-1,0)*W+i], hd = hg[Math.min(j+1,NS)*W+i];
-        var dx = OFF[Math.min(i+1,NS)] - OFF[Math.max(i-1,0)], dz = OFF[Math.min(j+1,NS)] - OFF[Math.max(j-1,0)], nx = (hl-hr)/dx, nz = (hu-hd)/dz, l = Math.hypot(nx, 1, nz);
+        var dx = OFF[Math.min(i+1,NS)] - OFF[Math.max(i-1,0)], dz = OFF[Math.min(j+1,NS)] - OFF[Math.max(j-1,0)], nx = (hl-hr)/dx, nz = (hu-hd)/dz, l = Math.sqrt(nx*nx + 1 + nz*nz);
         tsP[k*3] = cx + OFF[i]; tsP[k*3+1] = hg[k]; tsP[k*3+2] = cz + OFF[j]; tsN[k*3] = nx/l; tsN[k*3+1] = 1/l; tsN[k*3+2] = nz/l; }
       if (++tb.j >= W) tb.ph = 2; }
     else { tp.array.set(tsP); tn.array.set(tsN); tA.array.set(ag); tp.needsUpdate = tn.needsUpdate = tA.needsUpdate = true; tb.ph = -1; }
@@ -4693,8 +4694,12 @@ function sim(dt) {
   if (CLK) CLK.update(dt, { crouch: Math.max(S.cb, S.cbC), charge: S.charge, slide: S.slide, grab: S.grabAmt, slam: S.slamAmt, wing: 0,
     revU: S.revU, boost: boostB, bailing: S.mode === "bail", velocity: vel }); m4.makeBasis(fwV, new V().crossVectors(nv, fwV), nv); shadow.quaternion.setFromRotationMatrix(m4); shadow.scale.set(.52, .22, 1);
   FX.update(dt, grounded, sp, boostOn);
+  // the ground itself moves while PROG / SLOPES morph: carry a rider who is in contact with it, so they ride the surface up/down
+  // instead of snapping up late (ground rising) or hovering, then dropping in steps (ground falling)
+  var gC0 = terrH(pos.x, pos.z), rideC = S.mode !== "bail" && grounded && pos.y - gC0 < .08;
   topoStep(dt);
   progStep(dt);
+  if (rideC) pos.y += terrH(pos.x, pos.z) - gC0;
   if (tb.ph < 0 && Math.hypot(pos.x - tcx, pos.z - tcz) > 24) tbStart(Math.round(pos.x/CS)*CS, Math.round(pos.z/CS)*CS);
   else if (tb.ph < 0 && TOPO.need) { TOPO.need = false; tbStart(tcx, tcz); }
   tbRun(TOPO.busy ? 6 : 2.5);
