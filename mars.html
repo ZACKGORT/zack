@@ -11,7 +11,7 @@ canvas{display:block;width:100%;height:100%}
 </style></head><body>
 <div id="load">loading moon…</div>
 <button id="btn">auto-rotate: off</button>
-<div id="hud">PSX Astronaut on tiny moon (animated) — Jungle Jim, CC-BY-4.0<br>grab the astronaut and throw him · right-click to pull him back down · drag empty space to orbit</div>
+<div id="hud">PSX Astronaut on tiny moon (animated) — Jungle Jim, CC-BY-4.0<br>grab the astronaut and throw him · right-click on the ground to thrust off · right-click in the air to pull him back down · drag empty space to orbit</div>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
@@ -57,6 +57,9 @@ controls.enableDamping=true;controls.autoRotate=false;controls.autoRotateSpeed=0
 // lights
 scene.add(new THREE.HemisphereLight(0x8fa8ff,0x201830,0.12));
 var sun=new THREE.DirectionalLight(0xfff2dd,3.4);sun.position.set(20,25,15);scene.add(sun);
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);var shCam=sun.shadow.camera;shCam.left=-4;shCam.right=4;shCam.top=4;shCam.bottom=-4;shCam.near=2;shCam.far=140;
+sun.shadow.bias=-0.0006;sun.shadow.normalBias=0.03;sun.shadow.radius=3;scene.add(sun.target);var SUN_DIR=sun.position.clone().normalize();
 var rim=new THREE.DirectionalLight(0x6688ff,0.8);rim.position.set(-20,5,-20);scene.add(rim);
 // stars
 var n=2500,p=new Float32Array(n*3),c=new Float32Array(n*3);
@@ -132,7 +135,7 @@ new THREE.GLTFLoader().parse(buf.buffer,"",function(gltf){
     };
     var moon = new THREE.Mesh(new THREE.SphereGeometry(15.289, 64, 48), moonMat);
     moon.position.set(0, -15.152, 0);
-    moon.name = "SmoothMoon";
+    moon.name = "SmoothMoon";moon.receiveShadow = true;
     scene.add(moon);
   })();
 
@@ -193,10 +196,295 @@ var tq=new THREE.Quaternion(),pq=new THREE.Quaternion(),bq=new THREE.Quaternion(
 var ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),plane=new THREE.Plane(),hp=new THREE.Vector3(),offv=new THREE.Vector3(),sph=new THREE.Sphere(),el=renderer.domElement;
 el.style.touchAction='none';
 var armL=null,armR=null,sS=new THREE.Vector3(),sU=new THREE.Vector3(),sO=new THREE.Vector3(),sT=new THREE.Vector3(),sD=new THREE.Vector3(),sQ1=new THREE.Quaternion(),sQ2=new THREE.Quaternion(),sQ3=new THREE.Quaternion();
+var FX_ON=true;
+/* ================= FX: takeoff cling-trail · landing impact · cosmetic RCS thrusters =================
+   Pure eye candy — nothing here feeds back into the physics. It only READS the astronaut's real state
+   (Pc, V, W, Q, A.mode, LP.tti) and spends it on particles.
+   • takeoff : dust/frost shaken off the suit stays sprung to his body for a moment, then lets go and
+               is left hanging along his trajectory (drag against the stylised "air" smears it into a wake)
+   • landing : soft expanding shock ring hugging the curvature of the moon + a billow of dust rolling out along
+               the ground + ballistic pebbles that bounce and settle
+   • thrusters: 8 little cold-gas nozzles on the suit. A fake attitude controller reads his spin and his tilt
+               against the predicted touchdown normal and pulses whichever nozzles would produce that torque;
+               the boots burn as a braking retro just before contact and blow dust off the ground. */
+var FX=(function(){
+ var H=2,ready=false,T=0,relT=-99,ringT=99,ringK=0,ringSeed=0,burnT=0;
+ var SUN=new THREE.Vector3(20,25,15).normalize();
+ var uScale={value:900},uC={value:C},uSun={value:SUN};
+ var ANCH=['CC_Base_Pelvis_6','CC_Base_Spine02_17','CC_Base_L_Foot_0','CC_Base_R_Foot_3','CC_Base_L_Hand_7','CC_Base_R_Hand_13','CC_Base_Head_11'];
+ var anchorBones=[],anchors=[],ths=[];
+ var fn=new THREE.Vector3(),f1=new THREE.Vector3(),f2=new THREE.Vector3(),f3=new THREE.Vector3(),fu=new THREE.Vector3(),fe=new THREE.Vector3(),ft=new THREE.Vector3(),fq=new THREE.Quaternion(),fq2=new THREE.Quaternion(),fm=new THREE.Matrix4();
+ var YV=new THREE.Vector3(0,1,0);
+ function rr(a,b){return a+(b-a)*Math.random();}
+ function sst(a,b,x){x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x);}
+ function frame(n,t1,t2){t1.crossVectors(n,Math.abs(n.y)<0.9?YV:new THREE.Vector3(1,0,0)).normalize();t2.crossVectors(n,t1).normalize();}
+
+ /* ---------- shaders ---------- */
+ var VS=['attribute float aSize;attribute float aAlpha;attribute vec3 aCol;attribute float aSeed;',
+ 'uniform float uScale;uniform vec3 uC;uniform vec3 uSun;',
+ 'varying float vA;varying vec3 vCol;varying float vSeed;varying float vLit;',
+ 'void main(){vec4 mv=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv;',
+ ' gl_PointSize=clamp(aSize*uScale/max(-mv.z,.05),0.,420.);',
+ ' vec3 n=normalize(position-uC);vLit=smoothstep(-.3,.6,dot(n,uSun))*.88+.12;vA=aAlpha;vCol=aCol;vSeed=aSeed;}'].join('\n');
+ var FS_DUST=['varying float vA;varying vec3 vCol;varying float vSeed;varying float vLit;',
+ 'float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}',
+ 'float vn2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y);}',
+ 'void main(){vec2 p=gl_PointCoord*2.-1.;float ca=cos(vSeed*6.2832),sa=sin(vSeed*6.2832);p=mat2(ca,-sa,sa,ca)*p;',
+ ' float r=length(p);if(r>1.)discard;',
+ ' float n=vn2(p*2.4+vSeed*13.)*.65+vn2(p*5.1-vSeed*7.)*.35;',
+ ' float a=clamp(smoothstep(1.,.1,r)*(.08+1.5*n*n+.35*n),0.,1.)*vA;if(a<.012)discard;',
+ ' float sh=.80+.30*(p.y*.5+.5);',
+ ' gl_FragColor=vec4(vCol*vLit*sh,a);}'].join('\n');
+ var FS_ADD=['varying float vA;varying vec3 vCol;varying float vSeed;varying float vLit;',
+ 'void main(){vec2 p=gl_PointCoord*2.-1.;float r=length(p);if(r>1.)discard;',
+ ' float g=exp(-r*r*3.4)*(1.-r*r);gl_FragColor=vec4(vCol,g*vA);}'].join('\n');
+ function mkMat(fs,additive){return new THREE.ShaderMaterial({uniforms:{uScale:uScale,uC:uC,uSun:uSun},vertexShader:VS,fragmentShader:fs,
+  transparent:true,depthWrite:false,blending:additive?THREE.AdditiveBlending:THREE.NormalBlending});}
+
+ /* ---------- particle pool (ring buffer; oldest gets recycled) ---------- */
+ function Pool(N,mat){
+  var s=this;s.N=N;s.i=0;
+  s.pos=new Float32Array(N*3);s.vel=new Float32Array(N*3);s.off=new Float32Array(N*3);s.col=new Float32Array(N*3);
+  ['age','life','s0','s1','a0','dr','gs','cl','an','tb','rs','gc','rad','fk','fe','seed','aS','aA'].forEach(function(k){s[k]=new Float32Array(N);});
+  var g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(s.pos,3).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute('aSize',new THREE.BufferAttribute(s.aS,1).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute('aAlpha',new THREE.BufferAttribute(s.aA,1).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute('aCol',new THREE.BufferAttribute(s.col,3));g.setAttribute('aSeed',new THREE.BufferAttribute(s.seed,1));
+  s.g=g;s.pts=new THREE.Points(g,mat);s.pts.frustumCulled=false;s.pts.renderOrder=5;scene.add(s.pts);
+ }
+ Pool.prototype.emit=function(o){
+  var s=this,i=s.i,k=i*3;s.i=(i+1)%s.N;
+  s.pos[k]=o.x;s.pos[k+1]=o.y;s.pos[k+2]=o.z;s.vel[k]=o.vx||0;s.vel[k+1]=o.vy||0;s.vel[k+2]=o.vz||0;
+  s.off[k]=o.ox||0;s.off[k+1]=o.oy||0;s.off[k+2]=o.oz||0;s.col[k]=o.r;s.col[k+1]=o.g;s.col[k+2]=o.b;
+  s.age[i]=0;s.life[i]=o.life;s.s0[i]=o.s0;s.s1[i]=o.s1==null?o.s0:o.s1;s.a0[i]=o.a0;s.dr[i]=o.dr||0;s.gs[i]=o.gs==null?1:o.gs;
+  s.cl[i]=o.cl||0;s.an[i]=o.an||0;s.tb[i]=o.tb||0;s.rs[i]=o.rs||0;s.gc[i]=o.gc?1:0;s.rad[i]=o.rad||0;s.fk[i]=o.fk||0;s.fe[i]=o.fe==null?1.4:o.fe;
+  s.seed[i]=Math.random();s.g.attributes.aSeed.needsUpdate=true;s.g.attributes.aCol.needsUpdate=true;
+ };
+ Pool.prototype.step=function(dt){
+  var s=this,N=s.N,pos=s.pos,vel=s.vel,i,k,L,a,u,px,py,pz,vx,vy,vz,rx,ry,rz,r,g,dk,cl,w,an,env,sz;
+  for(i=0;i<N;i++){
+   L=s.life[i];if(L<=0)continue;
+   a=(s.age[i]+=dt);
+   if(a>=L){s.life[i]=0;s.aA[i]=0;s.aS[i]=0;continue;}
+   u=a/L;k=i*3;px=pos[k];py=pos[k+1];pz=pos[k+2];vx=vel[k];vy=vel[k+1];vz=vel[k+2];
+   cl=s.cl[i];
+   if(cl>0&&a<cl){   // still clinging to the suit: critically-damped spring to (anchor + offset), released smoothly
+    w=1-sst(cl*0.5,cl,a);an=anchors[s.an[i]|0];
+    if(an&&w>0){vx+=(w*60*(an.x+s.off[k]-px)+w*14*(V.x-vx))*dt;vy+=(w*60*(an.y+s.off[k+1]-py)+w*14*(V.y-vy))*dt;vz+=(w*60*(an.z+s.off[k+2]-pz)+w*14*(V.z-vz))*dt;}
+   }
+   rx=px-C.x;ry=py-C.y;rz=pz-C.z;r=Math.sqrt(rx*rx+ry*ry+rz*rz)+1e-6;
+   g=MU/(r*r)*s.gs[i]*dt/r;vx-=rx*g;vy-=ry*g;vz-=rz*g;
+   dk=Math.exp(-s.dr[i]*dt);vx*=dk;vy*=dk;vz*=dk;
+   if(s.tb[i]>0){var ph=a*2.3+s.seed[i]*40,tb=s.tb[i]*dt;vx+=Math.sin(ph+py*1.7)*tb;vy+=Math.cos(ph*1.3+pz*1.7)*tb;vz+=Math.sin(ph*.8+px*1.7)*tb;}
+   px+=vx*dt;py+=vy*dt;pz+=vz*dt;
+   if(s.gc[i]){   // rolls / bounces along the (spherical) ground
+    rx=px-C.x;ry=py-C.y;rz=pz-C.z;r=Math.sqrt(rx*rx+ry*ry+rz*rz)+1e-6;var lim=MR+s.rad[i];
+    if(r<lim){var nx=rx/r,ny=ry/r,nz=rz/r,vn=vx*nx+vy*ny+vz*nz;px=C.x+nx*lim;py=C.y+ny*lim;pz=C.z+nz*lim;
+     if(vn<0){var kk=-(1+s.rs[i])*vn;vx+=nx*kk;vy+=ny*kk;vz+=nz*kk;}
+     var fr=Math.exp(-2.2*dt);vx*=fr;vy*=fr;vz*=fr;}
+   }
+   pos[k]=px;pos[k+1]=py;pos[k+2]=pz;vel[k]=vx;vel[k+1]=vy;vel[k+2]=vz;
+   sz=1-(1-u)*(1-u);s.aS[i]=s.s0[i]+(s.s1[i]-s.s0[i])*sz;
+   env=Math.min(1,u/0.08)*Math.pow(1-u,s.fe[i]);
+   if(s.fk[i]>0)env*=0.55+0.45*Math.sin(a*70+s.seed[i]*40);
+   s.aA[i]=s.a0[i]*env;
+  }
+  s.g.attributes.position.needsUpdate=true;s.g.attributes.aSize.needsUpdate=true;s.g.attributes.aAlpha.needsUpdate=true;
+ };
+ var dust=new Pool(3200,mkMat(FS_DUST,false)),glow=new Pool(1600,mkMat(FS_ADD,true));
+
+ /* ---------- shock ring: a spherical cap that hugs the moon, so it never floats off the ground ---------- */
+ var ring=null,ringMat=null,ARCMAX=11;
+ function buildRing(){
+  var nr=40,nt=72,rad=MR+0.05,pos=[],ar=[],th=[],idx=[],i,j,phi,t;
+  ARCMAX=H*5.6;var phiMax=ARCMAX/MR;
+  for(i=0;i<=nr;i++){phi=i/nr*phiMax;for(j=0;j<=nt;j++){t=j/nt*6.2832;pos.push(Math.sin(phi)*Math.cos(t)*rad,Math.cos(phi)*rad,Math.sin(phi)*Math.sin(t)*rad);ar.push(phi*MR);th.push(t);}}
+  for(i=0;i<nr;i++)for(j=0;j<nt;j++){var a=i*(nt+1)+j,b=a+1,c=a+nt+1,d=c+1;idx.push(a,c,b,b,c,d);}
+  var g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('aR',new THREE.Float32BufferAttribute(ar,1));g.setAttribute('aT',new THREE.Float32BufferAttribute(th,1));g.setIndex(idx);
+  ringMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,
+   uniforms:{uR:{value:0},uW:{value:.3},uA:{value:0},uR2:{value:0},uW2:{value:.3},uA2:{value:0},uMax:{value:ARCMAX},uSeed:{value:0},uSun:uSun},
+   vertexShader:'attribute float aR;attribute float aT;varying float vR;varying float vT;varying float vLit;uniform vec3 uSun;void main(){vR=aR;vT=aT;'+
+    'vLit=smoothstep(-.3,.6,dot(normalize(mat3(modelMatrix)*position),uSun))*.88+.12;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+   fragmentShader:'varying float vR;varying float vT;varying float vLit;uniform float uR,uW,uA,uR2,uW2,uA2,uMax,uSeed;'+
+    'float prof(float d,float w){float s=d>0.?w*.55:w*1.9;return exp(-d*d/(s*s));}'+
+    'void main(){float a=prof(vR-uR,uW)*uA+prof(vR-uR2,uW2)*uA2*.6+smoothstep(uR,uR*.15,vR)*uA*.14;'+
+    ' a*=smoothstep(uMax,uMax*.82,vR);a*=.78+.22*sin(vT*9.+uSeed)*sin(vT*23.+uSeed*2.3);if(a<.004)discard;'+
+    ' gl_FragColor=vec4(vec3(.66,.64,.61)*(.5+.5*vLit),clamp(a,0.,.8));}'});
+  ring=new THREE.Mesh(g,ringMat);ring.position.copy(C);ring.visible=false;ring.frustumCulled=false;ring.renderOrder=4;scene.add(ring);
+ }
+
+ /* ---------- one-off effects ---------- */
+ function dustCol(o,boost){var b=(boost||1)*rr(.9,1.1);o.r=.62*b;o.g=.60*b;o.b=.57*b;return o;}
+ function lift(){   // picked up off the ground: little kick of dust from under his boots
+  fn.copy(Pc).sub(C).normalize();frame(fn,f1,f2);
+  for(var i=0;i<38;i++){var t=rr(0,6.283),sp=rr(.4,1.6)*H*.5;
+   f3.copy(f1).multiplyScalar(Math.cos(t)).addScaledVector(f2,Math.sin(t));
+   dust.emit(dustCol({x:C.x+fn.x*MR+f3.x*H*.18,y:C.y+fn.y*MR+f3.y*H*.18,z:C.z+fn.z*MR+f3.z*H*.18,
+    vx:f3.x*sp+fn.x*rr(.1,.8),vy:f3.y*sp+fn.y*rr(.1,.8),vz:f3.z*sp+fn.z*rr(.1,.8),life:rr(.9,1.8),s0:H*rr(.07,.14),s1:H*rr(.28,.5),a0:rr(.28,.45),dr:1.6,gs:.3,gc:1,rad:.02,tb:.4}));}
+ }
+ function trailBit(inten,clingMin,clingMax,boost){
+  if(anchors.length<4)return;var an=2+(Math.random()<.5?0:1),A_=anchors[an];
+  var ox=rr(-1,1)*H*.05,oy=rr(-1,1)*H*.03,oz=rr(-1,1)*H*.05;
+  if(Math.random()<.12){   // glint: tiny bright fleck that catches the bloom
+   glow.emit({x:A_.x+ox,y:A_.y+oy,z:A_.z+oz,vx:V.x+rr(-1,1)*.5,vy:V.y+rr(-1,1)*.5,vz:V.z+rr(-1,1)*.5,life:rr(.5,1.3),s0:H*rr(.018,.04),s1:H*rr(.01,.03),a0:rr(.5,.95),dr:.9,gs:.5,
+    cl:rr(clingMin,clingMax)*.6,an:an,ox:ox,oy:oy,oz:oz,fk:1,fe:.8,r:.82,g:.92,b:1});return;}
+  dust.emit(dustCol({x:A_.x+ox,y:A_.y+oy,z:A_.z+oz,vx:V.x+rr(-1,1)*H*.15,vy:V.y+rr(-1,1)*H*.15,vz:V.z+rr(-1,1)*H*.15,
+   life:rr(1.3,2.6),s0:H*rr(.035,.085),s1:H*rr(.08,.2),a0:rr(.34,.6)*(boost||1),dr:rr(.9,1.6),gs:.6,cl:rr(clingMin,clingMax),an:an,ox:ox,oy:oy,oz:oz,tb:.5,fe:1.2},1));
+ }
+ function launch(){burnT=.55;relT=T;lift();lift();}
+ function release(){   // let go: a flurry of dust sprung to his suit that sheds off along his path
+  relT=T;var sp=V.length(),n=Math.min(36,6+(sp*3.5)|0);
+  for(var i=0;i<n;i++)trailBit(1,.35,1.1,1.25);
+ }
+ function impact(vn,vt,nrm){
+  var k=Math.min(1.35,Math.max(.12,(vn+vt*.35)/6));
+  fn.copy(nrm);frame(fn,f1,f2);var S=f3.copy(C).addScaledVector(fn,MR);var Sx=S.x,Sy=S.y,Sz=S.z,i,t,sp,up;
+  // ring
+  ringT=0;ringK=k;ringSeed=Math.random()*6.28;ring.position.copy(C);ring.quaternion.setFromUnitVectors(YV,fn);ring.visible=true;
+  // billow: big soft puffs rolling out along the ground, curling up as they slow
+  var nb=(60+150*k)|0;
+  for(i=0;i<nb;i++){t=rr(0,6.283);fe.copy(f1).multiplyScalar(Math.cos(t)).addScaledVector(f2,Math.sin(t));
+   sp=rr(1.2,3.8)*(.55+.75*k)*Math.pow(Math.random(),.6)*(H*.5);up=rr(.12,1.0)*(.45+.55*k)*H*.5;var d0=rr(.1,.45)*H;
+   dust.emit(dustCol({x:Sx+fe.x*d0+fn.x*.06,y:Sy+fe.y*d0+fn.y*.06,z:Sz+fe.z*d0+fn.z*.06,vx:fe.x*sp+fn.x*up,vy:fe.y*sp+fn.y*up,vz:fe.z*sp+fn.z*up,
+    life:rr(1.8,3.6),s0:H*rr(.16,.3),s1:H*rr(.45,.95),a0:rr(.3,.56),dr:rr(1.2,2.2),gs:.22,gc:1,rad:H*.05,tb:.9,fe:1.3},1));}
+  // pebbles: ballistic, bounce, skitter
+  var np=(30+90*k)|0;
+  for(i=0;i<np;i++){t=rr(0,6.283);fe.copy(f1).multiplyScalar(Math.cos(t)).addScaledVector(f2,Math.sin(t));
+   sp=rr(1.6,5.5)*(.5+.6*k)*(H*.5);var el=rr(.35,1.2),cs=Math.cos(el),sn=Math.sin(el),c0=rr(.55,.8);
+   dust.emit({x:Sx+fn.x*.08,y:Sy+fn.y*.08,z:Sz+fn.z*.08,vx:(fe.x*cs+fn.x*sn)*sp,vy:(fe.y*cs+fn.y*sn)*sp,vz:(fe.z*cs+fn.z*sn)*sp,
+    life:rr(1.8,3.4),s0:H*rr(.025,.06),s1:H*rr(.02,.05),a0:rr(.8,1),dr:.05,gs:1,gc:1,rad:.03,rs:.32,fe:.5,r:.5*c0,g:.48*c0,b:.45*c0});}
+  // fine glints thrown up
+  for(i=0;i<16;i++){t=rr(0,6.283);fe.copy(f1).multiplyScalar(Math.cos(t)).addScaledVector(f2,Math.sin(t));sp=rr(1,4)*(.5+.6*k)*(H*.5);
+   glow.emit({x:Sx+fn.x*.1,y:Sy+fn.y*.1,z:Sz+fn.z*.1,vx:fe.x*sp+fn.x*sp*.8,vy:fe.y*sp+fn.y*sp*.8,vz:fe.z*sp+fn.z*sp*.8,life:rr(.5,1.1),s0:H*rr(.02,.04),s1:H*.012,a0:rr(.5,.9),dr:.5,gs:.8,fk:1,fe:.8,r:.85,g:.93,b:1});}
+ }
+
+ /* ---------- init: measure him, bolt on the nozzles ---------- */
+ function init(){
+  var sk=null;astro.traverse(function(o){if(o.isSkinnedMesh)sk=o;});
+  astro.updateMatrixWorld(true);if(sk&&sk.skeleton)sk.skeleton.update();
+  var aq=astro.getWorldQuaternion(new THREE.Quaternion()),up=YV.clone().applyQuaternion(aq),fwd=BODY_F.clone().applyQuaternion(aq).normalize(),right=new THREE.Vector3().crossVectors(fwd,up).normalize();
+  var org=astro.getWorldPosition(new THREE.Vector3());
+  function bp(n){var b=astro.getObjectByName(n);return b?b.getWorldPosition(new THREE.Vector3()):org.clone().addScaledVector(up,1);}
+  var pel=bp('CC_Base_Pelvis_6'),sp2=bp('CC_Base_Spine02_17');
+  var backD=.11,frontD=.10,hipW=.13,umin=0,umax=2;
+  try{
+   var v=new THREE.Vector3(),pa=sk.geometry.attributes.position,uu=[],ff=[],rg=[];umin=1e9;umax=-1e9;
+   for(var i=0;i<pa.count;i+=2){v.fromBufferAttribute(pa,i);sk.boneTransform(i,v);v.applyMatrix4(sk.matrixWorld).sub(org);
+    var u=v.dot(up);if(u<umin)umin=u;if(u>umax)umax=u;uu.push(u);ff.push(v.dot(fwd));rg.push(v.dot(right));}
+   var Hh=umax-umin,fc=sp2.clone().sub(org).dot(fwd),rc=pel.clone().sub(org).dot(right),bd=0,fd=0,hw=0;
+   for(i=0;i<uu.length;i++){var rel=(uu[i]-umin)/Hh;
+    if(rel>.5&&rel<.74){bd=Math.max(bd,fc-ff[i]);fd=Math.max(fd,ff[i]-fc);}
+    if(rel>.42&&rel<.52)hw=Math.max(hw,Math.abs(rg[i]-rc));}
+   H=Hh;backD=Math.min(.2*H,Math.max(.05*H,bd));frontD=Math.min(.2*H,Math.max(.05*H,fd));hipW=Math.min(.105*H,Math.max(.07*H,hw*.6));
+  }catch(e){console.warn('FX measure failed',e);H=2;backD=.22;frontD=.2;hipW=.26;}
+  ANCH.forEach(function(n){var b=astro.getObjectByName(n);if(b){anchorBones.push(b);anchors.push(new THREE.Vector3());}});
+  // nozzle bell (lathe), exit toward +Y
+  var prof=[[.044,-.038],[.044,-.015],[.022,-.010],[.018,.005],[.040,.040]].map(function(p){return new THREE.Vector2(p[0]*H,p[1]*H);});
+  var bellG=new THREE.LatheGeometry(prof,12);
+  // 8 nozzles: [bone, world pos, exhaust dir, kind]  (axial ×4 for pitch/roll, tangential ×2 for yaw, boots ×2 = braking)
+  var D=function(a,b,c,d,e){return new THREE.Vector3().addScaledVector(up,a).addScaledVector(fwd,b).addScaledVector(right,c);};
+  var P=function(base,a,b,c){return base.clone().addScaledVector(up,a*H).addScaledVector(fwd,b*H).addScaledVector(right,c*H);};
+  var fl=bp('CC_Base_L_Foot_0'),fr=bp('CC_Base_R_Foot_3'),hipsB=hipW;
+  var defs=[
+   ['CC_Base_Spine02_17',P(sp2,-.03,0,0).addScaledVector(fwd,-backD*1.0),D(-.85,-.32,0),'att'],
+   ['CC_Base_Spine02_17',P(sp2,-.04,0,0).addScaledVector(fwd,frontD*1.0),D(-.85,.32,0),'att'],
+   ['CC_Base_Pelvis_6',P(pel,.02,0,0).addScaledVector(right,-hipsB),D(-.85,0,-.32),'att'],
+   ['CC_Base_Pelvis_6',P(pel,.02,0,0).addScaledVector(right,hipsB),D(-.85,0,.32),'att'],
+   ['CC_Base_Spine02_17',P(sp2,.06,0,0).addScaledVector(fwd,-backD*1.02).addScaledVector(right,-.105*H),D(.1,-.3,-.95),'yaw'],
+   ['CC_Base_Spine02_17',P(sp2,.06,0,0).addScaledVector(fwd,-backD*1.02).addScaledVector(right,.105*H),D(.1,-.3,.95),'yaw'],
+   ['CC_Base_L_Foot_0',P(fl,-.045,-.05,0),D(-.95,-.1,0),'boot'],
+   ['CC_Base_R_Foot_3',P(fr,-.045,-.05,0),D(-.95,-.1,0),'boot']];
+  var bm=new THREE.Vector3(),bs=new THREE.Vector3(),bq=new THREE.Quaternion();
+  defs.forEach(function(d){
+   var bone=astro.getObjectByName(d[0]);if(!bone)return;
+   bone.updateWorldMatrix(true,false);bone.matrixWorld.decompose(bm,bq,bs);
+   var mat=new THREE.MeshStandardMaterial({color:0x30343f,metalness:.85,roughness:.38,emissive:0x9fc8ff,emissiveIntensity:0,side:THREE.DoubleSide});
+   var mesh=new THREE.Mesh(bellG,mat);
+   var wd=d[2].clone().normalize();fq.setFromUnitVectors(YV,wd);
+   mesh.position.copy(bone.worldToLocal(d[1].clone()));
+   mesh.quaternion.copy(bq).invert().multiply(fq);
+   mesh.scale.set(1/(bs.x||1),1/(bs.y||1),1/(bs.z||1));
+   mesh.visible=false;bone.add(mesh);
+   ths.push({mesh:mesh,mat:mat,kind:d[3],p:new THREE.Vector3(),d:new THREE.Vector3(),cmd:0,acc:Math.random(),on:0,ea:0,ga:0});
+  });
+  buildRing();ready=true;
+ }
+
+ /* ---------- per-frame ---------- */
+ var tau=new THREE.Vector3(),rq=new THREE.Vector3(),tq=new THREE.Vector3(),upN=new THREE.Vector3(),tgt=new THREE.Vector3(),rad=new THREE.Vector3();
+ function step(dt){
+  if(!ready)return;
+  T+=dt;
+  uScale.value=innerHeight*renderer.getPixelRatio()/(2*Math.tan(camera.fov*Math.PI/360));
+  astro.updateMatrixWorld(true);
+  for(var i=0;i<anchorBones.length;i++)anchorBones[i].getWorldPosition(anchors[i]);
+  var fly=A.mode==='fly',free=fly&&!A.held,sp=V.length();burnT=Math.max(0,burnT-dt);var burnEnv=burnT>0?Math.min(1,burnT/.2):0;
+  rad.copy(Pc).sub(C);var rl=rad.length();rad.divideScalar(rl);
+  var hgt=rl-D0,vn=V.dot(rad),tti=LP.tti;
+
+  /* takeoff / flight trail: shed continuously while moving, strongest just after release */
+  if(fly){
+   var inten=A.held?Math.min(.5,Math.max(0,(sp-3)/8)):Math.min(1,sp/3)*(.3+.7*Math.exp(-(T-relT)/2.2));
+   fe.set(0,0,0);var n=inten*38*dt;n=(n|0)+(Math.random()<n-(n|0)?1:0);
+   for(i=0;i<n;i++)trailBit(inten,.2,.7,1);
+  }
+
+  /* fake attitude controller: tilt error vs. predicted touchdown normal, minus his own spin */
+  var desc=free&&tti<1e8&&vn<0.4,auth=desc?sst(0,1,(2.8-tti)/0.8):0;
+  upN.copy(YV).applyQuaternion(Q);
+  if(tti<1e8)tgt.set(LP.nx,LP.ny,LP.nz);else tgt.copy(rad);
+  tau.crossVectors(upN,tgt).multiplyScalar(2.6).addScaledVector(W,-0.8);
+  var tl=tau.length(),brake=desc?sst(0,1,(1.35-tti)/0.9)*Math.min(1,Math.max(.3,-vn/2.5)):0;
+  var bootAvg=0,nb=0;
+  for(i=0;i<ths.length;i++){
+   var th=ths[i];th.mesh.matrixWorld.decompose(f1,fq2,f2);th.p.copy(f1);th.d.copy(YV).applyQuaternion(fq2);
+   rq.copy(th.p).sub(Pc);tq.crossVectors(rq,f3.copy(th.d).negate());var tql=tq.length();
+   var cosA=tl>1e-4&&tql>1e-5?tau.dot(tq)/(tl*tql):0;
+   var want=auth*Math.pow(Math.max(0,cosA),3)*Math.min(1,tl/1.3);
+   if(th.kind==='boot'){want=Math.max(want,brake*auth,burnEnv);}
+   th.cmd+=(want-th.cmd)*Math.min(1,dt*18);if(!free&&A.mode!=='fly')th.cmd*=Math.exp(-dt*14);
+   var fire;
+   if(th.kind==='boot'){fire=th.cmd>.04?th.cmd*(.8+.2*Math.sin(T*90+i)):0;bootAvg+=fire;nb++;}
+   else{th.acc+=th.cmd*dt*18;if(th.acc>=1){th.acc-=1;th.on=.05;}th.on-=dt;fire=th.on>0?1:0;}
+   th.mat.emissiveIntensity=fire*1.4;
+   if(fire>0){
+    th.ga+=fire*(th.kind==='boot'?520:300)*dt;var ne=th.ga|0;th.ga-=ne;
+    f2.copy(th.d).multiplyScalar(H*.03).add(th.p);
+    for(var j=0;j<ne;j++){var spd=rr(2.4,4.6)*H,cone=th.kind==='boot'?.1:.14,c=rr(.82,1.2);
+     glow.emit({x:f2.x+rr(-1,1)*H*.006,y:f2.y+rr(-1,1)*H*.006,z:f2.z+rr(-1,1)*H*.006,
+      vx:V.x+th.d.x*spd+rr(-1,1)*spd*cone,vy:V.y+th.d.y*spd+rr(-1,1)*spd*cone,vz:V.z+th.d.z*spd+rr(-1,1)*spd*cone,
+      life:rr(.13,.28),s0:H*rr(.03,.05),s1:H*rr(.1,.16),a0:.95,dr:3.2,gs:.1,fe:1.1,r:.78*c,g:.9*c,b:1*c});
+     if(Math.random()<.22)dust.emit({x:f2.x,y:f2.y,z:f2.z,vx:V.x+th.d.x*spd*.55+rr(-1,1)*spd*.2,vy:V.y+th.d.y*spd*.55+rr(-1,1)*spd*.2,vz:V.z+th.d.z*spd*.55+rr(-1,1)*spd*.2,
+      life:rr(.5,1),s0:H*rr(.05,.09),s1:H*rr(.2,.32),a0:.22,dr:2.4,gs:.1,fe:1.2,r:.86,g:.9,b:.95});}
+   }
+  }
+  /* retro burn blows dust off the ground below him */
+  if(nb&&free){var blast=Math.min(1,bootAvg/nb*1.4)*(1-sst(0,1,hgt/(H*1.8)));
+   if(blast>.02){fn.copy(rad);frame(fn,f1,f2);var gn=blast*380*dt;gn=(gn|0)+(Math.random()<gn-(gn|0)?1:0);
+    for(i=0;i<gn;i++){var t=rr(0,6.283),ro=rr(.05,.5)*H;fe.copy(f1).multiplyScalar(Math.cos(t)).addScaledVector(f2,Math.sin(t));
+     var sv=rr(1.6,4.2)*(.5+.5*blast)*H*.5;
+     dust.emit(dustCol({x:C.x+fn.x*MR+fe.x*ro,y:C.y+fn.y*MR+fe.y*ro,z:C.z+fn.z*MR+fe.z*ro,vx:fe.x*sv+fn.x*rr(.2,1),vy:fe.y*sv+fn.y*rr(.2,1),vz:fe.z*sv+fn.z*rr(.2,1),
+      life:rr(1.2,2.3),s0:H*rr(.12,.22),s1:H*rr(.38,.7),a0:rr(.26,.42),dr:1.4,gs:.2,gc:1,rad:H*.04,tb:.7,fe:1.3},1));}}}
+
+  /* ring animation */
+  if(ring&&ring.visible){
+   ringT+=dt;var dur=1.3,e=ringT/dur;
+   if(e>=1)ring.visible=false;
+   else{var u=ringMat.uniforms,Rm=H*(1.6+2.0*Math.min(1.3,ringK)),env=Math.pow(1-e,2)*(.5+.5*Math.min(1,ringK));
+    u.uR.value=Rm*(1-Math.exp(-3.2*ringT));u.uW.value=H*(.1+.22*ringT);u.uA.value=env*.62;
+    var t2=Math.max(0,ringT-.14);u.uR2.value=Rm*.62*(1-Math.exp(-2.4*t2));u.uW2.value=H*(.18+.3*t2);u.uA2.value=ringT>.14?env*.62:0;u.uSeed.value=ringSeed;}
+  }
+  dust.step(dt);glow.step(dt);
+ }
+ return {init:init,lift:lift,launch:launch,release:release,impact:impact,step:step};
+})();
+
 function initPhysics(m){
  if(mixer)mixer.update(0);   // bones now hold the idle pose = the ragdoll's relaxed rest (not the T-pose)
  var sk=null;m.traverse(function(o){if(o.isSkinnedMesh)sk=o;});
- astro=sk.parent.parent;scene.attach(astro);armL=sk.skeleton.getBoneByName('CC_Base_L_Upperarm_9');armR=sk.skeleton.getBoneByName('CC_Base_R_Upperarm_15');
+ astro=sk.parent.parent;m.traverse(function(o){if(o.isSkinnedMesh)o.castShadow=true;});scene.attach(astro);armL=sk.skeleton.getBoneByName('CC_Base_L_Upperarm_9');armR=sk.skeleton.getBoneByName('CC_Base_R_Upperarm_15');
  homeN.copy(astro.position).sub(C).normalize();D0=astro.position.distanceTo(C)+1.0;
  ['CC_Base_Pelvis_6','CC_Base_Head_11','CC_Base_L_Thigh_2','CC_Base_L_Calf_1','CC_Base_R_Thigh_5','CC_Base_R_Calf_4','CC_Base_L_Foot_0','CC_Base_R_Foot_3','CC_Base_L_Upperarm_9','CC_Base_L_Forearm_8','CC_Base_L_Hand_7','CC_Base_R_Upperarm_15','CC_Base_R_Forearm_14','CC_Base_R_Hand_13','CC_Base_NeckTwist01_12','CC_Base_Waist_19','CC_Base_Spine01_18','CC_Base_Spine02_17','CC_Base_L_Clavicle_10','CC_Base_R_Clavicle_16'].forEach(function(nm){
   var b=sk.skeleton.getBoneByName(nm);if(b){var cfg=null;LIM.some(function(k){if(nm.indexOf(k[0])>=0){cfg=k;return true;}return false;});
@@ -212,13 +500,23 @@ function initPhysics(m){
  homeT.copy(astro.position).addScaledVector(Y,1.3);
  controls.target.copy(homeT);camera.position.copy(homeT).add(new THREE.Vector3(.22,.12,1).normalize().multiplyScalar(camDist));
  camera.far=600;camera.updateProjectionMatrix();controls.update();
+ try{FX.init();}catch(e){FX_ON=false;console.warn('FX init failed',e);}
 }
 function setRay(e){var r=el.getBoundingClientRect();ndc.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(ndc,camera);}
 function hit(){sph.set(Pc,1.3);return ray.ray.intersectSphere(sph,hp);}
 el.addEventListener('contextmenu',function(e){e.preventDefault();});
 try{controls.mouseButtons.RIGHT=-1;}catch(_e){}
 /* right click: enhanced gravitational pull sends him back to the surface (airborne only; resets on touchdown) */
+var BURN={t:0,a:0};
+function launch(){
+ nl.copy(Pc).sub(C).normalize();
+ Q.copy(astro.quaternion);A.mode='fly';A.lw=0;A.ct=0;LP.tti=Infinity;LP.k=-1;seamOn=false;A.rest=0;
+ V.copy(nl).multiplyScalar(1.2);W.set(0,0,0);Pc.addScaledVector(nl,0.04);
+ limbs.forEach(function(l){l.init=false;});
+ BURN.t=0.5;BURN.a=7.2;if(FX_ON)FX.launch();
+}
 function slam(){
+ if(astro&&A.mode==='stand'){launch();return;}
  if(!astro||A.mode!=='fly')return;
  if(A.held)release();
  nl.copy(Pc).sub(C).normalize();
@@ -230,7 +528,7 @@ el.addEventListener('pointerdown',function(e){
  if(!astro)return;setRay(e);
  if(hit()){A.held=true;controls.enabled=false;el.setPointerCapture(e.pointerId);el.style.cursor='grabbing';
   plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(tmp),hp);offv.copy(Pc).sub(hp);tp.copy(Pc);
-  if(A.mode!=='fly'){Q.copy(astro.quaternion);A.mode='fly';A.lw=0;A.ct=0;LP.tti=Infinity;seamOn=false;V.set(0,0,0);W.set(0,0,0);
+  if(A.mode!=='fly'){if(FX_ON)FX.lift();Q.copy(astro.quaternion);A.mode='fly';A.lw=0;A.ct=0;LP.tti=Infinity;seamOn=false;V.set(0,0,0);W.set(0,0,0);
    limbs.forEach(function(l){l.init=false;});}
   A.rest=0;}
 });
@@ -250,6 +548,7 @@ function release(){if(!A.held)return;A.held=false;controls.enabled=true;el.style
  var spin=new THREE.Vector3().crossVectors(nl,V).multiplyScalar(wantFlip?0.95:0.32);
  if(wantFlip){var minSpin=2.2+Math.min(2.2,height*0.35);if(spin.length()<minSpin)spin.setLength(minSpin);}
  W.copy(spin).clampLength(0,5.0);
+ if(FX_ON)FX.release();
 }
 
 el.addEventListener('pointerup',release);el.addEventListener('pointercancel',release);
@@ -394,6 +693,7 @@ function findTouchdown(root,clip){
 function startRec(dt){
   if(A.mode!=='fly')return;
   nl.copy(Pc).sub(C).normalize();
+  if(FX_ON){var _vn=V.dot(nl);FX.impact(Math.max(0,-_vn),Math.sqrt(Math.max(0,V.lengthSq()-_vn*_vn)),nl);}
   Pc.copy(C).addScaledVector(nl,D0); // only the sub-step penetration; he has been tracking the surface all the way down
   tq.setFromUnitVectors(tmp2.copy(Y).applyQuaternion(Q),nl);Q.premultiply(tq).normalize();
   A.mode='rec';A.t=0;A.blend=0;
@@ -545,7 +845,7 @@ function stepAll(dt){
    if(landingMixer&&A.mode==='rec'){landingMixer.update(dt);applySeam();}
 if(!astro)return;
  if(A.mode==='stand'){A.lw=0;A.blend=Math.max(0,A.blend-dt*3);Pc.copy(Y).applyQuaternion(astro.quaternion).add(astro.position);}
- else if(A.mode==='fly'){A.blend=Math.min(1,A.blend+dt*4);physics(dt);place();updatePrep(dt);}
+ else if(A.mode==='fly'){if(BURN.t>0&&!A.held){var _bn=tmp2.copy(Pc).sub(C).normalize();V.addScaledVector(_bn,BURN.a*dt);BURN.t-=dt;}A.blend=Math.min(1,A.blend+dt*4);physics(dt);place();updatePrep(dt);}
  else{A.blend=Math.max(0,A.blend-dt*2);sa.multiplyScalar(0.9);rec(dt);place();}
  A.e+=((A.mode==='fly'?Math.min(1,Math.max(0,(Pc.distanceTo(C)-D0)/5)):0)-A.e)*Math.min(1,dt*3);
  var motionLoad=A.mode==='fly'?THREE.MathUtils.clamp(W.length()/1.5+sa.length()/18,0,1):0;
@@ -557,6 +857,10 @@ if(!astro)return;
   if(DEBUG&&A.mode!=='stand'){if(!dbgEl){dbgEl=document.createElement('div');dbgEl.style.cssText='margin-top:4px;color:#8fd';document.getElementById('hud').appendChild(dbgEl);}
    dbgEl.textContent=A.mode==='rec'?'landing clip playing':(LP.tti<1e8?'touchdown in '+LP.tti.toFixed(2)+'s':'no touchdown predicted')+' · body on landing pose '+Math.round(A.lw*100)+'%'+(A.held?' (if released now)':'');}
   else if(dbgEl&&A.mode==='stand')dbgEl.textContent='';
+(function(){var dx=-SUN_DIR.x,dy=-SUN_DIR.y,dz=-SUN_DIR.z,ox=Pc.x-C.x,oy=Pc.y-C.y,oz=Pc.z-C.z,bb=ox*dx+oy*dy+oz*dz,cc=ox*ox+oy*oy+oz*oz-MR*MR,disc=bb*bb-cc,tt=0;
+ if(disc>0){tt=-bb-Math.sqrt(disc);if(tt<0)tt=0;}
+ sun.target.position.set(Pc.x+dx*tt,Pc.y+dy*tt,Pc.z+dz*tt);sun.position.copy(sun.target.position).addScaledVector(SUN_DIR,60);sun.target.updateMatrixWorld();})();
+if(FX_ON){try{FX.step(dt);}catch(e){FX_ON=false;console.warn('FX disabled:',e);}}
 // Keep the camera centered on the astronaut's real trajectory and final landing site.
  nl.copy(Pc).sub(C).normalize();
  var follow=tmp2.copy(Pc).addScaledVector(nl,0.55);
