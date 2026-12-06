@@ -166,6 +166,11 @@ function initPhysics(m){
    limbs.push({b:b,rest:b.quaternion.clone(),d:new THREE.Vector3(0,1,0),v:new THREE.Vector3(),init:false,ph:Math.random()*6.28,nm:nm,cfg:cfg,fq:FLOAT_FALL.b[nm]||null});}});
  function depth(o){var n=0;while(o.parent){n++;o=o.parent;}return n;}
  limbs.sort(function(x,y){return depth(x.b)-depth(y.b);});   // parents before children
+ // body-forward in the astronaut's own frame (up x right), read from the rest pose, for the arm range-of-motion limits
+ astro.updateMatrixWorld(true);
+ (function(){var bl=sk.skeleton.getBoneByName('CC_Base_L_Clavicle_10'),br=sk.skeleton.getBoneByName('CC_Base_R_Clavicle_16');
+  if(bl&&br){var pl=astro.worldToLocal(bl.getWorldPosition(new THREE.Vector3())),pr=astro.worldToLocal(br.getWorldPosition(new THREE.Vector3()));
+   pr.sub(pl);pr.y=0;if(pr.lengthSq()>1e-8){BODY_F.copy(Y).cross(pr.normalize()).normalize();}}})();
 
  homeT.copy(astro.position).addScaledVector(Y,1.3);
  controls.target.copy(homeT);camera.position.copy(homeT).add(new THREE.Vector3(.22,.12,1).normalize().multiplyScalar(camDist));
@@ -393,8 +398,22 @@ var LIM=[['Waist',0.22,90,14,0.15,0],['Spine01',0.20,90,14,0.15,0],['Spine02',0.
  ['Thigh',1.05,18,3.5,1.25,0.4],['Calf',0.65,30,5.2,1.35,0.2],['Foot',0.55,40,6,1.2,0.1]];
 var gF=new THREE.Vector3(),fA=new THREE.Vector3(),gT=new THREE.Vector3(),lRel=new THREE.Vector3(),lTg=new THREE.Vector3(),lAc=new THREE.Vector3(),
  lTn=new THREE.Vector3(),lCe=new THREE.Vector3(),lS=new THREE.Quaternion(),lP=new THREE.Quaternion(),lB=new THREE.Quaternion();
+/* ---- spacesuit arm range of motion (body frame) ----
+   Shoulder: the arm direction is limited by its angle from "hanging", per azimuth around the body:
+   forward / outward / backward / across the chest (rad). A suit allows little extension and no reaching behind the back.
+   Elbow: a pure hinge about the body's lateral axis (no hyperextension, no sideways bend), flexion ELB_MIN..ELB_MAX.
+   Neutral drift pose (zero-G "adrift" posture): upper arm ~50 deg forward and a touch out, elbow ~55 deg bent. */
+var BODY_F=new THREE.Vector3(0,0,1),ARM_LIM=[1.95,1.65,0.5,0.35],ARM_N_TH=0.8,ARM_N_PH=0.5,ELB_MIN=0.12,ELB_MAX=2.05,
+ abU=new THREE.Vector3(),abF=new THREE.Vector3(),abR=new THREE.Vector3(),abO=new THREE.Vector3(),abN=new THREE.Vector3(),abH=new THREE.Vector3(),abC=new THREE.Vector3(),
+ abQ=new THREE.Quaternion(),abUD=[new THREE.Vector3(0,-1,0),new THREE.Vector3(0,-1,0)];
+function armLim(p){var a=ARM_LIM,h=Math.PI/2,x,y,t;
+ if(p>=0&&p<=h){x=a[0];y=a[1];t=p/h;}else if(p>h){x=a[1];y=a[2];t=(p-h)/h;}
+ else if(p>=-h){x=a[0];y=a[3];t=-p/h;}else{x=a[3];y=a[2];t=(-p-h)/h;}
+ return x+(y-x)*(1-Math.cos(Math.PI*t))/2;}
+function armDir(out,th,ph){return out.copy(abU).multiplyScalar(-Math.cos(th)).addScaledVector(abF,Math.sin(th)*Math.cos(ph)).addScaledVector(abO,Math.sin(th)*Math.sin(ph));}
 function limbsStep(dt){
  astro.updateMatrixWorld(true);var T=clock.elapsedTime,i,l,c;
+ abU.copy(Y).applyQuaternion(astro.quaternion);abF.copy(BODY_F).applyQuaternion(astro.quaternion);abR.crossVectors(abF,abU).normalize();
  for(i=0;i<limbs.length;i++){l=limbs[i];if(!l.init){l.b.getWorldQuaternion(lB);l.d.set(0,1,0).applyQuaternion(lB);l.v.set(0,0,0);l.init=true;}}
  rv.copy(Pc).sub(C);var rr=Math.max(rv.length(),1e-3);gF.copy(rv).multiplyScalar(-MU*GM/(rr*rr*rr));   // real gravity here
  fA.copy(gF).sub(sa);if(fA.length()>14)fA.setLength(14);                                                  // what the limbs actually feel
@@ -421,31 +440,53 @@ function limbsStep(dt){
     if(isLeg) lean = Math.max(lean, 0.2*zeroG);
   }
   lTg.copy(lRel).addScaledVector(gT, lean).normalize();
-  if(zeroG>0.12 && isArm){
+  var isUA=c[0]==='Upperarm',isFA=c[0]==='Forearm',sd=0,armK=1;
+  if(isUA||isFA){
+    armK=0.45;sd=(l.nm.indexOf('_L_')>=0?0:1);abO.copy(abR).multiplyScalar(sd?1:-1);   // outward = away from the body on this arm's side
+    var wN=0.55+0.4*zeroG;                                                              // bias toward drifting in front of the body
+    if(isUA){   // wading-in-water fan: slow sweep out and in, arms mirrored with a slight lag between them
+      var fp=T*0.85+sd*0.5+l.ph*0.15;
+      armDir(abN,ARM_N_TH+zeroG*(0.2+0.18*Math.sin(fp)),ARM_N_PH+zeroG*(0.4+0.35*Math.sin(fp-0.6)));
+      lTg.multiplyScalar(1-wN).addScaledVector(abN,wN).normalize();}
+    else{abQ.setFromUnitVectors(abC.copy(abU).negate(),abUD[sd]);abH.copy(abR).applyQuaternion(abQ);abC.crossVectors(abH,abUD[sd]);
+      var psT=0.4+0.4*zeroG+0.22*zeroG*Math.sin(T*0.85+sd*0.5-1.4); /* forearm trails the sweep, like drag */lTg.copy(abUD[sd]).multiplyScalar(Math.cos(psT)).addScaledVector(abC,Math.sin(psT));}
+  }
+  if(zeroG>0.12 && c[0]==='Clavicle'){
     // reach forward (body local -Z) + slight outward
-    tmp2.set(0,0,-1).applyQuaternion(Q);
+    tmp2.copy(abF);
     lTg.addScaledVector(tmp2, 0.4*zeroG).normalize();
-    tmp.crossVectors(rv, tmp2).normalize();
+    tmp.copy(abR).negate();
     var side = (l.nm.indexOf('_L_')>=0 ? 1 : -1);
     lTg.addScaledVector(tmp, side*0.25*zeroG).normalize();
   }
   lAc.copy(lTg).sub(l.d).multiplyScalar(c[2]);
-  lTn.copy(fA).addScaledVector(l.d,-fA.dot(l.d));lAc.addScaledVector(lTn,c[4]);
-  if(spin>0.05){lCe.crossVectors(W,l.d);lCe.crossVectors(W,lCe).multiplyScalar(-0.55);lAc.add(lCe);}
+  lTn.copy(fA).addScaledVector(l.d,-fA.dot(l.d));lAc.addScaledVector(lTn,c[4]*armK);
+  if(spin>0.05){lCe.crossVectors(W,l.d);lCe.crossVectors(W,lCe).multiplyScalar(-0.55*armK);lAc.add(lCe);}
   // lively drift + opposite-phase bicycle for legs
   var nzBase = (0.4 + 1.2*zeroG) * (c[4]>0.5 ? 1 : 0.3);
   var freq = isLeg ? 1.7 : 0.8;
-  var amp = isLeg ? 1.4 : (isArm ? 1.0 : 0.9);
+  var amp = isLeg ? 1.4 : (isArm ? 0.3 : 0.9);
   var nz = nzBase * amp;
   var phOff = (l.nm.indexOf('_R_')>=0 ? Math.PI : 0);
   lAc.x += Math.sin(T*freq*0.95 + l.ph + phOff) * nz;
   lAc.y += Math.sin(T*freq*0.72 + l.ph*1.7 + phOff) * nz * 0.5;
   lAc.z += Math.cos(T*freq*0.85 + l.ph + phOff*0.4) * nz;
-  l.v.addScaledVector(lAc,dt).multiplyScalar(Math.exp(-c[3]*dt));
+  l.v.addScaledVector(lAc,dt).multiplyScalar(Math.exp(-c[3]*(1+(armK<1?1.2*zeroG:0))*dt));   // arms feel 'watery' drag in zero-G
   l.v.addScaledVector(l.d,-l.v.dot(l.d));                                    // stay on the sphere
   l.d.addScaledVector(l.v,dt).normalize();
   var cs=l.d.dot(lRel);
-  if(cs<Math.cos(c[1])){
+  if(isUA){
+   var ph=Math.atan2(l.d.dot(abO),l.d.dot(abF)),th=Math.acos(Math.max(-1,Math.min(1,-l.d.dot(abU)))),tm=armLim(ph);
+   if(th>tm){armDir(abC,tm,ph);abH.copy(abC).sub(l.d);var hl=abH.length();
+    if(hl>1e-6){abH.multiplyScalar(1/hl);var vq=l.v.dot(abH);if(vq<0)l.v.addScaledVector(abH,-vq);}   // kill velocity pushing past the limit
+    l.d.copy(abC);}
+   abUD[sd].copy(l.d);
+  }else if(isFA){
+   var ud=abUD[sd];abQ.setFromUnitVectors(abC.copy(abU).negate(),ud);abH.copy(abR).applyQuaternion(abQ);abC.crossVectors(abH,ud);
+   var ps=Math.atan2(l.d.dot(abC),l.d.dot(ud)),pc=Math.max(ELB_MIN,Math.min(ELB_MAX,ps));
+   l.d.copy(ud).multiplyScalar(Math.cos(pc)).addScaledVector(abC,Math.sin(pc));                    // stay in the elbow's bend plane
+   l.v.addScaledVector(abH,-l.v.dot(abH));if(pc!==ps)l.v.multiplyScalar(0.5);
+  }else if(cs<Math.cos(c[1])){
    lTn.copy(l.d).addScaledVector(lRel,-cs);if(lTn.lengthSq()<1e-10)lTn.set(1,0,0).addScaledVector(lRel,-lRel.x);lTn.normalize();
    l.d.copy(lRel).multiplyScalar(Math.cos(c[1])).addScaledVector(lTn,Math.sin(c[1]));
    var vo=l.v.dot(lTn);if(vo>0)l.v.addScaledVector(lTn,-vo);
