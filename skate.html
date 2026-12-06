@@ -1823,14 +1823,28 @@ var D={"cruise":{"fps":30,"n":79,"dur":2.633,"board":true,"f":[0.927,0.0,0.032,0
     var tex = new T.Texture(); tex.flipY = false; tex.colorSpace = T.SRGBColorSpace; tex.wrapS = tex.wrapT = T.RepeatWrapping; tex.anisotropy = 4;
     var cvT = document.createElement("canvas"), pal = [null, [196,40,45], [26,26,30], [120,20,28], [240,236,226], [200,190,170]], bImg = new Image(), mImg = new Image(), nLoad = 0, bD, mD;
     cvT.width = cvT.height = 1024; var cx2 = cvT.getContext("2d", { willReadFrequently: true });
-    function recolor() {   // region mask ids (x40): 1 top, 2 pants, 3 lining/cuff/hem, 4 shoe, 5 sole; 0 = skin/face as painted
+    var shoeM = (function () {   // texels of the shoe UPPERS: mask-id-2 area whose geometry sits below the pants hem (bind-pose y < .205). Lets a scheme colour shoes (pal[6]) apart from pants (pal[2])
+      var cv = document.createElement("canvas"); cv.width = cv.height = 1024;
+      var g = cv.getContext("2d", { willReadFrequently: true });
+      g.fillStyle = g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.lineJoin = "round";
+      for (var t = 0; t < idx.length; t += 3) {
+        var a = idx[t], b = idx[t + 1], c = idx[t + 2];
+        if ((pos[a * 3 + 1] + pos[b * 3 + 1] + pos[c * 3 + 1]) / 3 >= 0.205) continue;
+        g.beginPath(); g.moveTo(uvs[a * 2] * 1024, uvs[a * 2 + 1] * 1024); g.lineTo(uvs[b * 2] * 1024, uvs[b * 2 + 1] * 1024); g.lineTo(uvs[c * 2] * 1024, uvs[c * 2 + 1] * 1024);
+        g.closePath(); g.fill(); g.stroke();
+      }
+      var dd = g.getImageData(0, 0, 1024, 1024).data, o = new Uint8Array(1024 * 1024);
+      for (var q = 0; q < o.length; q++) o[q] = dd[q * 4 + 3] > 127 ? 1 : 0;
+      return o;
+    })();
+    function recolor() {   // region mask ids (x40): 1 top, 2 pants (+ shoe uppers, see shoeM), 3 lining/cuff/hem, 4 shoe, 5 sole; 0 = skin/face as painted
       if (nLoad < 2) return;
       var o = cx2.createImageData(1024, 1024), d = o.data, b = bD.data, m = mD.data, q, id, c, g;
-      for (q = 0; q < d.length; q += 4) { id = Math.round(m[q] / 40); c = id && pal[id];
+      for (q = 0; q < d.length; q += 4) { id = Math.round(m[q] / 40); c = id && pal[id]; if (id === 2 && pal[6] && shoeM[q >> 2]) c = pal[6];
         if (c) { g = b[q] / 235; d[q] = Math.min(255, c[0] * g); d[q + 1] = Math.min(255, c[1] * g); d[q + 2] = Math.min(255, c[2] * g); }
         else { d[q] = b[q]; d[q + 1] = b[q + 1]; d[q + 2] = b[q + 2]; } d[q + 3] = 255; }
       cx2.putImageData(o, 0, 0); tex.image = cvT; tex.needsUpdate = true; }
-    window.__SX_RECOLOR = { pal: pal, recolor: recolor, setPal: function (p) { for (var i = 1; i < p.length; i++) pal[i] = p[i]; recolor(); } };
+    window.__SX_RECOLOR = { pal: pal, recolor: recolor, setPal: function (p) { pal[6] = p[6] || null; for (var i = 1; i < p.length; i++) pal[i] = p[i]; recolor(); } };
     function got() { if (++nLoad < 2) return; cx2.drawImage(mImg, 0, 0); mD = cx2.getImageData(0, 0, 1024, 1024); cx2.drawImage(bImg, 0, 0); bD = cx2.getImageData(0, 0, 1024, 1024); recolor(); }
     bImg.onload = mImg.onload = got; bImg.src = GWEN_TEX; mImg.src = GWEN_MASK;
     var gmat = new T.MeshToonMaterial({ color: F.light, map: tex, gradientMap: gradHard, side: T.DoubleSide, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: F.glow });
@@ -5004,13 +5018,13 @@ var CHAR_SCHEMES = {
     pal: [null, [28, 28, 32], [18, 18, 20], [40, 40, 44], [240, 236, 226], [200, 190, 170]],
     cape: { base: 0xf4f4f8, dust: 0xc8c8d2, edge: 0x8a8a96, sss: 0xffffff }
   },
-  white: {
-    label: "WHITE",
-    pal: [null, [255, 255, 255], [248, 248, 250], [232, 232, 238], [240, 236, 226], [200, 190, 170]],
+  pink: {
+    label: "PINK",
+    pal: [null, [255, 224, 0], [248, 248, 250], [214, 170, 0], [240, 236, 226], [200, 190, 170], [26, 26, 30]],
     cape: { base: 0xff2f9e, dust: 0xc41a73, edge: 0x7a0b45, sss: 0xff9ad0 }
   }
 };
-var CHAR_SCHEME_ORDER = ["red", "blue", "black", "white"];
+var CHAR_SCHEME_ORDER = ["red", "blue", "black", "pink"];
 var charScheme = "red";
 var colorBtn = document.getElementById("bColor");
 function applyCharScheme(name) {
