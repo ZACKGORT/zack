@@ -51,22 +51,26 @@ canvas{display:block;width:100%;height:100%}
 #mobileCluster{position:fixed;z-index:20;right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;align-items:flex-end;gap:8px;pointer-events:auto}
 #mobileCluster button{appearance:none;min-width:66px;min-height:54px;padding:9px 11px;border-radius:12px;background:rgba(5,9,18,.78);border:1px solid #ffffff45;color:#e8efff;font:600 10px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;text-transform:uppercase;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 5px 22px #0008;touch-action: manipulation;user-select:none;-webkit-user-select:none}
 #mobileCluster button:active{transform:translateY(1px);background:#172337}
-#mobileLaunch{border-color:#64dfff99!important;color:#b9f2ff!important}
-#mobileLand{border-color:#ffb36a99!important;color:#ffd4a8!important}
+#mobileFlight{min-width:78px!important}
+#mobileFlight .fi{font-size:13px}
+#mobileFlight[data-state=launch]{border-color:#64dfff99!important;color:#b9f2ff!important}
+#mobileFlight[data-state=land]{border-color:#ffb36a99!important;color:#ffd4a8!important}
+#mobileFlight[data-state=busy]{border-color:#ffffff30!important;color:#ffffff80!important;opacity:.62}
 #mobileMeteor{border-color:#b890ff99!important;color:#e3d6ff!important}
 #mobileRecord{border-color:#ff6c6c99!important;color:#ffc5c5!important}
 #mobileRecord.recording{background:#651717e8!important;color:#fff!important;animation:recPulse 1.2s ease-in-out infinite}
-@media(min-width:768px) and (min-height:521px){#mobileCluster{display:none}}
+@media(min-width:768px) and (min-height:521px){#mobileCluster{display:contents}#mobileMeteor,#mobileRecord{display:none}
+#mobileCluster #mobileFlight{position:fixed;right:14px;top:calc(116px + env(safe-area-inset-top,0px));min-width:0!important;min-height:0;padding:6px 10px;border-radius:0;background:#0008;font:inherit;font-size:11px;letter-spacing:0;text-transform:none;box-shadow:none}
+#mobileFlight br{display:none}#mobileFlight .fi{font-size:inherit;margin-right:5px}}
 @media(max-width:480px){#mobileCluster{display:grid;grid-template-columns:repeat(2,auto)}}
 @media(max-width:767px),(max-height:520px){#recBtn,#meteorBtn{display:none}#mobileCluster{gap:6px;right:calc(9px + env(safe-area-inset-right,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px))}#mobileCluster button{min-width:60px;min-height:50px;padding:8px 9px;font-size:9px}#hud{max-width:48vw;font-size:9px}}
 </style>
 <div id="mobileCluster" role="group" aria-label="Flight and recording controls">
- <button id="mobileLaunch" type="button" aria-label="Launch astronaut">↑<br>Launch</button>
- <button id="mobileLand" type="button" aria-label="Begin landing descent">↓<br>Land</button>
+ <button id="mobileFlight" type="button" data-state="launch" aria-label="Launch astronaut"><span class="fi">↑</span><br><span class="fl">Launch</span></button>
  <button id="mobileMeteor" type="button" aria-label="Fire meteor strike">⚡<br>Meteor</button>
  <button id="mobileRecord" type="button" aria-label="Start recording">●<br>Record</button>
 </div>
-<div id="hud">Zack.cx — interactive lunar scene<br>grab the astronaut and throw him · right-click on the ground to thrust off · right-click in the air to pull him back down · Space / M fires laser strike · R records WebM + audio · drag empty space to orbit</div>
+<div id="hud">Zack.cx — interactive lunar scene<br>grab the astronaut and throw him · the Launch / Land button (or right-click) toggles flight: launch fires palm boosters, land pulls him back down · Space / M fires laser strike · R records WebM + audio · drag empty space to orbit</div>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
@@ -236,7 +240,7 @@ var C=new THREE.Vector3(0,-15.152,0),MR=15.289,G=1.62,MU=G*MR*MR,ECAP=-MU/(2.3*M
 
 var GM=1,Y=new THREE.Vector3(0,1,0),astro=null,D0=0,homeN=new THREE.Vector3(),homeT=new THREE.Vector3(),limbs=[];
 var Pc=new THREE.Vector3(),V=new THREE.Vector3(),W=new THREE.Vector3(),Q=new THREE.Quaternion(),tp=new THREE.Vector3();
-var A={mode:'stand',blend:0,rest:0,t:0,hs:0,e:0,held:false,react:0,lw:0,ct:0,wd:0,fw:0,ft:0},camDist=9;
+var A={mode:'stand',blend:0,rest:0,t:0,hs:0,e:0,held:false,react:0,lw:0,ct:0,wd:0,fw:0,ft:0,pj:0,st:0},camDist=9;
 /* ---- landing prediction state ----
    touchT   : time inside the landing clip at which the feet actually touch the ground (measured from the clip at load)
    LEAD     : how long before that moment the limbs start travelling to the clip's opening pose
@@ -252,6 +256,9 @@ var ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),plane=new THREE.Plane(),hp
 el.style.touchAction='none';
 var armL=null,armR=null,sS=new THREE.Vector3(),sU=new THREE.Vector3(),sO=new THREE.Vector3(),sT=new THREE.Vector3(),sD=new THREE.Vector3(),sQ1=new THREE.Quaternion(),sQ2=new THREE.Quaternion(),sQ3=new THREE.Quaternion();
 var FX_ON=true;
+/* palm boosters (launch only): PALM.t counts down the burn; A.pj is the arm 'boost posture' weight; landReq = Land was pressed, descent underway;
+   A.st = rec->stand settle (the landing clip's last pose eases into the idle pose instead of snapping) */
+var PALM={t:0,dur:1.1},landReq=false,SETTLE_T=.7;
 /* ================= FX: takeoff cling-trail · landing impact · cosmetic RCS thrusters =================
    Pure eye candy — nothing here feeds back into the physics. It only READS the astronaut's real state
    (Pc, V, W, Q, A.mode, LP.tti) and spends it on particles.
@@ -451,10 +458,7 @@ var FX=(function(){
    ['CC_Base_Spine02_17',P(sp2,.06,0,0).addScaledVector(fwd,-backD*1.02).addScaledVector(right,-.105*H),D(.1,-.3,-.95),'yaw'],
    ['CC_Base_Spine02_17',P(sp2,.06,0,0).addScaledVector(fwd,-backD*1.02).addScaledVector(right,.105*H),D(.1,-.3,.95),'yaw'],
    ['CC_Base_L_Foot_0',P(fl,-.045,-.05,0),D(-.95,-.1,0),'boot'],
-   ['CC_Base_R_Foot_3',P(fr,-.045,-.05,0),D(-.95,-.1,0),'boot'],
-   // Palm-mounted RCS: cosmetic alignment jets, deliberately inactive outside controlled descent.
-   ['CC_Base_L_Hand_7',P(bp('CC_Base_L_Hand_7'),0,-.015,-.015),D(-.18,-.25,-.92),'hand'],
-   ['CC_Base_R_Hand_13',P(bp('CC_Base_R_Hand_13'),0,-.015,-.015),D(-.18,-.25,-.92),'hand']];
+   ['CC_Base_R_Foot_3',P(fr,-.045,-.05,0),D(-.95,-.1,0),'boot']];
   var bm=new THREE.Vector3(),bs=new THREE.Vector3(),bq=new THREE.Quaternion();
   defs.forEach(function(d){
    var bone=astro.getObjectByName(d[0]);if(!bone)return;
@@ -468,8 +472,35 @@ var FX=(function(){
    mesh.visible=false;bone.add(mesh);
    ths.push({mesh:mesh,mat:mat,kind:d[3],p:new THREE.Vector3(),d:new THREE.Vector3(),cmd:0,acc:Math.random(),on:0,ea:0,ga:0});
   });
+  /* Palm boosters. Mounted in each hand bone's OWN frame so the jet always leaves along the palm normal, whatever the arm is doing.
+     Bind pose is a T-pose, palms down, thumbs forward: the palm normal is +X in the left hand bone and -X in the right.
+     (The old mounts used one world-ish direction for both hands, so the left jet fired out of the back of the glove.)
+     The palm face and centre are measured from the glove vertices; the bell deploys out of the palm and retracts afterwards. */
+  var skAll=[];astro.traverse(function(o){if(o.isSkinnedMesh)skAll.push(o);});
+  [['CC_Base_L_Hand_7',1],['CC_Base_R_Hand_13',-1]].forEach(function(hd){
+   var bone=astro.getObjectByName(hd[0]),sgn=hd[1];if(!bone)return;
+   astro.updateMatrixWorld(true);bone.updateWorldMatrix(true,false);bone.matrixWorld.decompose(bm,bq,bs);
+   var sx=bs.x||1,sy=bs.y||1,sz=bs.z||1,ds=[],pts=[],face=null,cy=null,vv=new THREE.Vector3();
+   try{skAll.forEach(function(sk2){
+    var g=sk2.geometry,pa=g.attributes.position,si=g.attributes.skinIndex,swt=g.attributes.skinWeight,bi=sk2.skeleton.bones.indexOf(bone);
+    if(!si||!swt||bi<0)return;sk2.skeleton.update();
+    for(var n=0;n<pa.count;n++){var w=0;for(var k=0;k<4;k++)if(si.getComponent(n,k)===bi)w+=swt.getComponent(n,k);
+     if(w<.5)continue;vv.fromBufferAttribute(pa,n);sk2.boneTransform(n,vv);vv.applyMatrix4(sk2.matrixWorld);bone.worldToLocal(vv);
+     pts.push([vv.x*sgn,vv.y]);ds.push(vv.x*sgn);}});
+    if(ds.length>=8){ds.sort(function(a,b){return a-b;});face=ds[Math.floor(.8*(ds.length-1))];
+     var ys=pts.filter(function(p){return p[0]>=face*.6;}).map(function(p){return p[1];}).sort(function(a,b){return a-b;});
+     cy=ys.length?ys[Math.floor(.5*(ys.length-1))]:null;}
+   }catch(e){console.warn('palm measure failed',e);}
+   if(face==null||!isFinite(face)||face<=0||cy==null||!isFinite(cy)){face=.04*H/sx;cy=.085*H/sy;}   // fallback: a glove-sized guess
+   var mat=new THREE.MeshStandardMaterial({color:0x30343f,metalness:.85,roughness:.38,emissive:0x9fc8ff,emissiveIntensity:0,side:THREE.DoubleSide});
+   var mesh=new THREE.Mesh(bellG,mat),sc=new THREE.Vector3(1/sx,1/sy,1/sz);
+   mesh.quaternion.setFromUnitVectors(YV,new THREE.Vector3(sgn,0,0));
+   mesh.scale.copy(sc).multiplyScalar(.12);mesh.position.set(sgn*face,cy,0);mesh.visible=false;bone.add(mesh);
+   ths.push({mesh:mesh,mat:mat,kind:'hand',sgn:sgn,face:face,cy:cy,sx:sx,sc:sc,dep:0,p:new THREE.Vector3(),d:new THREE.Vector3(),cmd:0,acc:Math.random(),on:0,ea:0,ga:0});
+  });
   buildRing();ready=true;
  }
+ function palmEnv(){if(PALM.t<=0)return 0;var e=PALM.dur-PALM.t;return sst(0,.1,e)*(1-sst(.55,1.05,e));}
 
  /* ---------- per-frame ---------- */
  var tau=new THREE.Vector3(),rq=new THREE.Vector3(),tq=new THREE.Vector3(),upN=new THREE.Vector3(),tgt=new THREE.Vector3(),rad=new THREE.Vector3();
@@ -496,7 +527,7 @@ var FX=(function(){
   if(tti<1e8)tgt.set(LP.nx,LP.ny,LP.nz);else tgt.copy(rad);
   tau.crossVectors(upN,tgt).multiplyScalar(2.6).addScaledVector(W,-0.8);
   var tl=tau.length(),brake=desc?sst(0,1,(1.35-tti)/0.9)*Math.min(1,Math.max(.3,-vn/2.5)):0;
-  var bootAvg=0,nb=0;
+  var bootAvg=0,handAvg=0,nb=0,palmE=palmEnv();
   for(i=0;i<ths.length;i++){
    var th=ths[i];th.mesh.matrixWorld.decompose(f1,fq2,f2);th.p.copy(f1);th.d.copy(YV).applyQuaternion(fq2);
    rq.copy(th.p).sub(Pc);tq.crossVectors(rq,f3.copy(th.d).negate());var tql=tq.length();
@@ -504,13 +535,20 @@ var FX=(function(){
    var want=auth*Math.pow(Math.max(0,cosA),3)*Math.min(1,tl/1.3);
    if(th.kind==='boot'){want=Math.max(want,brake*auth,burnEnv);}
    // Hands only assist the final descent/alignment window; never burn during open free flight.
-   if(th.kind==='hand'){want=desc?auth*(0.18+0.82*Math.pow(Math.max(0,cosA),2))*Math.min(1,tl/0.9):0;}
+   // Palms: the launch burn (palmE) plus the old descent-alignment assist. A palm only pushes him if it actually faces the ground,
+   // so the jets light up as the arms swing out and the palms come around, and die as they rotate away.
+   if(th.kind==='hand'){var eff=sst(.18,.62,-th.d.dot(rad));
+    want=Math.max(desc?auth*(0.18+0.82*Math.pow(Math.max(0,cosA),2))*Math.min(1,tl/0.9):0,palmE)*eff;}
    th.cmd+=(want-th.cmd)*Math.min(1,dt*18);if(!free&&A.mode!=='fly')th.cmd*=Math.exp(-dt*14);
+   if(th.kind==='hand'){   // deploy out of the palm while needed, retract (slower) once the burn is over
+    var dT=(palmE>.02||th.cmd>.03)?1:0;th.dep+=(dT-th.dep)*Math.min(1,dt*(dT>th.dep?12:4.5));
+    var dd=th.dep*th.dep*(3-2*th.dep),ks=.12+.88*dd;th.mesh.visible=false;   // palm bell is implied: jet + smoke only, no visible booster shape
+    th.mesh.scale.copy(th.sc).multiplyScalar(ks);th.mesh.position.set(th.sgn*(th.face+.034*H/th.sx*ks),th.cy,0);}
    var fire;
    if(th.kind==='boot'){fire=th.cmd>.04?th.cmd*(.8+.2*Math.sin(T*90+i)):0;bootAvg+=fire;nb++;}
    else if(th.kind==='hand'){fire=th.cmd>.10?th.cmd*(.78+.22*Math.sin(T*74+i*1.7)):0;}
    else{th.acc+=th.cmd*dt*18;if(th.acc>=1){th.acc-=1;th.on=.05;}th.on-=dt;fire=th.on>0?1:0;}
-   th.mat.emissiveIntensity=fire*1.4;
+   th.mat.emissiveIntensity=fire*1.4;if(th.kind==='hand')handAvg+=fire;
    if(fire>0){
     th.ga+=fire*(th.kind==='boot'?520:300)*dt;var ne=th.ga|0;th.ga-=ne;
     f2.copy(th.d).multiplyScalar(H*.03).add(th.p);
@@ -523,7 +561,7 @@ var FX=(function(){
    }
   }
   /* retro burn blows dust off the ground below him */
-  if(nb&&free){var blast=Math.min(1,bootAvg/nb*1.4)*(1-sst(0,1,hgt/(H*1.8)));
+  if(nb&&free){var blast=Math.min(1,(bootAvg/nb+handAvg*.18)*1.4)*(1-sst(0,1,hgt/(H*1.8)));
    if(blast>.02){fn.copy(rad);frame(fn,f1,f2);var gn=blast*380*dt;gn=(gn|0)+(Math.random()<gn-(gn|0)?1:0);
     for(i=0;i<gn;i++){var t=rr(0,6.283),ro=rr(.05,.5)*H;fe.copy(f1).multiplyScalar(Math.cos(t)).addScaledVector(f2,Math.sin(t));
      var sv=rr(1.6,4.2)*(.5+.5*blast)*H*.5;
@@ -1014,25 +1052,40 @@ function launch(){
  V.copy(nl).multiplyScalar(1.2);W.set(0,0,0);Pc.addScaledVector(nl,0.04);
  limbs.forEach(function(l){l.init=false;});
  BURN.t=0.5;BURN.a=7.2;if(FX_ON)FX.launch();try{AUDIO.launch();}catch(_e){}
+ landReq=false;PALM.t=PALM.dur;A.st=0;A.pj=0;   // palm boosters: arms swing out into the boost posture, jets follow, both are temporary
 }
 function slam(){
  if(astro&&A.mode==='stand'){launch();return;}
  if(!astro||A.mode!=='fly')return;
  if(A.held)release();
+ landReq=true;BURN.t=0;PALM.t=Math.min(PALM.t,.3);   // Land: cut the boost, let the palm jets taper, arms relax toward the landing prep
  nl.copy(Pc).sub(C).normalize();
  V.addScaledVector(nl,-Math.max(0,V.dot(nl)));V.addScaledVector(nl,-2.5);   // cancel any climb, add a downward kick
  try{AUDIO.land();}catch(_e){}
  W.multiplyScalar(0.5);GM=9;
 }
-var mobileLaunch=document.getElementById('mobileLaunch'),mobileLand=document.getElementById('mobileLand');
-if(mobileLaunch)mobileLaunch.addEventListener('click',function(){if(!astro||A.mode!=='stand')return;AUDIO.unlock();launch();});
+/* ONE toggle: Launch while he is standing, Land while he is flying; greyed out while the landing is under way. */
+var flightBtn=document.getElementById('mobileFlight'),flightSt='';
+function syncFlightBtn(){
+ if(!flightBtn)return;
+ var st=!astro||A.mode==='rec'||(A.mode==='fly'&&landReq)?'busy':(A.mode==='stand'?'launch':'land');
+ if(st===flightSt)return;flightSt=st;flightBtn.setAttribute('data-state',st);
+ flightBtn.querySelector('.fi').textContent=st==='launch'?'↑':'↓';
+ flightBtn.querySelector('.fl').textContent=st==='launch'?'Launch':(st==='land'?'Land':(astro?'Landing':'Launch'));
+ flightBtn.setAttribute('aria-label',st==='launch'?'Launch astronaut':(st==='land'?'Begin landing descent':'Landing in progress'));
+ flightBtn.disabled=st==='busy';
+}
+if(flightBtn)flightBtn.addEventListener('click',function(){
+ if(!astro)return;AUDIO.unlock();
+ if(A.mode==='stand')launch();else if(A.mode==='fly'&&!landReq)slam();
+ syncFlightBtn();
+});
 var mobileMeteor=document.getElementById('mobileMeteor');
 if(mobileMeteor)mobileMeteor.addEventListener('click',function(){AUDIO.unlock();METEOR.launch();});
-if(mobileLand)mobileLand.addEventListener('click',function(){if(!astro)return;AUDIO.unlock();if(A.mode==='stand')launch();else if(A.mode==='fly')slam();});
 el.addEventListener('pointerdown',function(e){
  if(e.button===2){e.preventDefault();e.stopImmediatePropagation();slam();return;}
  if(!astro)return;setRay(e);
- if(hit()){A.held=true;controls.enabled=false;el.setPointerCapture(e.pointerId);el.style.cursor='grabbing';
+ if(hit()){A.held=true;landReq=false;PALM.t=Math.min(PALM.t,.15);A.st=0;controls.enabled=false;el.setPointerCapture(e.pointerId);el.style.cursor='grabbing';
   plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(tmp),hp);offv.copy(Pc).sub(hp);tp.copy(Pc);
   if(A.mode!=='fly'){if(FX_ON)FX.lift();try{AUDIO.grab();}catch(_e){}Q.copy(astro.quaternion);A.mode='fly';A.lw=0;A.ct=0;LP.tti=Infinity;seamOn=false;V.set(0,0,0);W.set(0,0,0);
    limbs.forEach(function(l){l.init=false;});}
@@ -1221,6 +1274,7 @@ function rec(dt){
   if(A.t>=(A.recDur||0.9)){
    A.mode='stand';seamOn=false;
    if(landingAction)landingAction.stop();
+   beginSettle();
   }
 }
 /* ---- floating loop (float-fall.fbx, rotations only, baked) ----
@@ -1249,15 +1303,27 @@ var gF=new THREE.Vector3(),fA=new THREE.Vector3(),gT=new THREE.Vector3(),lRel=ne
 var BODY_F=new THREE.Vector3(0,0,1),ARM_LIM=[1.95,1.65,0.5,0.35],ARM_N_TH=0.8,ARM_N_PH=0.5,ELB_MIN=0.12,ELB_MAX=2.05,
  abU=new THREE.Vector3(),abF=new THREE.Vector3(),abR=new THREE.Vector3(),abO=new THREE.Vector3(),abN=new THREE.Vector3(),abH=new THREE.Vector3(),abC=new THREE.Vector3(),
  abQ=new THREE.Quaternion(),abUD=[new THREE.Vector3(0,-1,0),new THREE.Vector3(0,-1,0)];
+/* Boost posture (palm boosters): upper arms swing out and slightly back (about 57 deg from hanging, inside the suit's shoulder limits),
+   elbows nearly straight, wrists trimmed so the palms face the ground. Applied with weight A.pj. */
+var abP=new THREE.Vector3(),PJ_TH=1.0,PJ_PH=1.9,PJ_ELB=0.28,WRIST_MAX=0.75;
 function armLim(p){var a=ARM_LIM,h=Math.PI/2,x,y,t;
  if(p>=0&&p<=h){x=a[0];y=a[1];t=p/h;}else if(p>h){x=a[1];y=a[2];t=(p-h)/h;}
  else if(p>=-h){x=a[0];y=a[3];t=-p/h;}else{x=a[3];y=a[2];t=(-p-h)/h;}
  return x+(y-x)*(1-Math.cos(Math.PI*t))/2;}
 function armDir(out,th,ph){return out.copy(abU).multiplyScalar(-Math.cos(th)).addScaledVector(abF,Math.sin(th)*Math.cos(ph)).addScaledVector(abO,Math.sin(th)*Math.sin(ph));}
+/* Hinge frame for a two-segment limb, read from the UPPER bone's own axes so it follows that limb's real twist (measured on this rig: the bone's
+   local +Z is the elbow's flexion direction for both arms, local -Z the knee's for both legs, across the whole idle animation).
+   Elbow (bs=+1): forearm folds forward / up toward the shoulder. Knee (bs=-1): shin swings behind. Deterministic: no sign is ever chosen from
+   a near-zero dot product. Outputs: abC = flexion direction (unit, perpendicular to ud), abH = hinge axis. */
+var hfQ=new THREE.Quaternion();
+function hingeFrame(ud,bs,bone){bone.getWorldQuaternion(hfQ);abC.set(0,0,bs).applyQuaternion(hfQ);abC.addScaledVector(ud,-abC.dot(ud));if(abC.lengthSq()<1e-10)abC.set(0,0,bs).applyQuaternion(hfQ);abC.normalize();abH.crossVectors(ud,abC).normalize();}
+var thD=[new THREE.Vector3(0,-1,0),new THREE.Vector3(0,-1,0)];   // current thigh directions (left, right), for the knee hinge
+var lPre=new THREE.Vector3(),ENTRY_T=.5;   // ENTRY_T: how long the ragdoll takes to take over from the animated pose it was pulled out of
 function limbsStep(dt){
  astro.updateMatrixWorld(true);var T=clock.elapsedTime,i,l,c;
  abU.copy(Y).applyQuaternion(astro.quaternion);abF.copy(BODY_F).applyQuaternion(astro.quaternion);abR.crossVectors(abF,abU).normalize();
- for(i=0;i<limbs.length;i++){l=limbs[i];if(!l.init){l.b.getWorldQuaternion(lB);l.d.set(0,1,0).applyQuaternion(lB);l.v.set(0,0,0);l.init=true;}}
+ for(i=0;i<limbs.length;i++){l=limbs[i];if(!l.init){l.b.getWorldQuaternion(lB);l.d.set(0,1,0).applyQuaternion(lB);l.v.set(0,0,0);l.init=true;if(!l.ent)l.ent=new THREE.Quaternion();l.ent.copy(l.b.quaternion);l.eW=1;}}
+ var wB=A.mode==='fly'?1:A.blend;   // entry is handled per limb below, so in flight the ragdoll owns the bone outright
  rv.copy(Pc).sub(C);var rr=Math.max(rv.length(),1e-3);gF.copy(rv).multiplyScalar(-MU*GM/(rr*rr*rr));   // real gravity here
  fA.copy(gF).sub(sa);if(fA.length()>14)fA.setLength(14);                                                  // what the limbs actually feel
  var fl=fA.length(),hang=Math.min(1,fl/1.6),zeroG=Math.min(1,A.e*1.35);
@@ -1265,13 +1331,15 @@ function limbsStep(dt){
  var spin=Math.min(W.length(),1.8);
  for(i=0;i<limbs.length;i++){
   l=limbs[i];c=l.cfg;
+  if(l.eW>0)l.eW=Math.max(0,l.eW-dt/ENTRY_T);var ew=l.eW*l.eW*(3-2*l.eW);   // 1 = still exactly the animated pose, 0 = fully ragdoll
   lE.copy(l.rest);
   if(A.fw>0.001&&l.fq){
     // torso (pelvis/spine/waist) stays nearly upright — float-fall crouch was fighting flips & looked hunched
     var torsoW = (l.nm.indexOf('Pelvis')>=0||l.nm.indexOf('Waist')>=0||l.nm.indexOf('Spine')>=0) ? 0.08 : 0.55;
     lE.slerp(sampleFloat(l.fq,A.ft,lB), A.fw * torsoW);
   }
-  if(!c){l.b.quaternion.slerp(lE,A.blend);continue;}                    // pelvis / head / hands follow the pose directly
+  if(ew>0.001&&l.ent)lE.slerp(l.ent,ew);   // the relaxed pose STARTS as the animated pose (twist/roll included) and eases to the rest/float pose
+  if(!c){l.b.quaternion.slerp(lE,wB);continue;}                    // pelvis / head / hands follow the pose directly
   l.b.parent.getWorldQuaternion(lP);
   lB.copy(lP).multiply(lE);lRel.set(0,1,0).applyQuaternion(lB);          // relaxed direction, carried by the parent
   // zero-G: arms reach forward for balance, legs lightly bicycle as if steadying in water
@@ -1285,26 +1353,28 @@ function limbsStep(dt){
   lTg.copy(lRel).addScaledVector(gT, lean).normalize();
   var isUA=c[0]==='Upperarm',isFA=c[0]==='Forearm',sd=0,armK=1;
   if(isUA||isFA){
-    armK=0.45;sd=(l.nm.indexOf('_L_')>=0?0:1);abO.copy(abR).multiplyScalar(sd?1:-1);   // outward = away from the body on this arm's side
+    armK=0.45*(1-0.85*A.pj);sd=(l.nm.indexOf('_L_')>=0?0:1);   // under thrust the arms hold their posture instead of hanging heavy
+    abO.copy(abR).multiplyScalar(sd?1:-1);   // outward = away from the body on this arm's side
     var wN=0.55+0.4*zeroG;                                                              // bias toward drifting in front of the body
     if(isUA){   // wading-in-water fan: slow sweep out and in, arms mirrored with a slight lag between them
       var fp=T*0.85+sd*0.5+l.ph*0.15;
       armDir(abN,ARM_N_TH+zeroG*(0.2+0.18*Math.sin(fp)),ARM_N_PH+zeroG*(0.4+0.35*Math.sin(fp-0.6)));
-      lTg.multiplyScalar(1-wN).addScaledVector(abN,wN).normalize();}
-    else{abQ.setFromUnitVectors(abC.copy(abU).negate(),abUD[sd]);abH.copy(abR).applyQuaternion(abQ);abC.crossVectors(abH,abUD[sd]);
-      if(abC.dot(abO)>0)abC.negate(); // elbow flexion curls inward, toward an invisible ball held at the chest
+      lTg.multiplyScalar(1-wN).addScaledVector(abN,wN).normalize();
+      if(A.pj>0.002){armDir(abP,PJ_TH,PJ_PH);lTg.multiplyScalar(1-A.pj).addScaledVector(abP,A.pj).normalize();}}
+    else{hingeFrame(abUD[sd],1,l.b.parent);   // elbow flexion: forearm folds forward / up toward the shoulder, never backward
       var psT=0.62+0.24*zeroG+0.14*Math.min(1,A.react)+0.10*zeroG*Math.sin(T*0.85+sd*0.5-1.4);
-      psT=Math.max(ELB_MIN,Math.min(ELB_MAX*0.92,psT));
+      psT=Math.max(ELB_MIN,Math.min(ELB_MAX*0.92,psT));if(A.pj>0.002)psT=psT*(1-A.pj)+PJ_ELB*A.pj;
       lTg.copy(abUD[sd]).multiplyScalar(Math.cos(psT)).addScaledVector(abC,Math.sin(psT));}
   }
   if(zeroG>0.12 && c[0]==='Clavicle'){
     // reach forward (body local -Z) + slight outward
     tmp2.copy(abF);
-    lTg.addScaledVector(tmp2, 0.4*zeroG).normalize();
+    lTg.addScaledVector(tmp2, 0.4*zeroG*(1-0.6*A.pj)).normalize();
     tmp.copy(abR).negate();
     var side = (l.nm.indexOf('_L_')>=0 ? 1 : -1);
     lTg.addScaledVector(tmp, side*0.25*zeroG).normalize();
   }
+  if(ew>0.001)lTg.multiplyScalar(1-ew).addScaledVector(lRel,ew).normalize();   // hold the animated direction at first
   lAc.copy(lTg).sub(l.d).multiplyScalar(c[2]);
   lTn.copy(fA).addScaledVector(l.d,-fA.dot(l.d));lAc.addScaledVector(lTn,c[4]*armK);
   if(spin>0.05){lCe.crossVectors(W,l.d);lCe.crossVectors(W,lCe).multiplyScalar(-0.55*armK);lAc.add(lCe);}
@@ -1317,10 +1387,11 @@ function limbsStep(dt){
   lAc.x += Math.sin(T*freq*0.95 + l.ph + phOff) * nz;
   lAc.y += Math.sin(T*freq*0.72 + l.ph*1.7 + phOff) * nz * 0.5;
   lAc.z += Math.cos(T*freq*0.85 + l.ph + phOff*0.4) * nz;
+  if(ew>0.001)lAc.multiplyScalar(1-ew);   // pendulum / spin / drift forces ramp in too, so nothing yanks the limb at entry
   l.v.addScaledVector(lAc,dt).multiplyScalar(Math.exp(-c[3]*(1+(armK<1?1.2*zeroG:0))*dt));   // arms feel 'watery' drag in zero-G
   l.v.addScaledVector(l.d,-l.v.dot(l.d));                                    // stay on the sphere
   l.d.addScaledVector(l.v,dt).normalize();
-  var cs=l.d.dot(lRel);
+  lPre.copy(l.d);var cs=l.d.dot(lRel);
   if(isUA){
    var ph=Math.atan2(l.d.dot(abO),l.d.dot(abF)),th=Math.acos(Math.max(-1,Math.min(1,-l.d.dot(abU)))),tm=armLim(ph);
    if(th>tm){armDir(abC,tm,ph);abH.copy(abC).sub(l.d);var hl=abH.length();
@@ -1331,24 +1402,27 @@ function limbsStep(dt){
    if(outSide<minOut){l.d.addScaledVector(abO,minOut-outSide).normalize();var inward=l.v.dot(abO);if(inward<0)l.v.addScaledVector(abO,-inward);}
    abUD[sd].copy(l.d);
   }else if(isFA){
-   var ud=abUD[sd];abQ.setFromUnitVectors(abC.copy(abU).negate(),ud);abH.copy(abR).applyQuaternion(abQ);abC.crossVectors(abH,ud);
-   if(abC.dot(abO)>0)abC.negate();
+   var ud=abUD[sd];hingeFrame(ud,1,l.b.parent);
    var ps=Math.atan2(l.d.dot(abC),l.d.dot(ud)),pc=Math.max(ELB_MIN,Math.min(ELB_MAX,ps));
    l.d.copy(ud).multiplyScalar(Math.cos(pc)).addScaledVector(abC,Math.sin(pc));                    // stay in the elbow's bend plane
    l.v.addScaledVector(abH,-l.v.dot(abH));if(pc!==ps)l.v.multiplyScalar(0.5);
+   var soft=ELB_MIN+0.3-pc;if(soft>0){tmp.copy(abC).multiplyScalar(Math.cos(pc)).addScaledVector(ud,-Math.sin(pc));l.v.addScaledVector(tmp,soft*soft*70*dt);}   // passive tension: eases away from lock-out
   }else if(cs<Math.cos(c[1])){
    lTn.copy(l.d).addScaledVector(lRel,-cs);if(lTn.lengthSq()<1e-10)lTn.set(1,0,0).addScaledVector(lRel,-lRel.x);lTn.normalize();
    l.d.copy(lRel).multiplyScalar(Math.cos(c[1])).addScaledVector(lTn,Math.sin(c[1]));
    var vo=l.v.dot(lTn);if(vo>0)l.v.addScaledVector(lTn,-vo);
   }
-  // prevent knees bending backward
-  if(c[0]==='Calf' && l.d.dot(lRel) > 0.90){
-    l.d.lerp(lRel, 0.5).normalize();
-    l.v.multiplyScalar(0.45);
+  if(c[0]==='Calf'){   // knee: pure hinge, flexes behind the thigh only (0 .. 2.4 rad), never hyperextends
+    var tdk=thD[l.nm.indexOf('_L_')>=0?0:1];hingeFrame(tdk,-1,l.b.parent);
+    var kp=Math.atan2(l.d.dot(abC),l.d.dot(tdk)),kc=Math.max(0,Math.min(2.4,kp));
+    l.d.copy(tdk).multiplyScalar(Math.cos(kc)).addScaledVector(abC,Math.sin(kc));
+    l.v.addScaledVector(abH,-l.v.dot(abH));if(kc!==kp)l.v.multiplyScalar(0.5);
   }
+  if(ew>0.001){l.d.lerp(lPre,ew).normalize();if(isUA)abUD[sd].copy(l.d);}   // joint limits / elbow hinge engage gradually: no snap if the animated pose sat outside them
+  if(c[0]==='Thigh')thD[l.nm.indexOf('_L_')>=0?0:1].copy(l.d);
   lS.setFromUnitVectors(lRel,l.d);                                           // swing from relaxed -> actual
   lB.copy(lP).invert().multiply(lS).multiply(lP).multiply(lE);
-  l.b.quaternion.slerp(lB,A.blend);
+  l.b.quaternion.slerp(lB,wB);
  }
 }
 
@@ -1431,9 +1505,63 @@ function armClear(){
   });
 }
 
+/* Wrist trim: while the boost posture is on, each hand is turned (at most WRIST_MAX, weighted by A.pj) so its palm normal faces the ground.
+   Runs after the ragdoll limb solve and before the landing-clip blend, so the landing pose always wins as touchdown nears. */
+var PALM_AX=[['CC_Base_L_Hand_7',1],['CC_Base_R_Hand_13',-1]],palmB=null,paN=new THREE.Vector3(),paT=new THREE.Vector3(),paQ=new THREE.Quaternion(),paQ2=new THREE.Quaternion(),paQ3=new THREE.Quaternion();
+function palmAim(){
+  if(A.pj<0.003||!astro)return;
+  if(!palmB)palmB=PALM_AX.map(function(p){return {b:astro.getObjectByName(p[0]),s:p[1]};}).filter(function(p){return p.b;});
+  astro.updateMatrixWorld(true);
+  paT.copy(Pc).sub(C).normalize().negate();
+  palmB.forEach(function(p){
+    p.b.getWorldQuaternion(paQ);paN.set(p.s,0,0).applyQuaternion(paQ);
+    paQ2.setFromUnitVectors(paN,paT);
+    var ang=2*Math.acos(Math.min(1,Math.abs(paQ2.w)));if(ang<1e-4)return;
+    paQ3.identity().slerp(paQ2,Math.min(1,WRIST_MAX/ang)*A.pj);
+    paQ3.multiply(paQ);p.b.parent.getWorldQuaternion(paQ2).invert();p.b.quaternion.copy(paQ2.multiply(paQ3));
+  });
+}
+/* rec -> stand: capture the landing clip's last drawn pose, then ease from it into the idle animation (arms included) rather than snapping. */
+/* Hinge guard: runs on the FINAL pose every frame, in every state. Measures the real elbow / knee flexion from the bones and, if a blend
+   (ragdoll x landing clip x idle x settle) ever pushes a joint backward past straight or beyond its range, swings the lower segment back
+   to the limit about the joint. A projection onto the limit is continuous, so it never pops. */
+var HJ=[['CC_Base_L_Upperarm_9','CC_Base_L_Forearm_8','CC_Base_L_Hand_7',1,.03,2.2],['CC_Base_R_Upperarm_15','CC_Base_R_Forearm_14','CC_Base_R_Hand_13',1,.03,2.2],
+ ['CC_Base_L_Thigh_2','CC_Base_L_Calf_1','CC_Base_L_Foot_0',-1,.02,2.5],['CC_Base_R_Thigh_5','CC_Base_R_Calf_4','CC_Base_R_Foot_3',-1,.02,2.5]],hjB=null,
+ hgA=new THREE.Vector3(),hgB=new THREE.Vector3(),hgC=new THREE.Vector3(),hgD=new THREE.Vector3(),hgE=new THREE.Vector3(),hgT=new THREE.Vector3(),
+ hgQ=new THREE.Quaternion(),hgQ2=new THREE.Quaternion();
+function hingeGuard(){
+  if(!astro)return;
+  if(!hjB)hjB=HJ.map(function(h){return {a:astro.getObjectByName(h[0]),b:astro.getObjectByName(h[1]),c:astro.getObjectByName(h[2]),s:h[3],lo:h[4],hi:h[5]};}).filter(function(h){return h.a&&h.b&&h.c;});
+  astro.updateMatrixWorld(true);
+  abU.copy(Y).applyQuaternion(astro.quaternion);abF.copy(BODY_F).applyQuaternion(astro.quaternion);abR.crossVectors(abF,abU).normalize();
+  for(var i=0;i<hjB.length;i++){var h=hjB[i];
+    h.a.getWorldPosition(hgA);h.b.getWorldPosition(hgB);h.c.getWorldPosition(hgC);
+    hgD.copy(hgB).sub(hgA);hgE.copy(hgC).sub(hgB);if(hgD.lengthSq()<1e-12||hgE.lengthSq()<1e-12)continue;
+    hgD.normalize();hgE.normalize();hingeFrame(hgD,h.s,h.a);
+    var ps=Math.atan2(hgE.dot(abC),hgE.dot(hgD)),pc=Math.max(h.lo,Math.min(h.hi,ps));
+    if(Math.abs(pc-ps)<1e-4)continue;
+    var lat=Math.max(-.9,Math.min(.9,hgE.dot(abH)));   // keep whatever sideways component the pose had
+    hgT.copy(hgD).multiplyScalar(Math.cos(pc)).addScaledVector(abC,Math.sin(pc)).multiplyScalar(Math.sqrt(1-lat*lat)).addScaledVector(abH,lat).normalize();
+    hgQ.setFromUnitVectors(hgE,hgT);h.b.getWorldQuaternion(hgQ2);hgQ.multiply(hgQ2);
+    h.b.parent.getWorldQuaternion(hgQ2).invert();h.b.quaternion.copy(hgQ2.multiply(hgQ)).normalize();h.b.updateMatrixWorld(true);
+  }
+}
+/* "last pose actually drawn" bookkeeping so every animation<->ragdoll handoff starts from what is on screen, not from a stale or idle pose */
+var modePrev='stand',stPrev=0;
+function capturePose(){for(var i=0;i<poseBones.length;i++){var p=poseBones[i];if(!p.z)p.z=new THREE.Quaternion();p.z.copy(p.b.quaternion);}}
+function restorePose(){for(var i=0;i<poseBones.length;i++){var p=poseBones[i];if(p.z)p.b.quaternion.copy(p.z);}}
+function beginSettle(){if(!poseBones.length)return;A.st=1;A.stInit=true;}   // source pose = last drawn frame, picked up on the next frame
+function applySettle(dt){
+  if(A.mode!=='stand'||!poseBones.length){A.st=0;return;}
+  if(A.stInit){A.stInit=false;for(var j=0;j<poseBones.length;j++){var q=poseBones[j];if(!q.s)q.s=new THREE.Quaternion();q.s.copy(q.z||q.b.quaternion);}}
+  A.st=Math.max(0,A.st-dt/SETTLE_T);var f=A.st*A.st*(3-2*A.st);if(f<=0)return;
+  for(var i=0;i<poseBones.length;i++){var p=poseBones[i];if(!p.s)continue;sq.copy(p.b.quaternion);p.b.quaternion.copy(p.s).slerp(sq,1-f);}
+}
 function stepAll(dt){
  if(A.mode!=='fly'||A.held)GM=1;
  if(mixer){mixer.timeScale=(A.mode==='rec'?0:1-A.blend);mixer.update(dt);}
+ if(A.st>0)applySettle(dt);
+ if(A.mode==='fly'&&modePrev!=='fly'&&(modePrev==='rec'||stPrev>0))restorePose();   // ragdoll captures THIS pose as its entry pose
    if(landingMixer&&A.mode==='rec'){landingMixer.update(dt);applySeam();}
 try{METEOR.step(dt);}catch(e){console.warn('Meteor update failed:',e);}
 try{HERO_BURST.step(dt);}catch(e){console.warn('Hero burst update failed:',e);}
@@ -1444,11 +1572,20 @@ if(!astro)return;
  A.e+=((A.mode==='fly'?Math.min(1,Math.max(0,(Pc.distanceTo(C)-D0)/5)):0)-A.e)*Math.min(1,dt*3);
  var motionLoad=A.mode==='fly'?THREE.MathUtils.clamp(W.length()/1.5+sa.length()/18,0,1):0;
  A.react+=(motionLoad-A.react)*Math.min(1,dt*3.2);
+ /* palm-boost bookkeeping: burn timer, arm-posture weight (rises fast, relaxes slowly, drops early when a landing is near), toggle label */
+ if(A.mode==='stand')landReq=false;
+ if(A.mode!=='fly')PALM.t=0;else if(PALM.t>0)PALM.t=Math.max(0,PALM.t-dt);
+ var pjT=(A.mode==='fly'&&PALM.t>0&&!A.held&&!landReq&&!(LP.tti<touchT+LEAD+0.4))?1:0;
+ A.pj=A.mode==='fly'?A.pj+(pjT-A.pj)*Math.min(1,dt*(pjT>A.pj?7:(landReq||A.held?5:2.6))):0;
+ syncFlightBtn();
    var fwT=(A.mode==='fly'&&!A.held)?THREE.MathUtils.smoothstep(A.e,0.05,0.35):0;      // flung into space, not held
    A.fw+=(fwT-A.fw)*Math.min(1,dt*(fwT>A.fw?2.5:5));if(A.fw>0.001)A.ft+=dt*FLOAT_RATE;else A.fw=0;
-   if(A.mode!=='rec'&&A.blend>0.001)limbsStep(dt);
-  if(A.mode==='fly'){applyLandingPose();snapshotPose();}
+   if(A.mode==='fly')limbsStep(dt);
+  if(A.mode==='fly'){palmAim();applyLandingPose();snapshotPose();}
+   try{hingeGuard();}catch(e){console.warn('hinge guard failed',e);}
    if(TORSO){try{armClear();}catch(e){TORSO=null;console.warn('arm collider disabled:',e);}}
+   if(A.mode==='rec'||(A.mode==='stand'&&A.st>0))capturePose();
+   modePrev=A.mode;stPrev=A.st;
   if(DEBUG&&A.mode!=='stand'){if(!dbgEl){dbgEl=document.createElement('div');dbgEl.style.cssText='margin-top:4px;color:#8fd';document.getElementById('hud').appendChild(dbgEl);}
    dbgEl.textContent=A.mode==='rec'?'landing clip playing':(LP.tti<1e8?'touchdown in '+LP.tti.toFixed(2)+'s':'no touchdown predicted')+' · body on landing pose '+Math.round(A.lw*100)+'%'+(A.held?' (if released now)':'');}
   else if(dbgEl&&A.mode==='stand')dbgEl.textContent='';
