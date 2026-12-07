@@ -30,13 +30,31 @@ canvas{display:block;width:100%;height:100%}
 #vSeek{flex:1;min-width:0;height:14px;margin:0;accent-color:#ff9a5c}
 #vTime{font-size:9px;opacity:.65;white-space:nowrap}
 @media(max-width:767px),(max-height:520px){#vid{left:10px;top:calc(10px + env(safe-area-inset-top,0px));width:min(224px,calc(100vw - 28px))}#vid .dur{display:none}#vid .statement-card{gap:5px;padding-top:9px}#vid .statement{font-size:10px}}
+/* ---- title card: minified state = small thumbnail LEFT, statements RIGHT. Auto on small screens, toggle with the header button. ---- */
+#vid .vmin{margin-left:auto;min-width:22px;height:18px;padding:0 6px;border:1px solid #ffffff30;border-radius:3px;font-size:12px;line-height:1;opacity:.75}
+#vid .vmin:hover{opacity:1;border-color:#ffffff66}
+#vid.mini{display:grid;grid-template-columns:clamp(84px,30%,112px) minmax(0,1fr);grid-template-areas:"hd hd" "scr txt";column-gap:9px;row-gap:5px;align-items:center;width:min(330px,calc(100vw - 28px));padding:6px 7px 7px}
+#vid.mini .hd{grid-area:hd;margin:0}
+#vid.mini #vScreen{grid-area:scr;align-self:start}
+#vid.mini #vMsg{font-size:6px;letter-spacing:.06em;padding:3px;line-height:1.3}
+#vid.mini .statement-card{grid-area:txt;margin:0;padding:0;border-top:0;gap:3px;min-width:0}
+#vid.mini .statement{font-size:clamp(8.5px,2.5vw,10.5px);line-height:1.28}
+#vid.mini .pro-link{font-size:8.5px;margin-top:1px;padding:1px 0 2px}
+#vid.mini .bar{display:none}
+@media(max-width:767px),(max-height:520px){#vid.mini{left:10px;top:calc(10px + env(safe-area-inset-top,0px));width:min(300px,calc(100vw - 20px))}}
+@media(max-width:340px){#vid.mini{grid-template-columns:76px minmax(0,1fr);column-gap:7px}#vid.mini .statement{font-size:8.5px}}
+/* dragging: grab affordance, no transitions, own compositor layer only while moving */
+.drag-live{will-change:transform;transition:none!important}
+#vid .hd{cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}
+#vid.drag-live .hd{cursor:grabbing}
+#hudGrip{padding:5px 0;margin:-5px 0;touch-action:none}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg);font-size:13px}
 </style></head><body>
 <div id="load">loading moon…</div>
 <button id="meteorBtn" aria-label="Fire meteor strike">⚡ Meteor [M]</button>
-<button id="recBtn">● Record [R]</button>
+<button id="recBtn">● Record [Enter]</button>
 <section id="vid" aria-label="Zack.cx video player">
-<div class="hd"><span>Zack.cx</span></div>
+<div class="hd"><span>Zack.cx</span><button class="vmin" id="vMin" type="button" aria-label="Minimize title card" aria-expanded="true" title="Minimize / expand">–</button></div>
 <div id="vScreen"><video id="v" crossorigin="anonymous" src="https://raw.githubusercontent.com/ZACKGORT/ifimaybefrank/main/mp4/pinkfloyd-parkbenchjam_comp_v1%20(540p).mp4#t=0.1" preload="metadata" playsinline></video><div id="vMsg">waiting for first meteor strike</div></div>
 <div class="statement-card" aria-label="Zack Gort introduction">
  <div class="statement"><span class="lead">I think</span><span class="dash"> — </span>differently</div>
@@ -75,8 +93,17 @@ canvas{display:block;width:100%;height:100%}
   <button id="mobileRecord" type="button" aria-label="Start recording"><span class="hud-icon">●</span><span>Record</span></button>
  </div>
 </div>
+<script>
+/* title card minify: follows the viewport (small screens start minified) until the person toggles it by hand */
+(function(){var vid=document.getElementById('vid'),b=document.getElementById('vMin');if(!vid||!b)return;
+var mq=window.matchMedia('(max-width:767px),(max-height:520px)'),user=null;
+function apply(){var m=user!==null?user:mq.matches;vid.classList.toggle('mini',m);b.textContent=m?'+':'–';b.setAttribute('aria-expanded',m?'false':'true');b.setAttribute('aria-label',m?'Expand title card':'Minimize title card');}
+b.addEventListener('click',function(){user=!vid.classList.contains('mini');apply();});
+if(mq.addEventListener)mq.addEventListener('change',function(){user=null;apply();});else if(mq.addListener)mq.addListener(function(){user=null;apply();});
+apply();})();
+</script>
 <div id="flightStick" aria-hidden="true"><i class="ring ring-outer"></i><i class="ring ring-middle"></i><i class="ring ring-inner"></i></div>
-<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Launch / Land toggles flight · steer in space with the concentric inertial stick or WASD / arrows / TFGH · C toggles outer orbit · M meteor · R record</div>
+<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Launch / Land toggles flight · steer in space with the concentric inertial stick or WASD / arrows / TFGH · Q E / R Y rotate left / right · C toggles outer orbit · M meteor · Enter record</div>
 <style>
 #flightStick{position:fixed;z-index:24;left:20px;bottom:calc(22px + env(safe-area-inset-bottom,0px));width:156px;height:112px;border:1px solid #9ddcff55;border-radius:50%;background:radial-gradient(ellipse at center,#16304a55 0%,#07101d66 72%,#02060c88 100%);box-shadow:inset 0 0 22px #7acfff18,0 8px 28px #0008;display:none;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 #flightStick.active{display:block}#flightStick:before,#flightStick:after{content:"";position:absolute;pointer-events:none;background:#9ddcff20}
@@ -155,10 +182,32 @@ canvas{display:block;width:100%;height:100%}
 @keyframes fuelDeny{0%,100%{opacity:.45}30%{opacity:1}}
 </style>
 <script>
-(function(){var panel=document.getElementById('mobileCluster'),grip=document.getElementById('hudGrip');if(!panel||!grip)return;var active=false,pid=-1,sx=0,sy=0,left=0,top=0;
-grip.addEventListener('pointerdown',function(e){if(e.button!==0&&e.pointerType==='mouse')return;var r=panel.getBoundingClientRect();active=true;pid=e.pointerId;sx=e.clientX;sy=e.clientY;left=r.left;top=r.top;panel.style.left=left+'px';panel.style.top=top+'px';panel.style.right='auto';panel.style.bottom='auto';panel.style.transform='none';grip.setPointerCapture(pid);e.preventDefault();});
-grip.addEventListener('pointermove',function(e){if(!active||e.pointerId!==pid)return;var x=Math.max(6,Math.min(innerWidth-panel.offsetWidth-6,left+e.clientX-sx));var y=Math.max(6,Math.min(innerHeight-panel.offsetHeight-6,top+e.clientY-sy));panel.style.left=x+'px';panel.style.top=y+'px';});
-function end(e){if(!active||e.pointerId!==pid)return;active=false;pid=-1;}grip.addEventListener('pointerup',end);grip.addEventListener('pointercancel',end);
+/* Smooth HUD dragging. Why the old drag was clunky: it rewrote left/top (layout) on every event, and the panel's left/top/bottom are
+   !important in the stylesheet, so those writes lost and the panel snapped around. Now the position is a pure transform offset
+   (compositor only), written once per frame, clamped to the viewport, with pointer capture so it never drops the drag. */
+(function(){
+ function makeDraggable(el,handle,base){
+  if(!el||!handle)return;base=base||'';
+  var dx=0,dy=0,ox=0,oy=0,sx=0,sy=0,pid=-1,raf=0,x0=0,x1=0,y0=0,y1=0,M=6;
+  function paint(){raf=0;el.style.transform=(base+' translate3d('+dx+'px,'+dy+'px,0)').trim();}
+  function sched(){if(!raf)raf=requestAnimationFrame(paint);}
+  function bounds(){var r=el.getBoundingClientRect();x0=dx-(r.left-M);x1=dx+(innerWidth-M-r.right);y0=dy-(r.top-M);y1=dy+(innerHeight-M-r.bottom);if(x1<x0)x1=x0;if(y1<y0)y1=y0;}
+  function clampNow(){if(!dx&&!dy)return;bounds();var nx=Math.max(x0,Math.min(x1,dx)),ny=Math.max(y0,Math.min(y1,dy));if(nx!==dx||ny!==dy){dx=nx;dy=ny;sched();}}
+  handle.style.touchAction='none';
+  handle.addEventListener('pointerdown',function(e){
+   if(pid!==-1||(e.pointerType==='mouse'&&e.button!==0)||(e.target.closest&&e.target.closest('button')))return;
+   pid=e.pointerId;sx=e.clientX;sy=e.clientY;ox=dx;oy=dy;bounds();
+   el.classList.add('drag-live');try{handle.setPointerCapture(pid);}catch(_e){}e.preventDefault();e.stopPropagation();});
+  handle.addEventListener('pointermove',function(e){
+   if(e.pointerId!==pid)return;
+   dx=Math.max(x0,Math.min(x1,ox+e.clientX-sx));dy=Math.max(y0,Math.min(y1,oy+e.clientY-sy));sched();});
+  function end(e){if(e.pointerId!==pid)return;pid=-1;el.classList.remove('drag-live');try{handle.releasePointerCapture(e.pointerId);}catch(_e){}}
+  handle.addEventListener('pointerup',end);handle.addEventListener('pointercancel',end);handle.addEventListener('lostpointercapture',function(e){if(e.pointerId===pid)end(e);});
+  addEventListener('resize',clampNow);
+  if(window.ResizeObserver)new ResizeObserver(clampNow).observe(el);   // e.g. the title card minifying keeps it on screen
+ }
+ makeDraggable(document.getElementById('mobileCluster'),document.getElementById('hudGrip'),'translateX(-50%)');
+ makeDraggable(document.getElementById('vid'),document.querySelector('#vid .hd'),'');
 })();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
@@ -664,12 +713,27 @@ var FX=(function(){
    if(fire>0){
     th.ga+=fire*(th.kind==='boot'?520:300)*dt;var ne=th.ga|0;th.ga-=ne;
     f2.copy(th.d).multiplyScalar(H*.03).add(th.p);
-    for(var j=0;j<ne;j++){var micro=th.kind==='micro',spd=rr(2.4,4.6)*H,cone=micro?.075:(th.kind==='boot'?.1:.14),c=rr(.82,1.2);
+    /* thruster exhaust = the landing-impact dust: soft grey billow puffs (same colour, turbulence, growth, ground-rolling),
+       plus the odd skittering pebble and fine glint, but jetted along the nozzle axis instead of rolling out from a touchdown */
+    var micro=th.kind==='micro',big=micro?.34:(th.kind==='boot'?1:.7);
+    var nf=ne*.4;ne=(nf|0)+(Math.random()<nf-(nf|0)?1:0);
+    var orig=th.kind==='boot'||th.kind==='hand',ng=orig?(th.ga0=(th.ga0||0)+fire*(th.kind==='boot'?520:300)*dt,th.ga0|0):0;if(orig)th.ga0-=ng;
+    /* original palm/boot jets restored: bright cold-gas glow stream + its thin smoke, layered under the dust billow */
+    for(var g2=0;g2<ng;g2++){var os=rr(2.4,4.6)*H,oc=th.kind==='boot'?.1:.14,cc=rr(.82,1.2);
      glow.emit({x:f2.x+rr(-1,1)*H*.004,y:f2.y+rr(-1,1)*H*.004,z:f2.z+rr(-1,1)*H*.004,
+      vx:V.x+th.d.x*os+rr(-1,1)*os*oc,vy:V.y+th.d.y*os+rr(-1,1)*os*oc,vz:V.z+th.d.z*os+rr(-1,1)*os*oc,
+      life:rr(.13,.28),s0:H*rr(.03,.05),s1:H*rr(.1,.16),a0:.95,dr:3.2,gs:.1,fe:1.1,r:.78*cc,g:.9*cc,b:1*cc});
+     if(Math.random()<.22)dust.emit({x:f2.x,y:f2.y,z:f2.z,vx:V.x+th.d.x*os*.55+rr(-1,1)*os*.2,vy:V.y+th.d.y*os*.55+rr(-1,1)*os*.2,vz:V.z+th.d.z*os*.55+rr(-1,1)*os*.2,
+      life:rr(.5,1),s0:H*rr(.05,.09),s1:H*rr(.2,.32),a0:.22,dr:2.4,gs:.1,fe:1.2,r:.86,g:.9,b:.95});}
+    for(var j=0;j<ne;j++){var spd=rr(1.4,3.4)*H*.55*(.6+.4*fire),cone=micro?.1:.2;
+     dust.emit(dustCol({x:f2.x+rr(-1,1)*H*.006,y:f2.y+rr(-1,1)*H*.006,z:f2.z+rr(-1,1)*H*.006,
       vx:V.x+th.d.x*spd+rr(-1,1)*spd*cone,vy:V.y+th.d.y*spd+rr(-1,1)*spd*cone,vz:V.z+th.d.z*spd+rr(-1,1)*spd*cone,
-      life:micro?rr(.42,.68):rr(.13,.28),s0:H*(micro?rr(.012,.022):rr(.03,.05)),s1:H*(micro?rr(.035,.065):rr(.1,.16)),a0:.95,dr:micro?1.45:3.2,gs:.1,fe:1.1,r:.78*c,g:.9*c,b:1*c});
-     if(Math.random()<(micro?.12:.22))dust.emit({x:f2.x,y:f2.y,z:f2.z,vx:V.x+th.d.x*spd*.55+rr(-1,1)*spd*.2,vy:V.y+th.d.y*spd*.55+rr(-1,1)*spd*.2,vz:V.z+th.d.z*spd*.55+rr(-1,1)*spd*.2,
-      life:micro?rr(.8,1.2):rr(.5,1),s0:H*(micro?rr(.025,.045):rr(.05,.09)),s1:H*(micro?rr(.09,.15):rr(.2,.32)),a0:micro?.13:.22,dr:2.4,gs:.1,fe:1.2,r:.86,g:.9,b:.95});}
+      life:rr(1.2,2.4),s0:H*rr(.06,.12)*big,s1:H*rr(.3,.6)*big,a0:rr(.3,.56),dr:rr(1.2,2.2),gs:.22,gc:1,rad:H*.05,tb:.9,fe:1.3},1));
+     if(!micro&&Math.random()<.07){var c0=rr(.55,.8),ps=spd*rr(.7,1.3);   // pebble
+      dust.emit({x:f2.x,y:f2.y,z:f2.z,vx:V.x+th.d.x*ps+rr(-1,1)*ps*.35,vy:V.y+th.d.y*ps+rr(-1,1)*ps*.35,vz:V.z+th.d.z*ps+rr(-1,1)*ps*.35,
+       life:rr(1.4,2.6),s0:H*rr(.025,.06),s1:H*rr(.02,.05),a0:rr(.8,1),dr:.05,gs:1,gc:1,rad:.03,rs:.32,fe:.5,r:.5*c0,g:.48*c0,b:.45*c0});}
+     if(Math.random()<.05)glow.emit({x:f2.x,y:f2.y,z:f2.z,vx:V.x+th.d.x*spd*1.1+rr(-1,1)*spd*.3,vy:V.y+th.d.y*spd*1.1+rr(-1,1)*spd*.3,vz:V.z+th.d.z*spd*1.1+rr(-1,1)*spd*.3,
+      life:rr(.5,1.1),s0:H*rr(.02,.04),s1:H*.012,a0:rr(.5,.9),dr:.5,gs:.8,fk:1,fe:.8,r:.85,g:.93,b:1});}
    }
   }
   /* retro burn blows dust off the ground below him */
@@ -1742,8 +1806,8 @@ function applySettle(dt){
   A.st=Math.max(0,A.st-dt/SETTLE_T);var f=A.st*A.st*(3-2*A.st);if(f<=0)return;
   for(var i=0;i<poseBones.length;i++){var p=poseBones[i];if(!p.s)continue;sq.copy(p.b.quaternion);p.b.quaternion.copy(p.s).slerp(sq,1-f);}
 }
-// Flight keyboard: WASD, arrows, and TFGH are equivalent directional sets.
-addEventListener('keydown',function(e){var k=(e.key||'').toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','t','f','g','h'].indexOf(k)<0)return;var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;flightKeys[k]=true;updateFlightKeys();if(A.mode==='fly')e.preventDefault();});
+// Flight keyboard: WASD, arrows, and TFGH are equivalent directional sets; Q/E and R/Y are equivalent roll pairs (left / right).
+addEventListener('keydown',function(e){var k=(e.key||'').toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','t','f','g','h','q','e','r','y'].indexOf(k)<0)return;var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;flightKeys[k]=true;updateFlightKeys();if(A.mode==='fly')e.preventDefault();});
 addEventListener('keyup',function(e){var k=(e.key||'').toLowerCase();if(flightKeys[k]){delete flightKeys[k];updateFlightKeys();}});
 addEventListener('blur',function(){flightKeys=Object.create(null);updateFlightKeys();});
 function updateFlightKeys(){flightKeyX=(flightKeys.a||flightKeys.arrowleft||flightKeys.f?-1:0)+(flightKeys.d||flightKeys.arrowright||flightKeys.h?1:0);flightKeyY=(flightKeys.w||flightKeys.arrowup||flightKeys.t?1:0)+(flightKeys.s||flightKeys.arrowdown||flightKeys.g?-1:0);flightKeyX=Math.max(-1,Math.min(1,flightKeyX));flightKeyY=Math.max(-1,Math.min(1,flightKeyY));refreshFlightInput();}
@@ -1766,6 +1830,9 @@ if(!astro)return;
    /* diagonals (A+W, D+W, F+T, H+T): the nozzles also torque him. Up+left rolls him counter-clockwise on screen, up+right clockwise. */
    var diag=Math.min(Math.abs(flightInput.x),Math.max(0,flightInput.y));
    if(!landReq&&diag>.05){flightBack.setFromMatrixColumn(camera.matrixWorld,2).normalize();W.addScaledVector(flightBack,(flightInput.x<0?1:-1)*Math.min(1,diag*1.45)*4.2*dt);spinHold=.3;}}
+  /* Q / R roll him counter-clockwise on screen, E / Y clockwise (same torque the up+left / up+right diagonals use) */
+  var rotK=(flightKeys.q||flightKeys.r?1:0)-(flightKeys.e||flightKeys.y?1:0);
+  if(rotK&&!A.held&&!landReq){camera.updateMatrixWorld(true);flightBack.setFromMatrixColumn(camera.matrixWorld,2).normalize();W.addScaledVector(flightBack,rotK*4.2*dt);spinHold=.3;}
   spinHold=Math.max(0,spinHold-dt);
   A.blend=Math.min(1,A.blend+dt*4);physics(dt);place();updatePrep(dt);} 
  else{A.blend=Math.max(0,A.blend-dt*2);sa.multiplyScalar(0.9);rec(dt);place();}
@@ -1912,7 +1979,7 @@ var RECORD=(function(){
   function setUI(on){
     if(!btn) btn=document.getElementById('recBtn');
     var mobile=document.getElementById('mobileRecord');
-    if(btn){if(on){btn.classList.add('recording');btn.textContent='■ stop [R]';}else{btn.classList.remove('recording');btn.textContent='● record [R]';}}
+    if(btn){if(on){btn.classList.add('recording');btn.textContent='■ stop [Enter]';}else{btn.classList.remove('recording');btn.textContent='● record [Enter]';}}
     if(mobile){mobile.classList.toggle('recording',!!on);var mi=mobile.querySelector('.hud-icon'),ml=mobile.querySelector('span:last-child');if(mi)mi.textContent=on?'■':'●';if(ml)ml.textContent=on?'Stop':'Record';mobile.setAttribute('aria-label',on?'Stop recording':'Start recording');}
   }
   function download(blob){
@@ -1989,7 +2056,7 @@ var RECORD=(function(){
     var mobile=document.getElementById('mobileRecord');if(mobile)mobile.addEventListener('click',function(){toggle();});
     addEventListener('keydown',function(e){
       var key=(e.key||'').toLowerCase();
-      if(key!=='r'||e.repeat||e.ctrlKey||e.altKey||e.metaKey)return;
+      if(key!=='enter'||e.repeat||e.ctrlKey||e.altKey||e.metaKey)return;
       var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
       e.preventDefault();
       toggle();
