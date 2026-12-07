@@ -48,6 +48,42 @@ canvas{display:block;width:100%;height:100%}
 #vid .hd{cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}
 #vid.drag-live .hd{cursor:grabbing}
 #hudGrip{padding:5px 0;margin:-5px 0;touch-action:none}
+/* invisible edge / corner hotspots (touch): directional control while floating. Add ?pads to the URL to see them. */
+#edgePads{position:fixed;inset:0;z-index:12;pointer-events:none;--e:clamp(40px,11vw,64px);--c:calc(var(--e)*1.9)}
+#edgePads .ep{position:absolute;pointer-events:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#edgePads.on .ep{pointer-events:auto}
+#edgePads .ep[data-x="0"][data-y="1"]{top:0;left:var(--c);right:var(--c);height:var(--e)}
+#edgePads .ep[data-x="0"][data-y="-1"]{bottom:0;left:var(--c);right:var(--c);height:var(--e)}
+#edgePads .ep[data-x="-1"][data-y="0"]{left:0;top:var(--c);bottom:var(--c);width:var(--e)}
+#edgePads .ep[data-x="1"][data-y="0"]{right:0;top:var(--c);bottom:var(--c);width:var(--e)}
+#edgePads .ep[data-x="-1"][data-y="1"]{left:0;top:0;width:var(--c);height:var(--c)}
+#edgePads .ep[data-x="1"][data-y="1"]{right:0;top:0;width:var(--c);height:var(--c)}
+#edgePads .ep[data-x="-1"][data-y="-1"]{left:0;bottom:0;width:var(--c);height:var(--c)}
+#edgePads .ep[data-x="1"][data-y="-1"]{right:0;bottom:0;width:var(--c);height:var(--c)}
+#edgePads.show .ep{background:rgba(120,200,255,.07);outline:1px dashed rgba(124,244,255,.35)}
+#edgePads.show .ep.live{background:rgba(120,220,255,.22)}
+/* HUD card flip: front = controls, back = photo + "Matt Damon" */
+#hudGrip{position:relative}
+#hudFlip{position:absolute;right:0;top:2px;transform:none;appearance:none;box-sizing:border-box;height:20px;min-width:28px;padding:0 7px;border:1px solid rgba(190,218,255,.22);border-radius:6px;background:rgba(19,29,46,.6);color:#c6ddf4;font:600 12px/1 ui-monospace,Menlo,Consolas,monospace;cursor:pointer;touch-action:manipulation;letter-spacing:0}
+#mobileCluster #hudFlip:active{transform:none;background:rgba(60,83,115,.7)}
+#hudFlip:hover{border-color:rgba(190,218,255,.5);color:#fff}
+#mobileCluster.flipped #hudFlip{border-color:rgba(100,223,255,.55);color:#b9f2ff}
+.hud-flip{perspective:900px}
+.hud-faces{display:grid;transform-style:preserve-3d;transition:transform .62s cubic-bezier(.22,.8,.22,1)}
+#mobileCluster.flipped .hud-faces{transform:rotateY(180deg)}
+.hud-face{grid-area:1/1;display:flex;flex-direction:column;gap:7px;min-width:0;-webkit-backface-visibility:hidden;backface-visibility:hidden}
+.hud-back{transform:rotateY(180deg)}
+.md-photo{flex:1 1 auto;min-height:64px;border-radius:11px;border:1px solid rgba(190,218,255,.2);background:linear-gradient(160deg,#3a2a22,#12161f) center/cover;background-image:url("https://upload.wikimedia.org/wikipedia/en/c/cd/The_Martian_film_poster.jpg"),linear-gradient(160deg,#3a2a22,#12161f);background-size:cover,cover;background-position:50% 24%,center;background-repeat:no-repeat;box-shadow:inset 0 0 0 1px rgba(0,0,0,.35)}
+/* Matt Damon button: same primary-button treatment as Launch / Land. Idle = Launch blue; engaged = Land amber (tap again to stop). */
+#mobileCluster #mdBtn{appearance:none;position:relative;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:12px;width:100%;min-width:0;min-height:58px;padding:13px 18px;border:1px solid #c4f4ff;border-radius:14px;font:700 15px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.14em;text-transform:uppercase;white-space:nowrap;cursor:pointer;touch-action:manipulation;transition:filter .15s,transform .08s,box-shadow .25s,background .25s;
+ background:linear-gradient(180deg,#9cecff,#4cb8ee);color:#04141f;box-shadow:0 0 0 3px rgba(110,214,255,.16),0 8px 30px rgba(60,175,240,.42)}
+#mobileCluster #mdBtn .fi{font:700 22px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:0}
+#mobileCluster #mdBtn:hover{filter:brightness(1.08)}
+#mobileCluster #mdBtn:active{transform:translateY(1px) scale(.992)}
+#mobileCluster #mdBtn.on{background:linear-gradient(180deg,#ffd0a0,#ff9550);color:#2a1100;border-color:#ffe2c4;box-shadow:0 0 0 3px rgba(255,160,90,.16),0 8px 30px rgba(255,140,60,.4)}
+#mobileCluster #mdBtn.on .fi{animation:mdPulse 1s ease-in-out infinite}
+@keyframes mdPulse{0%,100%{opacity:1}50%{opacity:.3}}
+@media(prefers-reduced-motion:reduce){.hud-faces{transition-duration:.01s}}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg);font-size:13px}
 </style></head><body>
 <div id="load">loading moon…</div>
@@ -84,7 +120,8 @@ canvas{display:block;width:100%;height:100%}
 @media(max-width:767px),(max-height:520px){#recBtn,#meteorBtn{display:none}#mobileCluster{gap:6px;right:calc(9px + env(safe-area-inset-right,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px))}#mobileCluster button{min-width:60px;min-height:50px;padding:8px 9px;font-size:9px}#hud{max-width:48vw;font-size:9px}}
 </style>
 <div id="mobileCluster" role="group" aria-label="Movable scene HUD">
- <div id="hudGrip" aria-label="Drag HUD to move" title="Drag to move"><span class="grip-dots">⠿</span><span>HUD</span></div>
+ <div id="hudGrip" aria-label="Drag HUD to move" title="Drag to move"><span class="grip-dots">⠿</span><span>HUD</span><button id="hudFlip" type="button" aria-label="Flip card" aria-pressed="false" title="Flip card">⇄</button></div>
+ <div class="hud-flip"><div class="hud-faces"><div class="hud-face hud-front" id="hudFront">
  <div id="fuel" role="meter" aria-label="Thruster energy" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i></i></div>
  <button id="mobileFlight" type="button" data-state="launch" aria-label="Launch astronaut"><span class="fi">↑</span><span class="fl">Launch</span></button>
  <div class="hud-actions">
@@ -92,6 +129,10 @@ canvas{display:block;width:100%;height:100%}
   <button id="mobileMeteor" type="button" aria-label="Fire meteor strike"><span class="hud-icon">✧</span><span>Meteor</span></button>
   <button id="mobileRecord" type="button" aria-label="Start recording"><span class="hud-icon">●</span><span>Record</span></button>
  </div>
+ </div><div class="hud-face hud-back" id="hudBack" inert aria-hidden="true">
+  <div class="md-photo" role="img" aria-label="The Martian"></div>
+  <button id="mdBtn" type="button" aria-pressed="false"><span class="fi">✦</span><span>Matt Damon</span></button>
+ </div></div></div>
 </div>
 <script>
 /* title card minify: follows the viewport (small screens start minified) until the person toggles it by hand */
@@ -102,8 +143,18 @@ b.addEventListener('click',function(){user=!vid.classList.contains('mini');apply
 if(mq.addEventListener)mq.addEventListener('change',function(){user=null;apply();});else if(mq.addListener)mq.addListener(function(){user=null;apply();});
 apply();})();
 </script>
+<script>
+/* HUD card flip + Matt Damon controls */
+(function(){
+ var panel=document.getElementById('mobileCluster'),flip=document.getElementById('hudFlip'),front=document.getElementById('hudFront'),back=document.getElementById('hudBack'),md=document.getElementById('mdBtn');
+ if(!panel||!flip||!front||!back)return;
+ function face(isBack){front.toggleAttribute('inert',isBack);back.toggleAttribute('inert',!isBack);front.setAttribute('aria-hidden',isBack?'true':'false');back.setAttribute('aria-hidden',isBack?'false':'true');}
+ flip.addEventListener('click',function(){var on=!panel.classList.contains('flipped');panel.classList.toggle('flipped',on);flip.setAttribute('aria-pressed',on?'true':'false');face(on);});
+})();
+</script>
+<div id="edgePads" aria-hidden="true"><i class="ep" data-x="0" data-y="1"></i><i class="ep" data-x="0" data-y="-1"></i><i class="ep" data-x="-1" data-y="0"></i><i class="ep" data-x="1" data-y="0"></i><i class="ep" data-x="-1" data-y="1"></i><i class="ep" data-x="1" data-y="1"></i><i class="ep" data-x="-1" data-y="-1"></i><i class="ep" data-x="1" data-y="-1"></i></div>
 <div id="flightStick" aria-hidden="true"><i class="ring ring-outer"></i><i class="ring ring-middle"></i><i class="ring ring-inner"></i></div>
-<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Launch / Land toggles flight · steer in space with the concentric inertial stick or WASD / arrows / TFGH · Q E / R Y rotate left / right · C toggles outer orbit · M meteor · Enter record</div>
+<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Launch / Land toggles flight · steer in space with the concentric inertial stick or WASD / arrows / TFGH · Q E / R Y rotate left / right · C toggles outer orbit · M meteor · X Matt Damon · Enter record</div>
 <style>
 #flightStick{position:fixed;z-index:24;left:20px;bottom:calc(22px + env(safe-area-inset-bottom,0px));width:156px;height:112px;border:1px solid #9ddcff55;border-radius:50%;background:radial-gradient(ellipse at center,#16304a55 0%,#07101d66 72%,#02060c88 100%);box-shadow:inset 0 0 22px #7acfff18,0 8px 28px #0008;display:none;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 #flightStick.active{display:block}#flightStick:before,#flightStick:after{content:"";position:absolute;pointer-events:none;background:#9ddcff20}
@@ -392,6 +443,7 @@ var A={mode:'stand',blend:0,rest:0,t:0,hs:0,e:0,held:false,react:0,lw:0,ct:0,wd:
    poseBones: every bone the clip drives, with its sampler, so any of them can be posed at any clip time
    A.lw     : 0..1 how far the whole body has been pulled onto the clip pose;  A.ct : the clip time it is posed at */
 var touchT=0.27,LEAD=0.55,PREP_RATE=6,PRED_H=1/120,PRED_MAX=6,SEAM_T=0.2,LP={tti:Infinity,nx:0,ny:1,nz:0,k:-1,skip:0},poseBones=[],seamOn=false,sq=new THREE.Quaternion(),sq2=new THREE.Quaternion();
+var MD={on:false,r0:0},MDC={thrust:1.0,torque:3.2};
 var DEBUG=/debug/.test(location.search+location.hash),dbgEl=null;
 var aP=new THREE.Vector3(),aW=new THREE.Vector3(),sa=new THREE.Vector3(),sw=new THREE.Vector3();
 var tmp=new THREE.Vector3(),tmp2=new THREE.Vector3(),rv=new THREE.Vector3(),nl=new THREE.Vector3(),vt=new THREE.Vector3(),vg=new THREE.Vector3(),v0=new THREE.Vector3(),w0=new THREE.Vector3();
@@ -658,7 +710,8 @@ var FX=(function(){
  function palmEnv(){if(PALM.t<=0)return 0;var e=PALM.dur-PALM.t;return sst(0,.1,e)*(1-sst(.55,1.05,e));}
 
  /* ---------- per-frame ---------- */
- var tau=new THREE.Vector3(),rq=new THREE.Vector3(),tq=new THREE.Vector3(),upN=new THREE.Vector3(),tgt=new THREE.Vector3(),rad=new THREE.Vector3();
+ var solo={on:false,ok:false,cmd:0,p:new THREE.Vector3(),d:new THREE.Vector3()};   // "Matt Damon" mode: ONE palm jet (right hand) burns continuously, every other nozzle is held off
+ var rollAx=new THREE.Vector3(),tau=new THREE.Vector3(),rq=new THREE.Vector3(),tq=new THREE.Vector3(),upN=new THREE.Vector3(),tgt=new THREE.Vector3(),rad=new THREE.Vector3();
  function step(dt){
   if(!ready)return;
   T+=dt;
@@ -682,7 +735,10 @@ var FX=(function(){
   if(tti<1e8)tgt.set(LP.nx,LP.ny,LP.nz);else tgt.copy(rad);
   tau.crossVectors(upN,tgt).multiplyScalar(2.6).addScaledVector(W,-0.8);
   var tl=tau.length(),brake=desc?sst(0,1,(1.35-tti)/0.9)*Math.min(1,Math.max(.3,-vn/2.5)):0;
-  var bootAvg=0,handAvg=0,nb=0,palmE=palmEnv();
+  var bootAvg=0,handAvg=0,nb=0,palmE=palmEnv();solo.ok=false;
+  /* Q/E/R/Y roll command: light up whichever nozzles would actually produce that roll torque (same torque the physics applies) */
+  var rkey=(flightKeys.q||flightKeys.r?1:0)-(flightKeys.e||flightKeys.y?1:0),rollOn=free&&!landReq&&rkey!==0;
+  if(rollOn){rollAx.setFromMatrixColumn(camera.matrixWorld,2).normalize().multiplyScalar(rkey);if(Math.random()<dt*7){try{AUDIO.thruster(.5);}catch(_e){}}}
   for(i=0;i<ths.length;i++){
    var th=ths[i];th.mesh.matrixWorld.decompose(f1,fq2,f2);th.p.copy(f1);th.d.copy(YV).applyQuaternion(fq2);
    rq.copy(th.p).sub(Pc);tq.crossVectors(rq,f3.copy(th.d).negate());var tql=tq.length();
@@ -700,7 +756,10 @@ var FX=(function(){
    // so the jets light up as the arms swing out and the palms come around, and die as they rotate away.
    if(th.kind==='hand'){var eff=sst(.18,.62,-th.d.dot(rad));
     want=Math.max(Math.max(desc?auth*(0.18+0.82*Math.pow(Math.max(0,cosA),2))*Math.min(1,tl/0.9):0,palmE)*eff,free&&flightInput.active?Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.52:0);}
-   th.cmd+=(want-th.cmd)*Math.min(1,dt*18);if(!free&&A.mode!=='fly')th.cmd*=Math.exp(-dt*14);
+   if(rollOn){var tql2=tq.length();if(tql2>1e-5){var c2=rollAx.dot(tq)/(tql2*rollAx.length());want=Math.max(want,Math.pow(Math.max(0,c2),2)*((th.kind==='boot'||th.kind==='hand')?.55:1));}}
+   if(solo.on){var isSolo=th.kind==='hand'&&th.sgn===-1;want=isSolo?1:0;}
+   th.cmd+=(want-th.cmd)*Math.min(1,dt*18);
+   if(solo.on&&th.kind==='hand'&&th.sgn===-1){solo.p.copy(th.p);solo.d.copy(th.d);solo.cmd=th.cmd;solo.ok=true;}if(!free&&A.mode!=='fly')th.cmd*=Math.exp(-dt*14);
    if(th.kind==='hand'){   // deploy out of the palm while needed, retract (slower) once the burn is over
     var dT=(palmE>.02||th.cmd>.03)?1:0;th.dep+=(dT-th.dep)*Math.min(1,dt*(dT>th.dep?12:4.5));
     var dd=th.dep*th.dep*(3-2*th.dep),ks=.12+.88*dd;th.mesh.visible=false;   // palm bell is implied: jet + smoke only, no visible booster shape
@@ -754,7 +813,7 @@ var FX=(function(){
   }
   dust.step(dt);glow.step(dt);
  }
- return {init:init,lift:lift,launch:launch,release:release,impact:impact,step:step};
+ return {init:init,lift:lift,launch:launch,release:release,impact:impact,step:step,solo:solo};
 })();
 
 
@@ -1233,6 +1292,7 @@ function launch(){
 function slam(){
  if(astro&&A.mode==='stand'){launch();return;}
  if(!astro||A.mode!=='fly')return;
+ if(MD.on)mdSet(false);
  if(A.held)release();
  landReq=true;BURN.t=0;PALM.t=Math.min(PALM.t,.3);   // Land: cut the boost, let the palm jets taper, arms relax toward the landing prep
  nl.copy(Pc).sub(C).normalize();
@@ -1259,8 +1319,8 @@ if(flightBtn)flightBtn.addEventListener('click',function(){
 var mobileMeteor=document.getElementById('mobileMeteor');
 /* Inertial spacewalk stick: input applies acceleration; releasing it leaves the astronaut drifting. */
 var flightStick=document.getElementById('flightStick'),stickPointer=-1,stickDX=0,stickDY=0;
-var flightKeys=Object.create(null),flightKeyX=0,flightKeyY=0;
-function refreshFlightInput(){var kx=flightKeyX,ky=flightKeyY,x=stickDX+kx,y=stickDY+ky,len=Math.hypot(x,y);if(len>1){x/=len;y/=len;}flightInput.x=x;flightInput.y=y;flightInput.active=len>.075;}
+var flightKeys=Object.create(null),flightKeyX=0,flightKeyY=0,padDX=0,padDY=0;
+function refreshFlightInput(){var kx=flightKeyX,ky=flightKeyY,x=stickDX+kx+(padDX||0),y=stickDY+ky+(padDY||0),len=Math.hypot(x,y);if(len>1){x/=len;y/=len;}flightInput.x=x;flightInput.y=y;flightInput.active=len>.075;}
 function setFlightStick(e){var r=flightStick.getBoundingClientRect(),dx=(e.clientX-(r.left+r.width/2))/(r.width*.43),dy=(r.top+r.height/2-e.clientY)/(r.height*.43);var len=Math.hypot(dx,dy);if(len>1){dx/=len;dy/=len;}stickDX=dx;stickDY=dy;flightStick.style.setProperty('--jdx',(dx*22)+'px');flightStick.style.setProperty('--jdy',(-dy*22)+'px');flightStick.style.setProperty('--jx',(1+Math.abs(dx)*.16).toFixed(3));flightStick.style.setProperty('--jy',(1+Math.abs(dy)*.16).toFixed(3));flightStick.classList.toggle('active',len>.06);refreshFlightInput();}
 function resetFlightStick(){stickPointer=-1;stickDX=stickDY=0;flightStick.classList.remove('active');flightStick.style.setProperty('--jdx','0px');flightStick.style.setProperty('--jdy','0px');flightStick.style.setProperty('--jx','1');flightStick.style.setProperty('--jy','1');refreshFlightInput();}
 flightStick.addEventListener('pointerdown',function(e){if(A.mode!=='fly'||A.held)return;e.preventDefault();e.stopPropagation();stickPointer=e.pointerId;flightStick.setPointerCapture(e.pointerId);setFlightStick(e);});
@@ -1328,6 +1388,70 @@ el.addEventListener('pointermove', function(e){
 el.addEventListener('pointerup', clearLongPress);
 el.addEventListener('pointercancel', clearLongPress);
 el.addEventListener('pointerleave', clearLongPress);
+
+/* ---- edge / corner hotspots: touch an edge to push that way, a corner to push diagonally (top corners also roll him, like the keyboard diagonals).
+   Live only on touch-style screens while he is floating and not being held. Several fingers add together; sliding along the border keeps pushing. */
+(function(){
+ var root=document.getElementById('edgePads');if(!root)return;
+ if(/[?&]pads\b/.test(location.search))root.classList.add('show');
+ var mq=matchMedia('(pointer:coarse),(max-width:767px),(max-height:520px)'),cells=[].slice.call(root.querySelectorAll('.ep')),ptr=Object.create(null),isOn=false;
+ function zoneAt(x,y){var E=Math.max(40,Math.min(64,innerWidth*.11)),C=E*1.9,W=innerWidth,Hh=innerHeight,zx=0,zy=0;
+  var nearL=x<E,nearR=x>W-E,nearT=y<E,nearB=y>Hh-E;
+  var inCornerX=x<C||x>W-C,inCornerY=y<C||y>Hh-C;
+  if(inCornerX&&inCornerY){zx=x<W/2?-1:1;zy=y<Hh/2?1:-1;}
+  else{if(nearL)zx=-1;else if(nearR)zx=1;if(nearT)zy=1;else if(nearB)zy=-1;}
+  return [zx,zy];}
+ function recompute(){var sx=0,sy=0,live={};for(var id in ptr){var z=ptr[id];sx+=z[0];sy+=z[1];}
+  padDX=Math.max(-1,Math.min(1,sx));padDY=Math.max(-1,Math.min(1,sy));refreshFlightInput();
+  cells.forEach(function(c){var k=false;for(var id in ptr){var z=ptr[id];if(z[0]===+c.dataset.x&&z[1]===+c.dataset.y&&(z[0]||z[1]))k=true;}c.classList.toggle('live',k);});}
+ cells.forEach(function(c){
+  c.addEventListener('pointerdown',function(e){if(!isOn)return;ptr[e.pointerId]=[+c.dataset.x,+c.dataset.y];try{c.setPointerCapture(e.pointerId);}catch(_e){}try{AUDIO.unlock();}catch(_e){}try{navigator.vibrate&&navigator.vibrate(6);}catch(_e){}recompute();e.preventDefault();e.stopPropagation();});
+  c.addEventListener('pointermove',function(e){if(!(e.pointerId in ptr))return;var z=zoneAt(e.clientX,e.clientY),o=ptr[e.pointerId];if(z[0]!==o[0]||z[1]!==o[1]){ptr[e.pointerId]=z;recompute();}e.preventDefault();});
+  function up(e){if(!(e.pointerId in ptr))return;delete ptr[e.pointerId];recompute();}
+  c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up);c.addEventListener('lostpointercapture',up);
+ });
+ function clearAll(){for(var id in ptr)delete ptr[id];if(padDX||padDY){padDX=padDY=0;refreshFlightInput();}cells.forEach(function(c){c.classList.remove('live');});}
+ setInterval(function(){var on=mq.matches&&!!astro&&A.mode==='fly'&&!A.held;if(on!==isOn){isOn=on;root.classList.toggle('on',on);if(!on)clearAll();}},90);
+ addEventListener('blur',clearAll);
+})();
+/* ================= "MATT DAMON" MODE =================
+   ONE palm thruster (his right hand) burns continuously and actually pushes him: the force acts along the real palm exhaust axis, off-centre,
+   so it also spins him. He is a limp ragdoll, so the jet sweeps around as he tumbles and its push mostly averages out. A light, invisible
+   orbit keeper nudges radius and speed toward a low circular orbit so he neither crashes nor escapes. Indefinite: no fuel is spent.
+   Toggle: the card's back button, or X. Landing / grabbing him ends it. */
+var mdN=new THREE.Vector3(),mdT=new THREE.Vector3(),mdR=new THREE.Vector3(),mdF=new THREE.Vector3(),mdQ=new THREE.Vector3();
+function mdUI(){var b=document.getElementById('mdBtn');if(b){b.classList.toggle('on',MD.on);b.setAttribute('aria-pressed',MD.on?'true':'false');}}
+function mdSet(on){
+ if(on===MD.on)return;
+ if(on){
+  if(!astro||A.mode==='rec')return;
+  try{AUDIO.unlock();}catch(_e){}
+  if(A.held)release();
+  if(A.mode==='stand')launch();
+  landReq=false;GM=1;MD.r0=D0+Math.max(3.2,MR*.2);MD.on=true;FX.solo.on=true;
+ }else{MD.on=false;FX.solo.on=false;FX.solo.ok=false;}
+ mdUI();
+}
+(function(){var b=document.getElementById('mdBtn');if(b)b.addEventListener('click',function(){mdSet(!MD.on);});})();
+addEventListener('keydown',function(e){
+ if((e.key||'').toLowerCase()!=='x'||e.repeat||e.ctrlKey||e.altKey||e.metaKey)return;
+ var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
+ e.preventDefault();mdSet(!MD.on);
+});
+if(DEBUG)window.__md=function(){return {on:MD.on,mode:A.mode,alt:Pc.distanceTo(C)-D0,speed:V.length(),spin:W.length(),solo:{on:FX.solo.on,ok:FX.solo.ok,cmd:FX.solo.cmd}};};
+function mdStep(dt){
+ var s=FX.solo;spinHold=.3;GM=1;
+ if(A.held||landReq)return;
+ if(s.ok&&s.cmd>.05){   // the real jet: reaction force opposite the exhaust, applied at the palm so it also torques him
+  var f=MDC.thrust*s.cmd;V.addScaledVector(s.d,-f*dt);
+  mdR.copy(s.p).sub(Pc);mdF.copy(s.d).multiplyScalar(-f);mdQ.crossVectors(mdR,mdF);W.addScaledVector(mdQ,MDC.torque*dt);
+ }
+ mdN.copy(Pc).sub(C);var r=mdN.length();if(r<1e-6)return;mdN.divideScalar(r);
+ var vr=V.dot(mdN);mdT.copy(V).addScaledVector(mdN,-vr);var st=mdT.length();
+ if(st<.05){mdT.crossVectors(mdN,Y);if(mdT.lengthSq()<.04)mdT.crossVectors(mdN,tmp.set(1,0,0));mdT.normalize();}else mdT.divideScalar(st);
+ var cap=r<MD.r0-1?2.8:1.8,ar=Math.max(-cap,Math.min(cap,-1.3*(r-MD.r0)-1.6*vr)),vc=Math.sqrt(MU/MD.r0),at=Math.max(-.9,Math.min(.9,1.2*(vc-st)));
+ V.addScaledVector(mdN,ar*dt).addScaledVector(mdT,at*dt);
+}
 /* ================= THRUSTER HOP =================
    Right-click is a soft, low-power thruster nudge, not a rocket:
      tap  : an instant small hop (standing) or a small upward nudge (airborne)
@@ -1463,6 +1587,7 @@ function predictLanding(){
      tti < touchT       : the clip itself is "played" in the air, time-locked so its foot-contact frame lands on impact */
 function updatePrep(dt){
   if(A.mode!=='fly')return;
+  if(MD.on){LP.tti=Infinity;LP.k=-1;A.lw=Math.max(0,A.lw-dt*PREP_RATE);A.ct=0;A.wd=0;return;}   // orbital ragdoll: never schedule a touchdown
   var pk=(A.held?1:0)+GM*10;   // inputs that change the answer: held-or-free, gravity multiplier
   if(LP.k!==pk||LP.skip<=0||LP.tti<3.5){predictLanding();LP.k=pk;LP.skip=8;}   // full 6 s replay only when it matters
   else{LP.skip--;if(LP.tti<1e8)LP.tti-=dt;}
@@ -1822,6 +1947,7 @@ try{METEOR.step(dt);}catch(e){console.warn('Meteor update failed:',e);}
 try{HERO_BURST.step(dt);}catch(e){console.warn('Hero burst update failed:',e);}
 if(!astro)return;
  hopStep(dt);
+ if(MD.on&&A.mode!=='fly')mdSet(false);
  if(A.mode==='stand'){A.lw=0;A.blend=Math.max(0,A.blend-dt*3);Pc.copy(Y).applyQuaternion(astro.quaternion).add(astro.position);}
  else if(A.mode==='fly'){if(BURN.t>0&&!A.held){var _bn=tmp2.copy(Pc).sub(C).normalize();V.addScaledVector(_bn,BURN.a*dt);BURN.t-=dt;}
   if(!A.held&&flightInput.active){camera.updateMatrixWorld(true);flightRight.setFromMatrixColumn(camera.matrixWorld,0).normalize();flightUp.setFromMatrixColumn(camera.matrixWorld,1).normalize();flightDrive.copy(flightRight).multiplyScalar(flightInput.x).addScaledVector(flightUp,flightInput.y).normalize();
@@ -1833,6 +1959,7 @@ if(!astro)return;
   /* Q / R roll him counter-clockwise on screen, E / Y clockwise (same torque the up+left / up+right diagonals use) */
   var rotK=(flightKeys.q||flightKeys.r?1:0)-(flightKeys.e||flightKeys.y?1:0);
   if(rotK&&!A.held&&!landReq){camera.updateMatrixWorld(true);flightBack.setFromMatrixColumn(camera.matrixWorld,2).normalize();W.addScaledVector(flightBack,rotK*4.2*dt);spinHold=.3;}
+  if(MD.on)mdStep(dt);
   spinHold=Math.max(0,spinHold-dt);
   A.blend=Math.min(1,A.blend+dt*4);physics(dt);place();updatePrep(dt);} 
  else{A.blend=Math.max(0,A.blend-dt*2);sa.multiplyScalar(0.9);rec(dt);place();}
