@@ -82,6 +82,8 @@ canvas{display:block;width:100%;height:100%}
 #mobileCluster #mdBtn:active{transform:translateY(1px) scale(.992)}
 #mobileCluster #mdBtn.on{background:linear-gradient(180deg,#ffd0a0,#ff9550);color:#2a1100;border-color:#ffe2c4;box-shadow:0 0 0 3px rgba(255,160,90,.16),0 8px 30px rgba(255,140,60,.4)}
 #mobileCluster #mdBtn.on .fi{animation:mdPulse 1s ease-in-out infinite}
+#mobileCluster #mdBtn .md-rocket{display:none;font:400 22px/1 "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;letter-spacing:0;text-transform:none}
+@media(max-width:767px),(max-height:520px){#mobileCluster #mdBtn .fi,#mobileCluster #mdBtn .md-name{display:none}#mobileCluster #mdBtn .md-rocket{display:inline-block}}
 @keyframes mdPulse{0%,100%{opacity:1}50%{opacity:.3}}
 @media(prefers-reduced-motion:reduce){.hud-faces{transition-duration:.01s}}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg);font-size:13px}
@@ -92,7 +94,7 @@ canvas{display:block;width:100%;height:100%}
 <button id="recBtn">● Record [Enter]</button>
 <section id="vid" aria-label="Zack.cx video player">
 <div class="hd"><span>Zack.cx</span><button class="vmin" id="vMin" type="button" aria-label="Minimize title card" aria-expanded="true" title="Minimize / expand">–</button></div>
-<div id="vScreen"><video id="v" crossorigin="anonymous" src="https://raw.githubusercontent.com/ZACKGORT/ifimaybefrank/main/mp4/pinkfloyd-parkbenchjam_comp_v1%20(540p).mp4#t=0.1" preload="metadata" playsinline></video><div id="vMsg">waiting for first meteor strike</div></div>
+<div id="vScreen"><video id="v" crossorigin="anonymous" src="https://raw.githubusercontent.com/ZACKGORT/ifimaybefrank/main/mp4/pinkfloyd-parkbenchjam_comp_v1%20(540p).mp4#t=0.1" preload="metadata" playsinline></video><div id="vMsg">waiting for Matt Damon 🚀</div></div>
 <div class="statement-card" aria-label="Zack Gort introduction">
  <div class="statement"><span class="lead">I think</span><span class="dash"> — </span>differently</div>
  <div class="statement"><span class="lead">I write</span><span class="dash"> — </span>code, music, etc</div>
@@ -128,11 +130,12 @@ canvas{display:block;width:100%;height:100%}
   <button id="mobileFlight" type="button" data-state="launch" aria-label="Launch astronaut"><span class="fi">↑</span><span class="fl">Launch</span></button>
   <button id="mobileZoom" type="button" aria-label="Cycle zoom level"><span class="hud-icon">◎</span><span class="zl">Ground</span></button>
   <button id="mobileMeteor" type="button" aria-label="Fire meteor strike"><span class="hud-icon">✧</span><span>Meteor</span></button>
+  <button id="lampBtn" type="button" aria-pressed="true" aria-label="Helmet floodlights" title="Helmet floodlights [L]"><span class="hud-icon">☀</span><span class="lampTxt">Lights On</span></button>
   <button id="mobileRecord" type="button" aria-label="Start recording"><span class="hud-icon">●</span><span>Record</span></button>
  </div>
  </div><div class="hud-face hud-back" id="hudBack" inert aria-hidden="true">
   <div class="md-photo" role="img" aria-label="The Martian"></div>
-  <button id="mdBtn" type="button" aria-pressed="false"><span class="fi">✦</span><span>Matt Damon</span></button>
+  <button id="mdBtn" type="button" aria-pressed="false" aria-label="Matt Damon mode" title="Matt Damon mode [X]"><span class="fi">✦</span><span class="md-name">Matt Damon</span><span class="md-rocket" aria-hidden="true">🚀</span></button>
  </div></div></div>
 </div>
 <script>
@@ -258,6 +261,7 @@ apply();})();
 #fuel.low i{background:#ffb36a;box-shadow:0 0 8px #ff9a4a99}
 #fuel.deny{animation:fuelDeny .28s ease-out}
 @keyframes fuelDeny{0%,100%{opacity:.45}30%{opacity:1}}
+#lampBtn[aria-pressed=true]{border-color:rgba(190,235,255,.62)!important;color:#eaf8ff!important;background:rgba(60,110,150,.38)!important}#lampBtn[aria-pressed=false]{opacity:.6}
 </style>
 <script>
 /* Smooth HUD dragging. Why the old drag was clunky: it rewrote left/top (layout) on every event, and the panel's left/top/bottom are
@@ -586,29 +590,102 @@ new THREE.GLTFLoader().parse(buf.buffer,"",function(gltf){
   })();
 
   initPhysics(m);
-  /* Helmet lamps activate only on the night hemisphere. Spotlights cast onto
-     regolith; restrained additive cones make their beams visible and bloom. */
+  /* ================= HELMET FLOODLIGHTS =================
+     Two wide visor lamps + a soft fill light. Fade in just before the terminator, full power across the night
+     hemisphere, fade out in daylight. The HUD "Lights" button (or L) switches them on/off; when on they still
+     brighten automatically on the dark side. Beams are aimed along the head's facing but PROJECTED ONTO THE
+     GROUND and pitched down, so they always wash the regolith whatever the head/rig axes are doing. */
   (function(){
-    var head=m.getObjectByName('CC_Base_Head_11');if(!head)return;
-    var lamps=[],axis=new THREE.Vector3(0,1,0),up=new THREE.Vector3(0,1,0);
+    var head=null;   // looked up lazily: initPhysics() re-parents the astronaut out of `m`, so m.getObjectByName can't find the bone
+    var lamps=[],axisY=new THREE.Vector3(0,1,0),
+        p=new THREE.Vector3(),q=new THREE.Quaternion(),f=new THREE.Vector3(),g=new THREE.Vector3(),
+        right=new THREE.Vector3(),n=new THREE.Vector3(),aim=new THREE.Vector3(),negAim=new THREE.Vector3(),tmp=new THREE.Vector3();
+    var k=0,enabled=true,lift=0,ANGLE=.55,INTENSITY=1.7,gp=new THREE.Vector3(),hitK=0;
     for(var j=0;j<2;j++){
-      var L=new THREE.SpotLight(0xc9eaff,0,18,.34,.82,1.25);
-      L.castShadow=true;L.shadow.mapSize.set(COARSE?512:1024,COARSE?512:1024);
-      L.shadow.camera.near=.15;L.shadow.camera.far=20;L.shadow.bias=-.00035;L.shadow.normalBias=.025;L.shadow.radius=4;
-      scene.add(L);scene.add(L.target);
-      var B=new THREE.Mesh(new THREE.ConeGeometry(1,1,24,1,true),new THREE.MeshBasicMaterial({color:0xbfeaff,transparent:true,opacity:.075,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}));
-      B.renderOrder=2;scene.add(B);lamps.push({L:L,B:B,side:j?-.045:.045});
+      var L=new THREE.SpotLight(0xdcefff,0,34,ANGLE,.8,1.2);
+      L.castShadow=false;scene.add(L);scene.add(L.target);
+      var B=new THREE.Mesh(new THREE.ConeGeometry(1,1,28,1,true),
+        new THREE.ShaderMaterial({transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide,
+          uniforms:{uOp:{value:0},uCol:{value:new THREE.Color(0xbfeaff)}},
+          vertexShader:'varying float vF;varying vec3 vN;varying vec3 vV;void main(){vF=position.y+.5;vN=normalize(normalMatrix*normal);vec4 mv=modelViewMatrix*vec4(position,1.);vV=normalize(-mv.xyz);gl_Position=projectionMatrix*mv;}',
+          fragmentShader:'uniform float uOp;uniform vec3 uCol;varying float vF;varying vec3 vN;varying vec3 vV;void main(){float e=pow(abs(dot(normalize(vN),normalize(vV))),2.2);float a=uOp*e*pow(clamp(vF,0.,1.),1.6);gl_FragColor=vec4(uCol*a,a);}'}));
+      B.renderOrder=2;B.frustumCulled=false;B.visible=false;scene.add(B);
+      lamps.push({L:L,B:B,side:j?-.11:.11});
     }
-    var p=new THREE.Vector3(),q=new THREE.Quaternion(),f=new THREE.Vector3(),n=new THREE.Vector3(),aim=new THREE.Vector3();
-    window.__helmetLamps={update:function(){
-      if(!astro){lamps.forEach(function(x){x.L.intensity=0;x.B.visible=false;});return;}
-      head.getWorldPosition(p);head.getWorldQuaternion(q);f.set(0,0,1).applyQuaternion(q).normalize();
-      n.copy(Pc).sub(C).normalize();var night=THREE.MathUtils.smoothstep(-n.dot(SUN_DIR),.04,.34);
-      lamps.forEach(function(x){x.L.intensity=13.5*night;x.L.position.copy(p).addScaledVector(n,.055).addScaledVector(f,.06).addScaledVector(up,x.side);
-        aim.copy(x.L.position).addScaledVector(f,13.5);x.L.target.position.copy(aim);x.L.target.updateMatrixWorld();
-        x.B.visible=night>.015;if(x.B.visible){x.B.position.copy(x.L.position).addScaledVector(f,6.75);x.B.quaternion.setFromUnitVectors(axis,f);x.B.scale.set(Math.tan(.34)*13.5,13.5,Math.tan(.34)*13.5);x.B.material.opacity=.075*night;}
-      });
-    }};
+    var fill=new THREE.PointLight(0xcfe6ff,0,13,1.4);fill.castShadow=false;scene.add(fill);
+    var btn=document.getElementById('lampBtn');
+    function sync(){if(!btn)return;btn.setAttribute('aria-pressed',enabled?'true':'false');
+      var t=btn.querySelector('.lampTxt');if(t)t.textContent=enabled?'Lights On':'Lights Off';}
+    function setEnabled(v){enabled=!!v;sync();}
+    if(btn)btn.addEventListener('click',function(){setEnabled(!enabled);});
+    addEventListener('keydown',function(ev){
+      if((ev.key||'').toLowerCase()!=='l'||ev.ctrlKey||ev.metaKey||ev.altKey)return;
+      var t=ev.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
+      setEnabled(!enabled);
+    });
+    sync();
+    var api=window.__helmetLamps={
+      force:false,
+      update:function(dt){
+        dt=dt||.016;
+        if(!astro){lamps.forEach(function(x){x.L.intensity=0;x.B.visible=false;});fill.intensity=0;return;}
+        if(!head){head=astro.getObjectByName('CC_Base_Head_11');if(!head)return;}
+        head.getWorldPosition(p);head.getWorldQuaternion(q);
+        n.copy(Pc).sub(C).normalize();                       // local "up" (away from moon centre)
+        f.set(0,0,1).applyQuaternion(q);                     // where the head faces
+        g.copy(f).addScaledVector(n,-f.dot(n));              // ...flattened onto the ground plane
+        if(g.lengthSq()<.05){                                // looking straight up/down: use the body's facing instead
+          f.set(0,0,1).applyQuaternion(astro.quaternion);
+          g.copy(f).addScaledVector(n,-f.dot(n));
+          if(g.lengthSq()<.05){tmp.set(1,0,0);g.crossVectors(n,tmp);}
+        }
+        g.normalize();right.crossVectors(g,n).normalize();
+        // aim every beam at the ground point below-and-ahead of him, so they hit the surface at any altitude (standing, hopping or flying)
+        var alt=Math.max(0,Pc.distanceTo(C)-MR);
+        // beams follow the helmet's REAL facing (tiny downward bias so a level gaze still reaches the ground); they only light the
+        // surface where that ray actually lands, so looking at the sky or away from the moon lights nothing
+        aim.set(0,0,1).applyQuaternion(q).addScaledVector(n,-.30).normalize();   // .30 = slight downward bias; raise/lower to taste
+        tmp.copy(p).sub(C);var rb=tmp.dot(aim),rc=tmp.lengthSq()-MR*MR,rd=rb*rb-rc,hitT=-1;
+        if(rd>0){hitT=-rb-Math.sqrt(rd);}
+        var hit=hitT>0.05&&hitT<60;
+        if(hit)gp.copy(p).addScaledVector(aim,hitT);
+        hitK+=((hit?1:0)-hitK)*Math.min(1,dt*7);
+        var dist=hit?hitT:20;
+        var BL=hit?Math.min(48,hitT+1.5):30;
+
+        // night factor: ramps up before the terminator, full on the dark hemisphere
+        var t=enabled?(api.force?1:THREE.MathUtils.smoothstep(-n.dot(SUN_DIR),-.30,.30)):0;   // api.force=true: lights on everywhere (testing)
+        k+=(t-k)*Math.min(1,dt*(t>k?4.5:6));
+        if(Math.abs(t-k)<.002)k=t;
+
+        var lampPos=tmp;
+        lamps.forEach(function(x){
+          x.L.intensity=INTENSITY*k*(1+dist*.03);x.L.distance=Math.max(34,dist*2.4);
+          x.L.position.copy(p).addScaledVector(n,.12).addScaledVector(g,.16).addScaledVector(right,x.side);
+          x.L.target.position.copy(x.L.position).addScaledVector(aim,BL);
+          x.L.target.updateMatrixWorld();
+          x.B.visible=k>.01;
+          if(x.B.visible){
+            x.B.position.copy(x.L.position).addScaledVector(aim,BL*.5);
+            negAim.copy(aim).negate();
+            x.B.quaternion.setFromUnitVectors(axisY,negAim);   // cone tip (+Y) sits on the lamp, mouth opens toward the ground
+            x.B.scale.set(Math.tan(ANGLE)*BL,BL,Math.tan(ANGLE)*BL);
+            x.B.material.uniforms.uOp.value=.4*k;
+          }
+        });
+        // soft fill so the terrain around him visibly lights up, not just the beam hot-spots
+        if(hit)fill.position.copy(gp).addScaledVector(n,1.4);
+        fill.distance=13+alt*1.2;fill.intensity=.45*k*hitK*(1+alt*.04);
+
+        // lift bloom while lit, without fighting theme switches
+        var base=bloom.strength-lift;
+        lift=.2*k;
+        bloom.strength=base+lift;
+      },
+      setEnabled:setEnabled,
+      get enabled(){return enabled;},
+      get intensity(){return k;}
+    };
   })();
   // Load the supplied Mixamo landing motion and retarget its rotations onto the astronaut's CC_Base rig.
   try{
@@ -1238,13 +1315,13 @@ var HERO_BURST=(function(){
 /* ================= LASER STRIKE EVENT =================
    Fast directional energy beam (weapon discharge) that preserves the original
    impact, shockwave/smoke (via FX), particle burst, temporary crater and rubble. */
-/* ---- Zack.cx video player: one automatic start on the first completed meteor strike ---- */
-var meteorVideoStarted=false;
-function startMeteorVideoOnce(){
- if(meteorVideoStarted)return;
+/* ---- Zack.cx video player: start once when Matt Damon mode is activated ---- */
+var mattVideoStarted=false;
+function startMattDamonVideoOnce(){
+ if(mattVideoStarted)return;
  var v=document.getElementById('v'),msg=document.getElementById('vMsg');
  if(!v)return;
- meteorVideoStarted=true;
+ mattVideoStarted=true;
  v.volume=0.22;
  var p=v.play();
  if(p&&p.catch)p.catch(function(){if(msg)msg.textContent='tap to play';});
@@ -1327,7 +1404,6 @@ var METEOR=(function(){
  }
  function impact(m){
   var point=m.target.clone(),normal=point.clone().sub(C).normalize(),speed=m.speed,power=m.power,size=m.size;
-  startMeteorVideoOnce();
   if(FX_ON)try{FX.impact(3.4+speed*.08,2.6+power*3,normal,.7+size*.75);}catch(e){console.warn('Laser impact FX:',e);}
   try{AUDIO.impact();}catch(_e){}
   try{makeCrater(point,normal,size);}catch(e){}
@@ -1679,6 +1755,7 @@ function mdSet(on){
  if(on===MD.on)return;
  if(on){
   if(!astro||A.mode==='rec')return;
+  startMattDamonVideoOnce();
   try{AUDIO.unlock();}catch(_e){}
   if(A.held)release();
   if(A.mode==='stand')launch();
@@ -2369,6 +2446,7 @@ function stepAll(dt){
 try{METEOR.step(dt);}catch(e){console.warn('Meteor update failed:',e);}
 try{HERO_BURST.step(dt);}catch(e){console.warn('Hero burst update failed:',e);}
 if(!astro)return;
+ try{if(window.__helmetLamps)window.__helmetLamps.update(dt);}catch(e){console.warn('Helmet floodlights disabled:',e);}
  hopStep(dt);
  if(MD.on&&A.mode!=='fly')mdSet(false);
  if(A.mode==='stand'){A.lw=0;A.blend=Math.max(0,A.blend-dt*3);Pc.copy(Y).applyQuaternion(astro.quaternion).add(astro.position);}
