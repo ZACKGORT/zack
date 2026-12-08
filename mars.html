@@ -155,7 +155,7 @@ apply();})();
 </script>
 <div id="edgePads" aria-hidden="true"><i class="ep" data-x="0" data-y="1"></i><i class="ep" data-x="0" data-y="-1"></i><i class="ep" data-x="-1" data-y="0"></i><i class="ep" data-x="1" data-y="0"></i><i class="ep" data-x="-1" data-y="1"></i><i class="ep" data-x="1" data-y="1"></i><i class="ep" data-x="-1" data-y="-1"></i><i class="ep" data-x="1" data-y="-1"></i></div>
 <div id="flightStick" aria-hidden="true"><i class="ring ring-outer"></i><i class="ring ring-middle"></i><i class="ring ring-inner"></i></div>
-<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space or Launch / Land toggles flight · right-click on the ground to launch · steer in space with the concentric inertial stick or WASD / arrows / TFGH · Q E / R Y rotate left / right · C toggles outer orbit · M meteor · X Matt Damon · Enter record</div>
+<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space tap: bunny hop · Space hold: boost until fuel runs out · Launch / Land button · right-click on ground: quick tap bunny hop · hold to launch · steer in space with the concentric inertial stick · W / T boost forward · S / G back · A / F and D / H fine diagonals · Q / R upper-right booster yaw left · E / Y upper-left booster yaw right · arrows drive · C toggles outer orbit · M meteor · X Matt Damon · Enter record</div>
 <style>
 #flightStick{position:fixed;z-index:24;left:20px;bottom:calc(22px + env(safe-area-inset-bottom,0px));width:156px;height:112px;border:1px solid #9ddcff55;border-radius:50%;background:radial-gradient(ellipse at center,#16304a55 0%,#07101d66 72%,#02060c88 100%);box-shadow:inset 0 0 22px #7acfff18,0 8px 28px #0008;display:none;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 #flightStick.active{display:block}#flightStick:before,#flightStick:after{content:"";position:absolute;pointer-events:none;background:#9ddcff20}
@@ -796,10 +796,10 @@ var FX=(function(){
    ['CC_Base_L_Foot_0',P(fl,-.045,-.05,0),D(-.95,-.1,0),'boot'],
    ['CC_Base_R_Foot_3',P(fr,-.045,-.05,0),D(-.95,-.1,0),'boot'],
    // Four tiny, invisible reaction jets at the backpack corners for precise translation
-   ['CC_Base_Spine02_17',P(sp2,.085,-(backD/H)*1.04,-.075),D(.12,-.25,-.92),'micro'],
-   ['CC_Base_Spine02_17',P(sp2,.085,-(backD/H)*1.04,.075),D(.12,-.25,.92),'micro'],
-   ['CC_Base_Spine02_17',P(sp2,-.085,-(backD/H)*1.04,-.075),D(-.12,-.25,-.92),'micro'],
-   ['CC_Base_Spine02_17',P(sp2,-.085,-(backD/H)*1.04,.075),D(-.12,-.25,.92),'micro']];
+   ['CC_Base_Spine02_17',P(sp2,.085,-(backD/H)*1.04,-.075),D(.12,-.25,-.92),'micro','topLeft'],
+   ['CC_Base_Spine02_17',P(sp2,.085,-(backD/H)*1.04,.075),D(.12,-.25,.92),'micro','topRight'],
+   ['CC_Base_Spine02_17',P(sp2,-.085,-(backD/H)*1.04,-.075),D(-.12,-.25,-.92),'micro','bottomLeft'],
+   ['CC_Base_Spine02_17',P(sp2,-.085,-(backD/H)*1.04,.075),D(-.12,-.25,.92),'micro','bottomRight']];
   var bm=new THREE.Vector3(),bs=new THREE.Vector3(),bq=new THREE.Quaternion();
   defs.forEach(function(d){
    var bone=astro.getObjectByName(d[0]);if(!bone)return;
@@ -812,7 +812,7 @@ var FX=(function(){
    mesh.scale.set(1/(bs.x||1),1/(bs.y||1),1/(bs.z||1));
    if(d[3]==='micro')mesh.scale.multiplyScalar(.52);
    mesh.visible=false;bone.add(mesh);
-   ths.push({mesh:mesh,mat:mat,kind:d[3],p:new THREE.Vector3(),d:new THREE.Vector3(),cmd:0,acc:Math.random(),on:0,ea:0,ga:0});
+   ths.push({mesh:mesh,mat:mat,kind:d[3],corner:d[4]||'',p:new THREE.Vector3(),d:new THREE.Vector3(),cmd:0,acc:Math.random(),on:0,ea:0,ga:0});
   });
   /* Palm boosters. Mounted in each hand bone's OWN frame so the jet always leaves along the palm normal, whatever the arm is doing.
      Bind pose is a T-pose, palms down, thumbs forward: the palm normal is +X in the left hand bone and -X in the right.
@@ -872,13 +872,25 @@ var FX=(function(){
   var tl=tau.length(),brake=desc?sst(0,1,(1.35-tti)/0.9)*Math.min(1,Math.max(.3,-vn/2.5)):0;
   var bootAvg=0,handAvg=0,nb=0,palmE=palmEnv();solo.ok=false;
   /* Q/E/R/Y roll command: light up whichever nozzles would actually produce that roll torque (same torque the physics applies) */
-  var rkey=(flightKeys.q||flightKeys.r?1:0)-(flightKeys.e||flightKeys.y?1:0),rollOn=free&&!landReq&&rkey!==0;
+  var rkey=0,rollOn=false;   /* Q/E/R/Y are fine diagonals now, no roll command */
   if(rollOn){rollAx.setFromMatrixColumn(camera.matrixWorld,2).normalize().multiplyScalar(rkey);if(Math.random()<dt*7){try{AUDIO.thruster(.5);}catch(_e){}}}
   for(i=0;i<ths.length;i++){
    var th=ths[i];th.mesh.matrixWorld.decompose(f1,fq2,f2);th.p.copy(f1);th.d.copy(YV).applyQuaternion(fq2);
    rq.copy(th.p).sub(Pc);tq.crossVectors(rq,f3.copy(th.d).negate());var tql=tq.length();
    var cosA=tl>1e-4&&tql>1e-5?tau.dot(tq)/(tl*tql):0;
    var want=auth*Math.pow(Math.max(0,cosA),3)*Math.min(1,tl/1.3);
+   // Q/R burn only the upper-right micro-nozzle and yaw the suit left.
+   // E/Y burn only the upper-left micro-nozzle and yaw the suit right.
+   if(free&&th.kind==='micro'){
+    var yawLeft=!!(flightKeys.q||flightKeys.r),yawRight=!!(flightKeys.e||flightKeys.y);
+    var selected=(yawLeft&&th.corner==='topRight')||(yawRight&&th.corner==='topLeft');
+    if(selected){
+     want=1;
+     upN.copy(YV).applyQuaternion(Q);
+     W.addScaledVector(upN,(yawLeft?1:-1)*2.8*dt);
+     spinHold=.3;
+    }
+   }
    if(free&&flightInput.active){
     if(th.kind==='boot'){var liftCmd=Math.max(0,flightInput.y);want=Math.max(want,liftCmd*.92);}
     else if(th.kind==='hand'){want=Math.max(want,Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.52);}
@@ -1458,7 +1470,7 @@ var mobileMeteor=document.getElementById('mobileMeteor');
 /* Inertial spacewalk stick: input applies acceleration; releasing it leaves the astronaut drifting. */
 var flightStick=document.getElementById('flightStick'),stickPointer=-1,stickDX=0,stickDY=0;
 var flightKeys=Object.create(null),flightKeyX=0,flightKeyY=0,padDX=0,padDY=0;
-function refreshFlightInput(){var kx=flightKeyX,ky=flightKeyY,x=stickDX+kx+(padDX||0),y=stickDY+ky+(padDY||0),len=Math.hypot(x,y);if(len>1){x/=len;y/=len;}flightInput.x=x;flightInput.y=y;flightInput.active=len>.075;}
+function refreshFlightInput(){var kx=flightKeyX,ky=flightKeyY,x=stickDX+kx+(padDX||0),y=stickDY+ky+(padDY||0),len=Math.hypot(x,y);if(len>1){x/=len;y/=len;}flightInput.x=x;flightInput.y=y;flightInput.active=len>.075;flightInput.fine=!!flightKeyFine&&Math.abs(stickDX)+Math.abs(stickDY)+Math.abs(padDX||0)+Math.abs(padDY||0)<.01;}
 function setFlightStick(e){var r=flightStick.getBoundingClientRect(),dx=(e.clientX-(r.left+r.width/2))/(r.width*.43),dy=(r.top+r.height/2-e.clientY)/(r.height*.43);var len=Math.hypot(dx,dy);if(len>1){dx/=len;dy/=len;}stickDX=dx;stickDY=dy;flightStick.style.setProperty('--jdx',(dx*22)+'px');flightStick.style.setProperty('--jdy',(-dy*22)+'px');flightStick.style.setProperty('--jx',(1+Math.abs(dx)*.16).toFixed(3));flightStick.style.setProperty('--jy',(1+Math.abs(dy)*.16).toFixed(3));flightStick.classList.toggle('active',len>.06);refreshFlightInput();}
 function resetFlightStick(){stickPointer=-1;stickDX=stickDY=0;flightStick.classList.remove('active');flightStick.style.setProperty('--jdx','0px');flightStick.style.setProperty('--jdy','0px');flightStick.style.setProperty('--jx','1');flightStick.style.setProperty('--jy','1');refreshFlightInput();}
 flightStick.addEventListener('pointerdown',function(e){if(A.mode!=='fly'||A.held)return;e.preventDefault();e.stopPropagation();stickPointer=e.pointerId;flightStick.setPointerCapture(e.pointerId);setFlightStick(e);});
@@ -1468,9 +1480,20 @@ flightStick.addEventListener('pointercancel',resetFlightStick);
 var flightStickOn=null;
 function syncFlightStick(){var on=!!(astro&&A.mode==='fly'&&!A.held&&!landReq);if(on!==flightStickOn){flightStickOn=on;flightStick.style.opacity=on?'1':'.34';flightStick.style.pointerEvents=on?'auto':'none';}if(!on&&stickPointer!==-1)resetFlightStick();}
 
+var groundRightPress={timer:0,pointer:-1,launched:false};
+function clearGroundRightPress(){if(groundRightPress.timer)clearTimeout(groundRightPress.timer);groundRightPress.timer=0;groundRightPress.pointer=-1;groundRightPress.launched=false;}
 el.addEventListener('pointerdown',function(e){
  if(e.button===2){e.preventDefault();e.stopImmediatePropagation();
-  if(astro&&A.mode==='stand'){toggleFlight();return;}   /* standing on the ground: right-click = Launch (same as the button / Space) */
+  if(astro&&A.mode==='stand'){
+   /* Ground right-click: release quickly for a bunny hop; hold for a full launch. */
+   clearGroundRightPress();groundRightPress.pointer=e.pointerId;groundRightPress.launched=false;
+   try{el.setPointerCapture(e.pointerId);}catch(_e){}
+   groundRightPress.timer=setTimeout(function(){
+    if(groundRightPress.pointer!==e.pointerId||!astro||A.mode!=='stand')return;
+    groundRightPress.timer=0;groundRightPress.launched=true;launch();syncFlightBtn();
+   },420);
+   return;
+  }
   hopPress();return;}                                    /* in flight: unchanged thruster nudge / hold-boost */
  if(!astro)return;setRay(e);
  if(hit()){A.held=true;resetFlightStick();landReq=false;PALM.t=Math.min(PALM.t,.15);A.st=0;controls.enabled=false;el.setPointerCapture(e.pointerId);el.style.cursor='grabbing';
@@ -1479,6 +1502,13 @@ el.addEventListener('pointerdown',function(e){
    limbs.forEach(function(l){l.init=false;});}
   A.rest=0;}
 });
+el.addEventListener('pointerup',function(e){
+ if(e.button!==2||groundRightPress.pointer!==e.pointerId)return;
+ var wasLong=groundRightPress.launched;clearGroundRightPress();
+ if(!wasLong&&astro&&A.mode==='stand'){hopPress();hopRelease();syncFlightBtn();}
+ e.preventDefault();e.stopImmediatePropagation();
+});
+el.addEventListener('pointercancel',function(e){if(groundRightPress.pointer===e.pointerId)clearGroundRightPress();});
 el.addEventListener('pointermove',function(e){
  if(!astro)return;setRay(e);
  if(A.held){if(ray.ray.intersectPlane(plane,hp)){tp.copy(hp).add(offv);tmp.copy(tp).sub(C);var d=tmp.length();
@@ -1604,7 +1634,7 @@ function mdStep(dt){
    Energy is the thin line in the HUD. It drains while thrusting, waits a beat, then recharges (faster on the ground),
    and once spent it stays locked until a little has come back so the cadence is a breath, not a stutter. */
 var HOP={fuel:1,down:false,held:0,boostT:0,cool:0,env:0,pulse:0,cmd:0,idle:9,lock:false,shown:-1,cls:''};
-var HOP_CFG={tapCost:.1,vHop:1.9,vNudge:1.0,delay:.2,accel:2.8,vcap:3.4,drain:.4,maxHold:1.25,recharge:.24,rechargeGround:.6,rechargeWait:.45,unlock:.28,cool:.3};
+var HOP_CFG={tapCost:.1,vHop:1.9,vNudge:1.0,delay:.2,accel:2.8,vcap:3.4,drain:.4,maxHold:4,recharge:.24,rechargeGround:.6,rechargeWait:.45,unlock:.28,cool:.3};
 var hopN=new THREE.Vector3(),fuelEl=document.getElementById('fuel'),fuelFill=fuelEl?fuelEl.firstElementChild:null;
 function hopCan(){return !!astro&&!A.held&&A.mode!=='rec'&&!(A.mode==='fly'&&landReq);}
 function hopPress(){
@@ -1627,7 +1657,7 @@ function hopPress(){
 function hopRelease(){HOP.down=false;}
 addEventListener('pointerup',function(e){if(e.button===2)hopRelease();},true);
 addEventListener('pointercancel',hopRelease,true);
-addEventListener('blur',hopRelease);
+addEventListener('blur',function(){hopRelease();clearGroundRightPress();});
 function hopStep(dt){
  var H=HOP,K=HOP_CFG;
  H.cool=Math.max(0,H.cool-dt);H.pulse*=Math.exp(-dt*5.5);
@@ -2227,11 +2257,23 @@ function applySettle(dt){
   A.st=Math.max(0,A.st-dt/SETTLE_T);var f=A.st*A.st*(3-2*A.st);if(f<=0)return;
   for(var i=0;i<poseBones.length;i++){var p=poseBones[i];if(!p.s)continue;sq.copy(p.b.quaternion);p.b.quaternion.copy(p.s).slerp(sq,1-f);}
 }
-// Flight keyboard: WASD, arrows, and TFGH are equivalent directional sets; Q/E and R/Y are equivalent roll pairs (left / right).
+// Flight keyboard: W/T forward, S/G back; A/F and D/H retain fine diagonal nudges.
+// Q/R and E/Y are reserved for the backpack's upper-corner yaw boosters.
 addEventListener('keydown',function(e){var k=(e.key||'').toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','t','f','g','h','q','e','r','y'].indexOf(k)<0)return;var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;flightKeys[k]=true;updateFlightKeys();if(A.mode==='fly')e.preventDefault();});
 addEventListener('keyup',function(e){var k=(e.key||'').toLowerCase();if(flightKeys[k]){delete flightKeys[k];updateFlightKeys();}});
 addEventListener('blur',function(){flightKeys=Object.create(null);updateFlightKeys();});
-function updateFlightKeys(){flightKeyX=(flightKeys.a||flightKeys.arrowleft||flightKeys.f?-1:0)+(flightKeys.d||flightKeys.arrowright||flightKeys.h?1:0);flightKeyY=(flightKeys.w||flightKeys.arrowup||flightKeys.t?1:0)+(flightKeys.s||flightKeys.arrowdown||flightKeys.g?-1:0);flightKeyX=Math.max(-1,Math.min(1,flightKeyX));flightKeyY=Math.max(-1,Math.min(1,flightKeyY));refreshFlightInput();}
+var flightKeyFine=false,FINE_K=0.42;
+/* W / T / Up = forward boost; S / G / Down = reverse; arrows = full lateral / vertical drive.
+   A / F and D / H remain gentle diagonal nudges. Q / R fire the upper-right pack corner to yaw left;
+   E / Y fire the upper-left pack corner to yaw right. */
+function updateFlightKeys(){
+ var K=flightKeys,fx=(K.arrowright?1:0)-(K.arrowleft?1:0),fy=(K.w||K.t||K.arrowup?1:0)-(K.s||K.g||K.arrowdown?1:0);
+ var dx=(K.d||K.h?1:0)-(K.a||K.f?1:0),dy=(K.a||K.f||K.d||K.h?-1:0);
+ // Preserve the four gentle corner nudges without allowing the rotation keys to leak into translation.
+ flightKeyFine=!fx&&!fy&&(dx!==0||dy!==0);
+ flightKeyX=Math.max(-1,Math.min(1,fx+dx*FINE_K));flightKeyY=Math.max(-1,Math.min(1,fy+dy*FINE_K));
+ refreshFlightInput();
+}
 
 function stepAll(dt){
  if(astro)fpUndo();
@@ -2249,12 +2291,12 @@ if(!astro)return;
  else if(A.mode==='fly'){if(BURN.t>0&&!A.held){var _bn=tmp2.copy(Pc).sub(C).normalize();V.addScaledVector(_bn,BURN.a*dt);BURN.t-=dt;}
   if(!A.held&&flightInput.active){camera.updateMatrixWorld(true);flightRight.setFromMatrixColumn(camera.matrixWorld,0).normalize();flightUp.setFromMatrixColumn(camera.matrixWorld,1).normalize();flightDrive.copy(flightRight).multiplyScalar(flightInput.x).addScaledVector(flightUp,flightInput.y).normalize();
    // Feet provide the strongest lift, palms provide secondary authority, and pack jets add fine lateral control.
-   var lift=Math.max(0,flightInput.y),side=Math.abs(flightInput.x);V.addScaledVector(flightDrive,dt*(2.0+lift*5.8+side*2.2));
+   var lift=Math.max(0,flightInput.y),side=Math.abs(flightInput.x);V.addScaledVector(flightDrive,dt*(flightInput.fine?.4:1)*(2.0+lift*5.8+side*2.2));   /* fine diagonals = 40% thrust */
    /* diagonals (A+W, D+W, F+T, H+T): the nozzles also torque him. Up+left rolls him counter-clockwise on screen, up+right clockwise. */
    var diag=Math.min(Math.abs(flightInput.x),Math.max(0,flightInput.y));
-   if(!landReq&&diag>.05){flightBack.setFromMatrixColumn(camera.matrixWorld,2).normalize();W.addScaledVector(flightBack,(flightInput.x<0?1:-1)*Math.min(1,diag*1.45)*4.2*dt);spinHold=.3;}}
+   if(!landReq&&!flightInput.fine&&diag>.05){flightBack.setFromMatrixColumn(camera.matrixWorld,2).normalize();W.addScaledVector(flightBack,(flightInput.x<0?1:-1)*Math.min(1,diag*1.45)*4.2*dt);spinHold=.3;}}
   /* Q / R roll him counter-clockwise on screen, E / Y clockwise (same torque the up+left / up+right diagonals use) */
-  var rotK=(flightKeys.q||flightKeys.r?1:0)-(flightKeys.e||flightKeys.y?1:0);
+  var rotK=0;   /* roll keys retired (see updateFlightKeys) */
   if(rotK&&!A.held&&!landReq){camera.updateMatrixWorld(true);flightBack.setFromMatrixColumn(camera.matrixWorld,2).normalize();W.addScaledVector(flightBack,rotK*4.2*dt);spinHold=.3;}
   if(MD.on)mdStep(dt);
   spinHold=Math.max(0,spinHold-dt);
@@ -2513,6 +2555,8 @@ var RECORD=(function(){
   function end(e){if(e.pointerId===id)id=-1;}
   el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);
  })();
+ var spaceGroundPress={timer:0,down:false,boosted:false};
+ function clearSpaceGroundPress(){if(spaceGroundPress.timer)clearTimeout(spaceGroundPress.timer);spaceGroundPress.timer=0;spaceGroundPress.down=false;spaceGroundPress.boosted=false;hopRelease();}
  addEventListener('keydown',function(e){
   var key=(e.key||'').toLowerCase();
   var isSpace = e.code==='Space' || key===' ' || key==='spacebar';
@@ -2521,10 +2565,30 @@ var RECORD=(function(){
   var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
   e.preventDefault(); // blocks page scroll on Space
   if(isSpace){
-   var ae=document.activeElement;if(ae&&ae.tagName==='BUTTON')ae.blur();   // a focused HUD button must not also "click" on Space keyup
-   toggleFlight();                                                          // Space = Launch / Land
-  }else METEOR.launch();                                                    // M = meteor
+   var ae=document.activeElement;if(ae&&ae.tagName==='BUTTON')ae.blur();
+   if(!astro)return;
+   if(A.mode==='stand'){
+    /* Ground Space: a quick tap is the same small bunny hop as right-click; holding starts the hop-thruster burn. */
+    clearSpaceGroundPress();spaceGroundPress.down=true;
+    spaceGroundPress.timer=setTimeout(function(){
+     spaceGroundPress.timer=0;
+     if(!spaceGroundPress.down||!astro||A.mode!=='stand')return;
+     spaceGroundPress.boosted=true;hopPress();syncFlightBtn();
+    },420);
+   }else toggleFlight(); // In flight, Space retains its existing Land behavior.
+  }else METEOR.launch(); // M = meteor
  });
+ addEventListener('keyup',function(e){
+  if(!(e.code==='Space'||e.key===' '||String(e.key||'').toLowerCase()==='spacebar'))return;
+  if(!spaceGroundPress.down)return;
+  e.preventDefault();
+  var didBoost=spaceGroundPress.boosted;
+  if(spaceGroundPress.timer)clearTimeout(spaceGroundPress.timer);
+  spaceGroundPress.timer=0;spaceGroundPress.down=false;spaceGroundPress.boosted=false;
+  if(!didBoost&&astro&&A.mode==='stand'){hopPress();hopRelease();syncFlightBtn();}
+  else hopRelease();
+ });
+ addEventListener('blur',clearSpaceGroundPress);
 // Suspend the entire scene while its tab is backgrounded. Audio/video are paused too;
 // on return, reset the clock origin so no hidden-tab time is simulated as a giant frame.
 var sceneIdle=document.hidden===true;
