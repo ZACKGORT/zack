@@ -450,7 +450,10 @@ var A={mode:'stand',blend:0,rest:0,t:0,hs:0,e:0,held:false,react:0,lw:0,ct:0,wd:
    poseBones: every bone the clip drives, with its sampler, so any of them can be posed at any clip time
    A.lw     : 0..1 how far the whole body has been pulled onto the clip pose;  A.ct : the clip time it is posed at */
 var touchT=0.27,LEAD=0.55,PREP_RATE=6,PRED_H=1/120,PRED_MAX=6,SEAM_T=0.2,LP={tti:Infinity,nx:0,ny:1,nz:0,k:-1,skip:0},poseBones=[],seamOn=false,sq=new THREE.Quaternion(),sq2=new THREE.Quaternion();
-var MD={on:false,r0:0},MDC={thrust:1.0,torque:3.2};
+var MD={on:false,r0:0,fD:new THREE.Vector3(1,0,0),eD:new THREE.Vector3(-1,0,0)},MDC={thrust:1.0,torque:1.8,turn:1.1,spinDamp:.35};
+/* Leader-arm suit limits (rad): the wrist's flexion/extension range in a pressurised glove, the elbow flexion the leading arm settles at,
+   and how far inside the shoulder's hard stop the leading arm is aimed (so it never rests pressed against the bearing). */
+var SOLO_WRIST=1.0,SOLO_ELB=.42,SOLO_SH=.9;
 var DEBUG=/debug/.test(location.search+location.hash),dbgEl=null;
 var aP=new THREE.Vector3(),aW=new THREE.Vector3(),sa=new THREE.Vector3(),sw=new THREE.Vector3();
 var tmp=new THREE.Vector3(),tmp2=new THREE.Vector3(),rv=new THREE.Vector3(),nl=new THREE.Vector3(),vt=new THREE.Vector3(),vg=new THREE.Vector3(),v0=new THREE.Vector3(),w0=new THREE.Vector3();
@@ -764,7 +767,7 @@ var FX=(function(){
    if(th.kind==='hand'){var eff=sst(.18,.62,-th.d.dot(rad));
     want=Math.max(Math.max(desc?auth*(0.18+0.82*Math.pow(Math.max(0,cosA),2))*Math.min(1,tl/0.9):0,palmE)*eff,free&&flightInput.active?Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.52:0);}
    if(rollOn){var tql2=tq.length();if(tql2>1e-5){var c2=rollAx.dot(tq)/(tql2*rollAx.length());want=Math.max(want,Math.pow(Math.max(0,c2),2)*((th.kind==='boot'||th.kind==='hand')?.55:1));}}
-   if(solo.on){var isSolo=th.kind==='hand'&&th.sgn===-1;want=isSolo?1:0;}
+   if(solo.on){var isSolo=th.kind==='hand'&&th.sgn===-1;want=isSolo?(.3+.7*sst(.35,.9,th.d.dot(MD.eD))):0;}   // burns continuously, strongest while the arm has the palm aimed back along the lead
    th.cmd+=(want-th.cmd)*Math.min(1,dt*18);
    if(solo.on&&th.kind==='hand'&&th.sgn===-1){solo.p.copy(th.p);solo.d.copy(th.d);solo.cmd=th.cmd;solo.ok=true;}if(!free&&A.mode!=='fly')th.cmd*=Math.exp(-dt*14);
    if(th.kind==='hand'){   // deploy out of the palm while needed, retract (slower) once the burn is over
@@ -1458,6 +1461,10 @@ function mdStep(dt){
  if(st<.05){mdT.crossVectors(mdN,Y);if(mdT.lengthSq()<.04)mdT.crossVectors(mdN,tmp.set(1,0,0));mdT.normalize();}else mdT.divideScalar(st);
  var cap=r<MD.r0-1?2.8:1.8,ar=Math.max(-cap,Math.min(cap,-1.3*(r-MD.r0)-1.6*vr)),vc=Math.sqrt(MU/MD.r0),at=Math.max(-.9,Math.min(.9,1.2*(vc-st)));
  V.addScaledVector(mdN,ar*dt).addScaledVector(mdT,at*dt);
+ // lead direction: prograde, tilted up / down to hold the orbit's radius. The arm reaches this way and the palm faces the opposite way.
+ var tilt=Math.max(-.7,Math.min(.7,.45*(MD.r0-r)-.5*vr));MD.fD.copy(mdT).addScaledVector(mdN,tilt).normalize();MD.eD.copy(MD.fD).negate();
+ // the body trails the leading arm: a gentle torque turns the chest toward the lead, and spin is bled off, so he is towed rather than tumbling wildly
+ var sw=A.sj||0;if(sw>.02&&astro){abF.copy(BODY_F).applyQuaternion(astro.quaternion);mdQ.crossVectors(abF,MD.fD);W.addScaledVector(mdQ,MDC.turn*sw*dt);W.multiplyScalar(Math.exp(-MDC.spinDamp*sw*dt));}
 }
 /* ================= THRUSTER HOP =================
    Right-click is a soft, low-power thruster nudge, not a rocket:
@@ -1696,6 +1703,20 @@ function armDir(out,th,ph){return out.copy(abU).multiplyScalar(-Math.cos(th)).ad
    local +Z is the elbow's flexion direction for both arms, local -Z the knee's for both legs, across the whole idle animation).
    Elbow (bs=+1): forearm folds forward / up toward the shoulder. Knee (bs=-1): shin swings behind. Deterministic: no sign is ever chosen from
    a near-zero dot product. Outputs: abC = flexion direction (unit, perpendicular to ud), abH = hinge axis. */
+/* Chest frame. The shoulders are carried by the CHEST, which the waist / spine joints can twist and bend away from the root node's orientation
+   by a lot (up to ~35 deg). Every arm limit has to be measured in the chest's frame, otherwise one arm's 'outboard' side swings round onto the
+   chest while the other's swings away: that is the single-arm cross-over. right = shoulder to shoulder, up = pelvis to shoulder-midpoint,
+   forward = up x right (the same handedness as BODY_F). Writes abU / abF / abR; falls back to the root's frame if the bones are missing. */
+var bfB=null,bfL=new THREE.Vector3(),bfR=new THREE.Vector3(),bfP=new THREE.Vector3();
+function bodyFrame(){
+ if(!bfB)bfB={l:astro.getObjectByName('CC_Base_L_Upperarm_9'),r:astro.getObjectByName('CC_Base_R_Upperarm_15'),p:astro.getObjectByName('CC_Base_Pelvis_6')};
+ if(bfB.l&&bfB.r&&bfB.p){
+  bfB.l.getWorldPosition(bfL);bfB.r.getWorldPosition(bfR);bfB.p.getWorldPosition(bfP);
+  abR.copy(bfR).sub(bfL);
+  if(abR.lengthSq()>1e-10){abR.normalize();
+   abU.copy(bfL).add(bfR).multiplyScalar(.5).sub(bfP);abU.addScaledVector(abR,-abU.dot(abR));
+   if(abU.lengthSq()>1e-10){abU.normalize();abF.crossVectors(abU,abR).normalize();abR.crossVectors(abF,abU).normalize();return;}}}
+ abU.copy(Y).applyQuaternion(astro.quaternion);abF.copy(BODY_F).applyQuaternion(astro.quaternion);abR.crossVectors(abF,abU).normalize();}
 var hfQ=new THREE.Quaternion();
 function hingeFrame(ud,bs,bone){bone.getWorldQuaternion(hfQ);abC.set(0,0,bs).applyQuaternion(hfQ);abC.addScaledVector(ud,-abC.dot(ud));if(abC.lengthSq()<1e-10)abC.set(0,0,bs).applyQuaternion(hfQ);abC.normalize();abH.crossVectors(ud,abC).normalize();}
 var thD=[new THREE.Vector3(0,-1,0),new THREE.Vector3(0,-1,0)];   // current thigh directions (left, right), for the knee hinge
@@ -1704,18 +1725,21 @@ var thD=[new THREE.Vector3(0,-1,0),new THREE.Vector3(0,-1,0)];   // current thig
    AG caches the real segment lengths and shoulder half-width from the rig; wristLat() is the wrist's lateral offset (outward = +) from the
    body midline for a given upper-arm direction ud and forearm flexion p. WRIST_IN is the smallest allowed offset as a fraction of the half-width,
    HAND_REACH how much of the hand counts as 'wrist' (palm centre sits past the wrist bone). */
-var AG={ok:false,w:.2,uL:.3,fL:.3},WRIST_IN=.8,HAND_REACH=1.3,mcP1=new THREE.Vector3(),mcP2=new THREE.Vector3(),mcP3=new THREE.Vector3(),mcP4=new THREE.Vector3();
+var AG={ok:false,w:.2,uL:.3,fL:.3,tw:0},CHEST_K=.85,WRIST_IN=.9,WRIST_SOLO_IN=.25,HAND_REACH=1.3,mcP1=new THREE.Vector3(),mcP2=new THREE.Vector3(),mcP3=new THREE.Vector3(),mcP4=new THREE.Vector3();
 function armGeoInit(){
  var a=astro.getObjectByName('CC_Base_L_Upperarm_9'),b=astro.getObjectByName('CC_Base_L_Forearm_8'),c=astro.getObjectByName('CC_Base_L_Hand_7'),r=astro.getObjectByName('CC_Base_R_Upperarm_15');
  if(!a||!b||!c||!r)return;
  a.getWorldPosition(mcP1);b.getWorldPosition(mcP2);c.getWorldPosition(mcP3);r.getWorldPosition(mcP4);
+ if(TORSO&&TORSO.prof&&TORSO.prof.length){var tws=0;TORSO.prof.forEach(function(q){tws+=q.a;});AG.tw=tws/TORSO.prof.length;}
  AG.uL=mcP1.distanceTo(mcP2);AG.fL=mcP2.distanceTo(mcP3)*HAND_REACH;AG.w=Math.max(.05,mcP1.distanceTo(mcP4)/2);AG.ok=AG.uL>1e-3&&AG.fL>1e-3;}
+function wristInFor(sd){return WRIST_IN+(sd===1?WRIST_SOLO_IN*(A.sj||0):0);}   // the leading arm keeps its hand clear of the torso's full width
+function minLatFor(sd){return Math.max(AG.w*wristInFor(sd),AG.tw*CHEST_K);}   // hand must clear the shoulder line AND the suit's chest width
 function wristLat(udO,pc,udD,cD){   // udO = ud.O, cD = abC.O; body-plane lateral offset of the wrist from the midline
  return AG.w+AG.uL*udO+AG.fL*(Math.cos(pc)*udO+Math.sin(pc)*cD);}
-var lPre=new THREE.Vector3(),ENTRY_T=.5;   // ENTRY_T: how long the ragdoll takes to take over from the animated pose it was pulled out of
+var soloD=new THREE.Vector3(0,-1,0),SOLO_PH=.3,abS=new THREE.Vector3(),lPre=new THREE.Vector3(),ENTRY_T=.5;   // ENTRY_T: how long the ragdoll takes to take over from the animated pose it was pulled out of
 function limbsStep(dt){
  astro.updateMatrixWorld(true);var T=clock.elapsedTime,i,l,c;
- abU.copy(Y).applyQuaternion(astro.quaternion);abF.copy(BODY_F).applyQuaternion(astro.quaternion);abR.crossVectors(abF,abU).normalize();
+ bodyFrame();
  for(i=0;i<limbs.length;i++){l=limbs[i];if(!l.init){l.b.getWorldQuaternion(lB);l.d.set(0,1,0).applyQuaternion(lB);l.v.set(0,0,0);l.init=true;if(!l.ent)l.ent=new THREE.Quaternion();l.ent.copy(l.b.quaternion);l.eW=1;}}
  var wB=A.mode==='fly'?1:A.blend;   // entry is handled per limb below, so in flight the ragdoll owns the bone outright
  rv.copy(Pc).sub(C);var rr=Math.max(rv.length(),1e-3);gF.copy(rv).multiplyScalar(-MU*GM/(rr*rr*rr));   // real gravity here
@@ -1745,21 +1769,33 @@ function limbsStep(dt){
     if(isLeg) lean = Math.max(lean, 0.2*zeroG);
   }
   lTg.copy(lRel).addScaledVector(gT, lean).normalize();
-  var isUA=c[0]==='Upperarm',isFA=c[0]==='Forearm',sd=0,armK=1;
+  var isUA=c[0]==='Upperarm',isFA=c[0]==='Forearm',sd=0,armK=1,sj=0;
   if(isUA||isFA){
-    armK=0.45*(1-0.85*A.pj);sd=(l.nm.indexOf('_L_')>=0?0:1);   // under thrust the arms hold their posture instead of hanging heavy
+    sd=(l.nm.indexOf('_L_')>=0?0:1);var sj=sd===1?(A.sj||0):0;armK=0.45*(1-0.85*Math.max(A.pj,sj));   // under thrust the arms hold their posture instead of hanging heavy
     abO.copy(abR).multiplyScalar(sd?1:-1);   // outward = away from the body on this arm's side
     var wN=0.55+0.4*zeroG;                                                              // bias toward drifting in front of the body
     if(isUA){   // wading-in-water fan: slow sweep out and in, arms mirrored with a slight lag between them
       var fp=T*0.85+sd*0.5+l.ph*0.15;
       armDir(abN,ARM_N_TH+zeroG*(0.2+0.18*Math.sin(fp)),ARM_N_PH+zeroG*(0.4+0.35*Math.sin(fp-0.6)));
       lTg.multiplyScalar(1-wN).addScaledVector(abN,wN).normalize();
-      if(A.pj>0.002){armDir(abP,PJ_TH,PJ_PH);lTg.multiplyScalar(1-A.pj).addScaledVector(abP,A.pj).normalize();}}
+      if(A.pj>0.002){armDir(abP,PJ_TH,PJ_PH);lTg.multiplyScalar(1-A.pj).addScaledVector(abP,A.pj).normalize();}
+      if(sj>0.002){   // LEADER ARM: reach toward the direction of travel, outboard of the torso, never past the shoulder's limits
+       abS.copy(MD.fD).addScaledVector(abO,.6).normalize();   // outboard bias so the jet clears the body
+       var so=abS.dot(abO),sf=abS.dot(abF),sth=Math.acos(Math.max(-1,Math.min(1,-abS.dot(abU)))),sph=Math.atan2(so,sf);
+       if(sph<SOLO_PH)sph=(sf>=-.2)?SOLO_PH:Math.PI-SOLO_PH;       // lead is inboard of the shoulder: take the nearest OUTBOARD edge (front or back), never the chest side
+       var kin=Math.min(1,Math.max(0,(so+.25)/.6));kin=kin*kin*(3-2*kin);
+       sth*=.25+.75*kin;                                           // the more inboard the lead, the closer to hanging the arm relaxes (no wide sweeps across the body)
+       sth=Math.min(sth,armLim(sph)*SOLO_SH);                      // inside the suit's shoulder cone (forward / out / back extension)
+       armDir(abS,sth,sph);
+       if(sj<.05)soloD.copy(l.d);                                  // arm not yet leading: start the slew from where it is
+       soloD.lerp(abS,1-Math.exp(-5*dt)).normalize();              // slew-limited: the aim point glides, so a flipping lead can never whip the arm across the torso
+       lTg.multiplyScalar(1-sj*.94).addScaledVector(soloD,sj*.94).normalize();}}
     else{hingeFrame(abUD[sd],1,l.b.parent);   // elbow flexion: forearm folds forward / up toward the shoulder, never backward
       var psT=0.62+0.24*zeroG+0.14*Math.min(1,A.react)+0.10*zeroG*Math.sin(T*0.85+sd*0.5-1.4);
       psT=Math.max(ELB_MIN,Math.min(ELB_MAX*0.92,psT));if(A.pj>0.002)psT=psT*(1-A.pj)+PJ_ELB*A.pj;
+      if(sj>0.002)psT=psT*(1-sj)+SOLO_ELB*sj;   // leading arm: nearly extended, a soft bend (no lock-out, no hyperextension)
       if(!AG.ok&&astro)armGeoInit();
-      if(AG.ok){var uO2=abUD[sd].dot(abO),cO2=abC.dot(abO),mL2=AG.w*(WRIST_IN+.15);   // aim a bit inside the hard stop so the arm rests naturally, not pressed against it
+      if(AG.ok){var uO2=abUD[sd].dot(abO),cO2=abC.dot(abO),mL2=minLatFor(sd)+.15*AG.w;   // aim a bit inside the hard stop so the arm rests naturally, not pressed against it
        if(wristLat(uO2,psT,0,cO2)<mL2){var k2,pk2=psT;for(k2=1;k2<=18;k2++){pk2=psT-(psT-ELB_MIN)*k2/18;if(wristLat(uO2,pk2,0,cO2)>=mL2)break;}psT=pk2;}}
       lTg.copy(abUD[sd]).multiplyScalar(Math.cos(psT)).addScaledVector(abC,Math.sin(psT));}
   }
@@ -1772,7 +1808,7 @@ function limbsStep(dt){
     lTg.addScaledVector(tmp, side*0.25*zeroG).normalize();
   }
   if(ew>0.001)lTg.multiplyScalar(1-ew).addScaledVector(lRel,ew).normalize();   // hold the animated direction at first
-  lAc.copy(lTg).sub(l.d).multiplyScalar(c[2]);
+  lAc.copy(lTg).sub(l.d).multiplyScalar(c[2]*(1+1.4*sj));   // the leading arm is driven harder than a limp one, so it really does lead
   lTn.copy(fA).addScaledVector(l.d,-fA.dot(l.d));lAc.addScaledVector(lTn,c[4]*armK);
   if(spin>0.05){lCe.crossVectors(W,l.d);lCe.crossVectors(W,lCe).multiplyScalar(-0.55*armK);lAc.add(lCe);}
   // lively drift + opposite-phase bicycle for legs
@@ -1803,7 +1839,7 @@ function limbsStep(dt){
    var ps=Math.atan2(l.d.dot(abC),l.d.dot(ud)),pc=Math.max(ELB_MIN,Math.min(ELB_MAX,ps));
    // spacesuit midline limit: the elbow may bend only as far as keeps the wrist/hand outboard of the body's centre plane
    if(!AG.ok)armGeoInit();
-   if(AG.ok){var uO=ud.dot(abO),cO=abC.dot(abO),minL=AG.w*WRIST_IN,pc0=pc;
+   if(AG.ok){var uO=ud.dot(abO),cO=abC.dot(abO),minL=minLatFor(sd),pc0=pc;
     if(wristLat(uO,pc,0,cO)<minL){var k,pk=pc;for(k=1;k<=18;k++){pk=pc0-(pc0-ELB_MIN)*k/18;if(wristLat(uO,pk,0,cO)>=minL)break;}pc=pk;}
     l.d.copy(ud).multiplyScalar(Math.cos(pc)).addScaledVector(abC,Math.sin(pc));
     var dfc=minL-(AG.w+AG.uL*uO+AG.fL*l.d.dot(abO));   // still short even when straightened: the upper arm points too far inward, so lean the forearm outward
@@ -1915,15 +1951,18 @@ function armClear(){
    Runs after the ragdoll limb solve and before the landing-clip blend, so the landing pose always wins as touchdown nears. */
 var PALM_AX=[['CC_Base_L_Hand_7',1],['CC_Base_R_Hand_13',-1]],palmB=null,paN=new THREE.Vector3(),paT=new THREE.Vector3(),paQ=new THREE.Quaternion(),paQ2=new THREE.Quaternion(),paQ3=new THREE.Quaternion();
 function palmAim(){
-  if(A.pj<0.003||!astro)return;
+  var sjW=A.sj||0;
+  if((A.pj<0.003&&sjW<0.003)||!astro)return;
   if(!palmB)palmB=PALM_AX.map(function(p){return {b:astro.getObjectByName(p[0]),s:p[1]};}).filter(function(p){return p.b;});
   astro.updateMatrixWorld(true);
   paT.copy(Pc).sub(C).normalize().negate();
   palmB.forEach(function(p){
+    var solo=sjW>0.003&&p.s===-1,wt=solo?sjW:A.pj,cap=solo?SOLO_WRIST:WRIST_MAX,tgt=solo?MD.eD:paT;
+    if(wt<0.003)return;
     p.b.getWorldQuaternion(paQ);paN.set(p.s,0,0).applyQuaternion(paQ);
-    paQ2.setFromUnitVectors(paN,paT);
+    paQ2.setFromUnitVectors(paN,tgt);
     var ang=2*Math.acos(Math.min(1,Math.abs(paQ2.w)));if(ang<1e-4)return;
-    paQ3.identity().slerp(paQ2,Math.min(1,WRIST_MAX/ang)*A.pj);
+    paQ3.identity().slerp(paQ2,Math.min(1,cap/ang)*wt);   // never more than the wrist's range, however far the palm is from the target
     paQ3.multiply(paQ);p.b.parent.getWorldQuaternion(paQ2).invert();p.b.quaternion.copy(paQ2.multiply(paQ3));
   });
 }
@@ -1947,9 +1986,8 @@ function crossGuard(){
  var wgt=1-Math.min(1,A.lw||0);if(wgt<.02)return;
  if(!cgN)cgN=[['CC_Base_L_Upperarm_9','CC_Base_L_Forearm_8','CC_Base_L_Hand_7',-1],['CC_Base_R_Upperarm_15','CC_Base_R_Forearm_14','CC_Base_R_Hand_13',1]].map(function(n){return {u:astro.getObjectByName(n[0]),f:astro.getObjectByName(n[1]),h:astro.getObjectByName(n[2]),s:n[3]};}).filter(function(n){return n.u&&n.f&&n.h;});
  astro.updateMatrixWorld(true);
- abU.copy(Y).applyQuaternion(astro.quaternion);abF.copy(BODY_F).applyQuaternion(astro.quaternion);abR.crossVectors(abF,abU).normalize();
- var minL=AG.w*WRIST_IN;
- for(var i=0;i<cgN.length;i++){var n=cgN[i];
+ bodyFrame();
+ for(var i=0;i<cgN.length;i++){var n=cgN[i];var minL=minLatFor(n.s===1?1:0);
   cgO.copy(abR).multiplyScalar(n.s);   // this arm's outward direction
   n.u.getWorldPosition(cgS);n.f.getWorldPosition(cgE);n.h.getWorldPosition(cgW);
   cgA.copy(cgW).sub(cgE);var fl=cgA.length();if(fl<1e-6)continue;
@@ -1960,7 +1998,7 @@ function crossGuard(){
   cgPS.copy(cgA).normalize();cgB.copy(cgPS).addScaledVector(cgO,(minL-lat)*wgt/(fl*HAND_REACH)).normalize();
   cgSwing(n.f,cgE,cgPS,cgB);                       // 1) swing the forearm about the elbow, outward
   n.f.getWorldPosition(cgE);cgA.copy(cgE).sub(cgS);
-  var eLat=AG.w+cgA.dot(cgO),eMin=AG.w*.95;
+  var eLat=AG.w+cgA.dot(cgO),eMin=AG.w*(n.s===1?.95+.1*(A.sj||0):.95);
   if(eLat<eMin){cgPS.copy(cgA).normalize();cgB.copy(cgPS).addScaledVector(cgO,(eMin-eLat)*wgt/AG.uL).normalize();cgSwing(n.u,cgS,cgPS,cgB);}   // 2) elbow itself across: swing the upper arm about the shoulder
  }
 }
@@ -1968,7 +2006,7 @@ function hingeGuard(){
   if(!astro)return;
   if(!hjB)hjB=HJ.map(function(h){return {a:astro.getObjectByName(h[0]),b:astro.getObjectByName(h[1]),c:astro.getObjectByName(h[2]),s:h[3],lo:h[4],hi:h[5]};}).filter(function(h){return h.a&&h.b&&h.c;});
   astro.updateMatrixWorld(true);
-  abU.copy(Y).applyQuaternion(astro.quaternion);abF.copy(BODY_F).applyQuaternion(astro.quaternion);abR.crossVectors(abF,abU).normalize();
+  bodyFrame();
   for(var i=0;i<hjB.length;i++){var h=hjB[i];
     h.a.getWorldPosition(hgA);h.b.getWorldPosition(hgB);h.c.getWorldPosition(hgC);
     hgD.copy(hgB).sub(hgA);hgE.copy(hgC).sub(hgB);if(hgD.lengthSq()<1e-12||hgE.lengthSq()<1e-12)continue;
@@ -2033,6 +2071,7 @@ if(!astro)return;
  if(A.mode!=='fly')PALM.t=0;else if(PALM.t>0)PALM.t=Math.max(0,PALM.t-dt);
  var pjT=(A.mode==='fly'&&PALM.t>0&&!A.held&&!landReq&&!(LP.tti<touchT+LEAD+0.4))?1:0;
  A.pj=A.mode==='fly'?A.pj+(pjT-A.pj)*Math.min(1,dt*(pjT>A.pj?7:(landReq||A.held?5:2.6))):0;
+ A.sj=(A.sj||0)+(((MD.on&&A.mode==='fly'&&!A.held&&!landReq)?1:0)-(A.sj||0))*Math.min(1,dt*2.4);if(A.mode!=='fly')A.sj=0;
  syncFlightBtn();
    var fwT=(A.mode==='fly'&&!A.held)?THREE.MathUtils.smoothstep(A.e,0.05,0.35):0;      // flung into space, not held
    A.fw+=(fwT-A.fw)*Math.min(1,dt*(fwT>A.fw?2.5:5));if(A.fw>0.001)A.ft+=dt*FLOAT_RATE;else A.fw=0;
