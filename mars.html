@@ -174,7 +174,7 @@ apply();})();
 </script>
 <div id="edgePads" aria-hidden="true"><i class="ep" data-x="0" data-y="1"></i><i class="ep" data-x="0" data-y="-1"></i><i class="ep" data-x="-1" data-y="0"></i><i class="ep" data-x="1" data-y="0"></i><i class="ep" data-x="-1" data-y="1"></i><i class="ep" data-x="1" data-y="1"></i><i class="ep" data-x="-1" data-y="-1"></i><i class="ep" data-x="1" data-y="-1"></i></div>
 <div id="flightStick" aria-hidden="true"><i class="ring ring-outer"></i><i class="ring ring-middle"></i><i class="ring ring-inner"></i></div>
-<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space tap: bunny hop · Space hold: boost until fuel runs out · Launch / Land button · right-click on ground: quick tap bunny hop · hold to launch · steer in space with the concentric inertial stick · W / T boost forward · S / G back · A / F and D / H fine diagonals · Q / R upper-right booster yaw left · E / Y upper-left booster yaw right · arrows drive · C toggles outer orbit · M meteor · X Matt Damon · Enter record</div>
+<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space tap: bunny hop · Space hold: boost until fuel runs out · Launch / Land button · right-click on ground: quick tap bunny hop · hold to launch · steer in space with the concentric inertial stick · W / T body-forward thrusters · S / G back · A / F and D / H fine diagonals · Q / R upper-right booster yaw left · E / Y upper-left booster yaw right · arrows drive · C toggles outer orbit · M meteor · X Matt Damon · Enter record</div>
 <style>
 #flightStick{position:fixed;z-index:24;left:20px;bottom:calc(22px + env(safe-area-inset-bottom,0px));width:156px;height:112px;border:1px solid #9ddcff55;border-radius:50%;background:radial-gradient(ellipse at center,#16304a55 0%,#07101d66 72%,#02060c88 100%);box-shadow:inset 0 0 22px #7acfff18,0 8px 28px #0008;display:none;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 #flightStick.active{display:block}#flightStick:before,#flightStick:after{content:"";position:absolute;pointer-events:none;background:#9ddcff20}
@@ -586,6 +586,30 @@ new THREE.GLTFLoader().parse(buf.buffer,"",function(gltf){
   })();
 
   initPhysics(m);
+  /* Helmet lamps activate only on the night hemisphere. Spotlights cast onto
+     regolith; restrained additive cones make their beams visible and bloom. */
+  (function(){
+    var head=m.getObjectByName('CC_Base_Head_11');if(!head)return;
+    var lamps=[],axis=new THREE.Vector3(0,1,0),up=new THREE.Vector3(0,1,0);
+    for(var j=0;j<2;j++){
+      var L=new THREE.SpotLight(0xc9eaff,0,18,.34,.82,1.25);
+      L.castShadow=true;L.shadow.mapSize.set(COARSE?512:1024,COARSE?512:1024);
+      L.shadow.camera.near=.15;L.shadow.camera.far=20;L.shadow.bias=-.00035;L.shadow.normalBias=.025;L.shadow.radius=4;
+      scene.add(L);scene.add(L.target);
+      var B=new THREE.Mesh(new THREE.ConeGeometry(1,1,24,1,true),new THREE.MeshBasicMaterial({color:0xbfeaff,transparent:true,opacity:.075,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}));
+      B.renderOrder=2;scene.add(B);lamps.push({L:L,B:B,side:j?-.045:.045});
+    }
+    var p=new THREE.Vector3(),q=new THREE.Quaternion(),f=new THREE.Vector3(),n=new THREE.Vector3(),aim=new THREE.Vector3();
+    window.__helmetLamps={update:function(){
+      if(!astro){lamps.forEach(function(x){x.L.intensity=0;x.B.visible=false;});return;}
+      head.getWorldPosition(p);head.getWorldQuaternion(q);f.set(0,0,1).applyQuaternion(q).normalize();
+      n.copy(Pc).sub(C).normalize();var night=THREE.MathUtils.smoothstep(-n.dot(SUN_DIR),.04,.34);
+      lamps.forEach(function(x){x.L.intensity=13.5*night;x.L.position.copy(p).addScaledVector(n,.055).addScaledVector(f,.06).addScaledVector(up,x.side);
+        aim.copy(x.L.position).addScaledVector(f,13.5);x.L.target.position.copy(aim);x.L.target.updateMatrixWorld();
+        x.B.visible=night>.015;if(x.B.visible){x.B.position.copy(x.L.position).addScaledVector(f,6.75);x.B.quaternion.setFromUnitVectors(axis,f);x.B.scale.set(Math.tan(.34)*13.5,13.5,Math.tan(.34)*13.5);x.B.material.opacity=.075*night;}
+      });
+    }};
+  })();
   // Load the supplied Mixamo landing motion and retarget its rotations onto the astronaut's CC_Base rig.
   try{
     var fb=atob(LANDING_FBX_B64),fbBytes=new Uint8Array(fb.length);
@@ -649,7 +673,7 @@ var armL=null,armR=null,sS=new THREE.Vector3(),sU=new THREE.Vector3(),sO=new THR
 var FX_ON=true;
 function gc(a,n,k){return a.getComponent?a.getComponent(n,k):(k===0?a.getX(n):k===1?a.getY(n):k===2?a.getZ(n):a.getW(n));}   // works for plain and interleaved attributes
 // Shared spacewalk input state used by physics, thruster VFX, and the joystick UI.
-var spinHold=0,flightBack=new THREE.Vector3(),flightInput={x:0,y:0,active:false},flightDrive=new THREE.Vector3(),flightRight=new THREE.Vector3(),flightUp=new THREE.Vector3();
+var spinHold=0,flightBack=new THREE.Vector3(),flightInput={x:0,y:0,forward:0,active:false},flightDrive=new THREE.Vector3(),flightRight=new THREE.Vector3(),flightUp=new THREE.Vector3();
 /* palm boosters (launch only): PALM.t counts down the burn; A.pj is the arm 'boost posture' weight; landReq = Land was pressed, descent underway;
    A.st = rec->stand settle (the landing clip's last pose eases into the idle pose instead of snapping) */
 var PALM={t:0,dur:1.1},landReq=false,SETTLE_T=.7;
@@ -1530,7 +1554,7 @@ var mobileMeteor=document.getElementById('mobileMeteor');
 /* Inertial spacewalk stick: input applies acceleration; releasing it leaves the astronaut drifting. */
 var flightStick=document.getElementById('flightStick'),stickPointer=-1,stickDX=0,stickDY=0;
 var flightKeys=Object.create(null),flightKeyX=0,flightKeyY=0,padDX=0,padDY=0;
-function refreshFlightInput(){var kx=flightKeyX,ky=flightKeyY,x=stickDX+kx+(padDX||0),y=stickDY+ky+(padDY||0),len=Math.hypot(x,y);if(len>1){x/=len;y/=len;}flightInput.x=x;flightInput.y=y;flightInput.active=len>.075;flightInput.fine=!!flightKeyFine&&Math.abs(stickDX)+Math.abs(stickDY)+Math.abs(padDX||0)+Math.abs(padDY||0)<.01;}
+function refreshFlightInput(){var kx=flightKeyX,ky=flightKeyY,x=stickDX+kx+(padDX||0),y=stickDY+ky+(padDY||0),len=Math.hypot(x,y);if(len>1){x/=len;y/=len;}flightInput.x=x;flightInput.y=y;flightInput.forward=(flightKeys.w||flightKeys.t)?1:0;flightInput.active=len>.075||flightInput.forward!==0;flightInput.fine=!!flightKeyFine&&Math.abs(stickDX)+Math.abs(stickDY)+Math.abs(padDX||0)+Math.abs(padDY||0)<.01;}
 function setFlightStick(e){var r=flightStick.getBoundingClientRect(),dx=(e.clientX-(r.left+r.width/2))/(r.width*.43),dy=(r.top+r.height/2-e.clientY)/(r.height*.43);var len=Math.hypot(dx,dy);if(len>1){dx/=len;dy/=len;}stickDX=dx;stickDY=dy;flightStick.style.setProperty('--jdx',(dx*22)+'px');flightStick.style.setProperty('--jdy',(-dy*22)+'px');flightStick.style.setProperty('--jx',(1+Math.abs(dx)*.16).toFixed(3));flightStick.style.setProperty('--jy',(1+Math.abs(dy)*.16).toFixed(3));flightStick.classList.toggle('active',len>.06);refreshFlightInput();}
 function resetFlightStick(){stickPointer=-1;stickDX=stickDY=0;flightStick.classList.remove('active');flightStick.style.setProperty('--jdx','0px');flightStick.style.setProperty('--jdy','0px');flightStick.style.setProperty('--jx','1');flightStick.style.setProperty('--jy','1');refreshFlightInput();}
 flightStick.addEventListener('pointerdown',function(e){if(A.mode!=='fly'||A.held)return;e.preventDefault();e.stopPropagation();stickPointer=e.pointerId;flightStick.setPointerCapture(e.pointerId);setFlightStick(e);});
@@ -2351,7 +2375,8 @@ if(!astro)return;
  else if(A.mode==='fly'){if(BURN.t>0&&!A.held){var _bn=tmp2.copy(Pc).sub(C).normalize();V.addScaledVector(_bn,BURN.a*dt);BURN.t-=dt;}
   if(!A.held&&flightInput.active){camera.updateMatrixWorld(true);flightRight.setFromMatrixColumn(camera.matrixWorld,0).normalize();flightUp.setFromMatrixColumn(camera.matrixWorld,1).normalize();flightDrive.copy(flightRight).multiplyScalar(flightInput.x).addScaledVector(flightUp,flightInput.y).normalize();
    // Feet provide the strongest lift, palms provide secondary authority, and pack jets add fine lateral control.
-   var lift=Math.max(0,flightInput.y),side=Math.abs(flightInput.x);V.addScaledVector(flightDrive,dt*(flightInput.fine?.4:1)*(2.0+lift*5.8+side*2.2));   /* fine diagonals = 40% thrust */
+   if(flightInput.forward){flightDrive.copy(BODY_F).applyQuaternion(astro.quaternion).normalize();V.addScaledVector(flightDrive,dt*5.4);}
+    var lift=Math.max(0,flightInput.y),side=Math.abs(flightInput.x);V.addScaledVector(flightDrive,dt*(flightInput.fine?.4:1)*(2.0+lift*5.8+side*2.2));   /* fine diagonals = 40% thrust */
    /* diagonals (A+W, D+W, F+T, H+T): the nozzles also torque him. Up+left rolls him counter-clockwise on screen, up+right clockwise. */
    var diag=Math.min(Math.abs(flightInput.x),Math.max(0,flightInput.y));
    if(!landReq&&!flightInput.fine&&diag>.05){flightBack.setFromMatrixColumn(camera.matrixWorld,2).normalize();W.addScaledVector(flightBack,(flightInput.x<0?1:-1)*Math.min(1,diag*1.45)*4.2*dt);spinHold=.3;}}
