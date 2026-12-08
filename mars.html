@@ -177,7 +177,7 @@ apply();})();
 </script>
 <div id="edgePads" aria-hidden="true"><i class="ep" data-x="0" data-y="1"></i><i class="ep" data-x="0" data-y="-1"></i><i class="ep" data-x="-1" data-y="0"></i><i class="ep" data-x="1" data-y="0"></i><i class="ep" data-x="-1" data-y="1"></i><i class="ep" data-x="1" data-y="1"></i><i class="ep" data-x="-1" data-y="-1"></i><i class="ep" data-x="1" data-y="-1"></i></div>
 <div id="flightStick" aria-hidden="true"><i class="ring ring-outer"></i><i class="ring ring-middle"></i><i class="ring ring-inner"></i></div>
-<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space tap: bunny hop · Space hold: boost until fuel runs out · Launch / Land button · right-click on ground: quick tap bunny hop · hold to launch · steer in space with the concentric inertial stick · W / T body-forward thrusters · S / G back · A / F and D / H fine diagonals · Q / R upper-right booster yaw left · E / Y upper-left booster yaw right · arrows drive · C toggles outer orbit · M meteor · X Matt Damon · Enter record</div>
+<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space tap: bunny hop · Space hold: boost until fuel runs out · Launch / Land button · right-click on ground: quick tap bunny hop · hold to launch · steer in space with the concentric inertial stick · pack thrusters (both hands mirror): Q·R rotate left · W·T forward · E·Y rotate right · A·F arc left · S·G down (top jets) · D·H arc right · arrows drive · C toggles outer orbit · M meteor · X Matt Damon · Enter record</div>
 <style>
 #flightStick{position:fixed;z-index:24;left:20px;bottom:calc(22px + env(safe-area-inset-bottom,0px));width:156px;height:112px;border:1px solid #9ddcff55;border-radius:50%;background:radial-gradient(ellipse at center,#16304a55 0%,#07101d66 72%,#02060c88 100%);box-shadow:inset 0 0 22px #7acfff18,0 8px 28px #0008;display:none;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 #flightStick.active{display:block}#flightStick:before,#flightStick:after{content:"";position:absolute;pointer-events:none;background:#9ddcff20}
@@ -752,7 +752,7 @@ var armL=null,armR=null,sS=new THREE.Vector3(),sU=new THREE.Vector3(),sO=new THR
 var FX_ON=true;
 function gc(a,n,k){return a.getComponent?a.getComponent(n,k):(k===0?a.getX(n):k===1?a.getY(n):k===2?a.getZ(n):a.getW(n));}   // works for plain and interleaved attributes
 // Shared spacewalk input state used by physics, thruster VFX, and the joystick UI.
-var spinHold=0,flightBack=new THREE.Vector3(),flightInput={x:0,y:0,forward:0,active:false},flightDrive=new THREE.Vector3(),flightRight=new THREE.Vector3(),flightUp=new THREE.Vector3();
+var nomD=new THREE.Vector3(),arcDir=new THREE.Vector3(),spinHold=0,flightBack=new THREE.Vector3(),flightInput={x:0,y:0,forward:0,arc:0,active:false},flightDrive=new THREE.Vector3(),flightRight=new THREE.Vector3(),flightUp=new THREE.Vector3();
 /* palm boosters (launch only): PALM.t counts down the burn; A.pj is the arm 'boost posture' weight; landReq = Land was pressed, descent underway;
    A.st = rec->stand settle (the landing clip's last pose eases into the idle pose instead of snapping) */
 var PALM={t:0,dur:1.1},landReq=false,SETTLE_T=.7;
@@ -1044,21 +1044,36 @@ var FX=(function(){
    var want=auth*Math.pow(Math.max(0,cosA),3)*Math.min(1,tl/1.3);
    // Q/R burn only the upper-right micro-nozzle and yaw the suit left.
    // E/Y burn only the upper-left micro-nozzle and yaw the suit right.
+   var mYaw=0,mTr=0;
+   if(th.kind==='micro')nomD.copy(th.d);   // this nozzle's own mounted exhaust axis (outward / sideways)
    if(free&&th.kind==='micro'){
-    var yawLeft=!!(flightKeys.q||flightKeys.r),yawRight=!!(flightKeys.e||flightKeys.y);
+    var yawLeft=!!(flightKeys.q||flightKeys.r),yawRight=!!(flightKeys.e||flightKeys.y),arcK=flightInput.arc||0;
     var selected=(yawLeft&&th.corner==='topRight')||(yawRight&&th.corner==='topLeft');
     if(selected){
-     want=1;
+     mYaw=1;
      upN.copy(YV).applyQuaternion(Q);
      W.addScaledVector(upN,(yawLeft?1:-1)*2.8*dt);
      spinHold=.3;
     }
+    if((arcK<0&&th.corner==='topRight')||(arcK>0&&th.corner==='topLeft'))mYaw=Math.max(mYaw,.85);   // arc: the yaw jet on the outside of the turn
+    if(arcK){mTr=.6;arcDir.copy(BODY_F).applyQuaternion(Q).negate();}                                  // arc: all four push backward = forward drive
+    want=Math.max(want,mYaw);
    }
    if(free&&flightInput.active){
     if(th.kind==='boot'){var liftCmd=Math.max(0,flightInput.y);want=Math.max(want,liftCmd*.92);}
     else if(th.kind==='hand'){want=Math.max(want,Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.52);}
-    else if(th.kind==='micro'){want=Math.max(want,Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.82);}
-    if(th.kind==='boot'||th.kind==='hand'||th.kind==='micro')th.d.copy(flightDrive).negate().normalize();
+    else if(th.kind==='micro'){
+     var downK=!!(flightKeys.s||flightKeys.g)&&!flightInput.forward;
+     // down: ONLY the two top corners burn (exhaust up, pushing him down); every other drive uses all four
+     mTr=Math.max(mTr,downK?(th.corner.indexOf('top')===0?1:0):Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.82);
+     if(mTr>0)arcDir.copy(flightDrive).negate().normalize();
+    }
+    if(th.kind==='boot'||th.kind==='hand')th.d.copy(flightDrive).negate().normalize();
+   }
+   if(free&&th.kind==='micro'&&(mYaw>0||mTr>0)){   // precision vectoring: blend the nozzle's own side axis (yaw) with the translation exhaust
+    th.d.set(0,0,0);if(mYaw>0)th.d.addScaledVector(nomD,mYaw);if(mTr>0)th.d.addScaledVector(arcDir,mTr);
+    if(th.d.lengthSq()>1e-6)th.d.normalize();else th.d.copy(nomD);
+    want=Math.max(want,mYaw,mTr);
    }
    if(th.kind==='boot'){want=Math.max(want,brake*auth,burnEnv,HOP.cmd*.62);}
    // Hands only assist the final descent/alignment window; never burn during open free flight.
@@ -1075,30 +1090,30 @@ var FX=(function(){
     var dd=th.dep*th.dep*(3-2*th.dep),ks=.12+.88*dd;th.mesh.visible=false;   // palm bell is implied: jet + smoke only, no visible booster shape
     th.mesh.scale.copy(th.sc).multiplyScalar(ks);th.mesh.position.set(th.sgn*(th.face+.034*H/th.sx*ks),th.cy,0);}
    var fire;
-   if(th.kind==='boot'){fire=th.cmd>.04?th.cmd*(.8+.2*Math.sin(T*90+i)):0;bootAvg+=fire;nb++;}
+   if(th.kind==='boot'||th.kind==='micro'){fire=th.cmd>.04?th.cmd*(.8+.2*Math.sin(T*90+i)):0;if(th.kind==='boot'){bootAvg+=fire;nb++;}}
    else if(th.kind==='hand'){fire=th.cmd>.10?th.cmd*(.78+.22*Math.sin(T*74+i*1.7)):0;}
    else{th.acc+=th.cmd*dt*18;if(th.acc>=1){th.acc-=1;th.on=.05;}th.on-=dt;fire=th.on>0?1:0;}
    th.mat.emissiveIntensity=fire*1.4;if(th.kind==='hand')handAvg+=fire;
    if(fire>0){
-    th.ga+=fire*(th.kind==='boot'?520:300)*dt;var ne=th.ga|0;th.ga-=ne;
+    th.ga+=fire*((th.kind==='boot'||th.kind==='micro')?520:300)*dt;var ne=th.ga|0;th.ga-=ne;
     f2.copy(th.d).multiplyScalar(H*.03).add(th.p);
     /* thruster exhaust = the landing-impact dust: soft grey billow puffs (same colour, turbulence, growth, ground-rolling),
        plus the odd skittering pebble and fine glint, but jetted along the nozzle axis instead of rolling out from a touchdown */
-    var micro=th.kind==='micro',big=micro?.34:(th.kind==='boot'?1:.7);
+    var micro=th.kind==='micro',big=(micro||th.kind==='boot')?1:.7;
     var nf=ne*.4;ne=(nf|0)+(Math.random()<nf-(nf|0)?1:0);
-    var orig=th.kind==='boot'||th.kind==='hand',ng=orig?(th.ga0=(th.ga0||0)+fire*(th.kind==='boot'?520:300)*dt,th.ga0|0):0;if(orig)th.ga0-=ng;
+    var orig=th.kind==='boot'||th.kind==='hand'||micro,ng=orig?(th.ga0=(th.ga0||0)+fire*((th.kind==='boot'||micro)?520:300)*dt,th.ga0|0):0;if(orig)th.ga0-=ng;
     /* original palm/boot jets restored: bright cold-gas glow stream + its thin smoke, layered under the dust billow */
-    for(var g2=0;g2<ng;g2++){var os=rr(2.4,4.6)*H,oc=th.kind==='boot'?.1:.14,cc=rr(.82,1.2);
+    for(var g2=0;g2<ng;g2++){var os=rr(2.4,4.6)*H,oc=(th.kind==='boot'||micro)?.1:.14,cc=rr(.82,1.2);
      glow.emit({x:f2.x+rr(-1,1)*H*.004,y:f2.y+rr(-1,1)*H*.004,z:f2.z+rr(-1,1)*H*.004,
       vx:V.x+th.d.x*os+rr(-1,1)*os*oc,vy:V.y+th.d.y*os+rr(-1,1)*os*oc,vz:V.z+th.d.z*os+rr(-1,1)*os*oc,
       life:rr(.13,.28),s0:H*rr(.03,.05),s1:H*rr(.1,.16),a0:.95,dr:3.2,gs:.1,fe:1.1,r:.78*cc,g:.9*cc,b:1*cc});
      if(Math.random()<.22)dust.emit({x:f2.x,y:f2.y,z:f2.z,vx:V.x+th.d.x*os*.55+rr(-1,1)*os*.2,vy:V.y+th.d.y*os*.55+rr(-1,1)*os*.2,vz:V.z+th.d.z*os*.55+rr(-1,1)*os*.2,
       life:rr(.5,1),s0:H*rr(.05,.09),s1:H*rr(.2,.32),a0:.22,dr:2.4,gs:.1,fe:1.2,r:.86,g:.9,b:.95});}
-    for(var j=0;j<ne;j++){var spd=rr(1.4,3.4)*H*.55*(.6+.4*fire),cone=micro?.1:.2;
+    for(var j=0;j<ne;j++){var spd=rr(1.4,3.4)*H*.55*(.6+.4*fire),cone=.2;
      dust.emit(dustCol({x:f2.x+rr(-1,1)*H*.006,y:f2.y+rr(-1,1)*H*.006,z:f2.z+rr(-1,1)*H*.006,
       vx:V.x+th.d.x*spd+rr(-1,1)*spd*cone,vy:V.y+th.d.y*spd+rr(-1,1)*spd*cone,vz:V.z+th.d.z*spd+rr(-1,1)*spd*cone,
       life:rr(1.2,2.4),s0:H*rr(.06,.12)*big,s1:H*rr(.3,.6)*big,a0:rr(.3,.56),dr:rr(1.2,2.2),gs:.22,gc:1,rad:H*.05,tb:.9,fe:1.3},1));
-     if(!micro&&Math.random()<.07){var c0=rr(.55,.8),ps=spd*rr(.7,1.3);   // pebble
+     if(Math.random()<.07){var c0=rr(.55,.8),ps=spd*rr(.7,1.3);   // pebble
       dust.emit({x:f2.x,y:f2.y,z:f2.z,vx:V.x+th.d.x*ps+rr(-1,1)*ps*.35,vy:V.y+th.d.y*ps+rr(-1,1)*ps*.35,vz:V.z+th.d.z*ps+rr(-1,1)*ps*.35,
        life:rr(1.4,2.6),s0:H*rr(.025,.06),s1:H*rr(.02,.05),a0:rr(.8,1),dr:.05,gs:1,gc:1,rad:.03,rs:.32,fe:.5,r:.5*c0,g:.48*c0,b:.45*c0});}
      if(Math.random()<.05)glow.emit({x:f2.x,y:f2.y,z:f2.z,vx:V.x+th.d.x*spd*1.1+rr(-1,1)*spd*.3,vy:V.y+th.d.y*spd*1.1+rr(-1,1)*spd*.3,vz:V.z+th.d.z*spd*1.1+rr(-1,1)*spd*.3,
@@ -1123,7 +1138,7 @@ var FX=(function(){
   }
   dust.step(dt);glow.step(dt);
  }
- return {init:init,lift:lift,launch:launch,release:release,impact:impact,step:step,solo:solo};
+ return {init:init,lift:lift,launch:launch,release:release,impact:impact,step:step,solo:solo,micro:function(){return ths.filter(function(t){return t.kind==='micro';}).map(function(t){return [t.corner,+t.cmd.toFixed(2),+t.d.x.toFixed(2),+t.d.y.toFixed(2),+t.d.z.toFixed(2)];});}};
 })();
 
 
@@ -1635,7 +1650,7 @@ var mobileMeteor=document.getElementById('mobileMeteor');
 /* Inertial spacewalk stick: input applies acceleration; releasing it leaves the astronaut drifting. */
 var flightStick=document.getElementById('flightStick'),stickPointer=-1,stickDX=0,stickDY=0;
 var flightKeys=Object.create(null),flightKeyX=0,flightKeyY=0,padDX=0,padDY=0;
-function refreshFlightInput(){var kx=flightKeyX,ky=flightKeyY,x=stickDX+kx+(padDX||0),y=stickDY+ky+(padDY||0),len=Math.hypot(x,y);if(len>1){x/=len;y/=len;}flightInput.x=x;flightInput.y=y;flightInput.forward=(flightKeys.w||flightKeys.t)?1:0;flightInput.active=len>.075||flightInput.forward!==0;flightInput.fine=!!flightKeyFine&&Math.abs(stickDX)+Math.abs(stickDY)+Math.abs(padDX||0)+Math.abs(padDY||0)<.01;}
+function refreshFlightInput(){var kx=flightKeyX,ky=flightKeyY,x=stickDX+kx+(padDX||0),y=stickDY+ky+(padDY||0),len=Math.hypot(x,y);if(len>1){x/=len;y/=len;}flightInput.x=x;flightInput.y=y;flightInput.forward=(flightKeys.w||flightKeys.t)?1:0;flightInput.arc=((flightKeys.d||flightKeys.h)?1:0)-((flightKeys.a||flightKeys.f)?1:0);flightInput.active=len>.075||flightInput.forward!==0;flightInput.fine=!!flightKeyFine&&Math.abs(stickDX)+Math.abs(stickDY)+Math.abs(padDX||0)+Math.abs(padDY||0)<.01;}
 function setFlightStick(e){var r=flightStick.getBoundingClientRect(),dx=(e.clientX-(r.left+r.width/2))/(r.width*.43),dy=(r.top+r.height/2-e.clientY)/(r.height*.43);var len=Math.hypot(dx,dy);if(len>1){dx/=len;dy/=len;}stickDX=dx;stickDY=dy;flightStick.style.setProperty('--jdx',(dx*22)+'px');flightStick.style.setProperty('--jdy',(-dy*22)+'px');flightStick.style.setProperty('--jx',(1+Math.abs(dx)*.16).toFixed(3));flightStick.style.setProperty('--jy',(1+Math.abs(dy)*.16).toFixed(3));flightStick.classList.toggle('active',len>.06);refreshFlightInput();}
 function resetFlightStick(){stickPointer=-1;stickDX=stickDY=0;flightStick.classList.remove('active');flightStick.style.setProperty('--jdx','0px');flightStick.style.setProperty('--jdy','0px');flightStick.style.setProperty('--jx','1');flightStick.style.setProperty('--jy','1');refreshFlightInput();}
 flightStick.addEventListener('pointerdown',function(e){if(A.mode!=='fly'||A.held)return;e.preventDefault();e.stopPropagation();stickPointer=e.pointerId;flightStick.setPointerCapture(e.pointerId);setFlightStick(e);});
@@ -1792,6 +1807,7 @@ addEventListener('keydown',function(e){
  var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
  e.preventDefault();mdSet(!MD.on);
 });
+if(DEBUG)window.__fk=function(){return {V:V.toArray().map(function(x){return +x.toFixed(2);}),W:W.toArray().map(function(x){return +x.toFixed(2);}),micro:FX.micro()};};
 if(DEBUG)window.__md=function(){return {on:MD.on,mode:A.mode,alt:Pc.distanceTo(C)-D0,speed:V.length(),spin:W.length(),solo:{on:FX.solo.on,ok:FX.solo.ok,cmd:FX.solo.cmd}};};
 function mdStep(dt){
  var s=FX.solo;spinHold=.3;GM=1;
@@ -2446,16 +2462,19 @@ function applySettle(dt){
 addEventListener('keydown',function(e){var k=(e.key||'').toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','t','f','g','h','q','e','r','y'].indexOf(k)<0)return;var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;flightKeys[k]=true;updateFlightKeys();if(A.mode==='fly')e.preventDefault();});
 addEventListener('keyup',function(e){var k=(e.key||'').toLowerCase();if(flightKeys[k]){delete flightKeys[k];updateFlightKeys();}});
 addEventListener('blur',function(){flightKeys=Object.create(null);updateFlightKeys();});
-var flightKeyFine=false,FINE_K=0.42;
-/* W / T / Up = forward boost; S / G / Down = reverse; arrows = full lateral / vertical drive.
-   A / F and D / H remain gentle diagonal nudges. Q / R fire the upper-right pack corner to yaw left;
-   E / Y fire the upper-left pack corner to yaw right. */
+var flightKeyFine=false,FINE_K=0.42,arcF=new THREE.Vector3(),arcU=new THREE.Vector3();
+/* Jetpack control scheme (left hand QWE/ASD and right hand RTY/FGH are mirrors of each other):
+     Q R  rotate left   -> upper-right pack thruster fires (exhaust out the right side)
+     W T  forward       -> all four corner thrusters fire backward
+     E Y  rotate right  -> upper-left pack thruster fires (exhaust out the left side)
+     A F  arc left      -> forward push from all four + upper-right yaw jet
+     S G  down          -> the two TOP corner thrusters fire, with the same exhaust as the boots, pushing harder than a plain drive
+     D H  arc right     -> forward push from all four + upper-left yaw jet
+   Arrows = camera-relative lateral / vertical drive. Row 3 (Z X C / V B N) is left alone: C, X and B are already camera / Matt Damon / theme keys. */
 function updateFlightKeys(){
  var K=flightKeys,fx=(K.arrowright?1:0)-(K.arrowleft?1:0),fy=(K.w||K.t||K.arrowup?1:0)-(K.s||K.g||K.arrowdown?1:0);
- var dx=(K.d||K.h?1:0)-(K.a||K.f?1:0),dy=(K.a||K.f||K.d||K.h?-1:0);
- // Preserve the four gentle corner nudges without allowing the rotation keys to leak into translation.
- flightKeyFine=!fx&&!fy&&(dx!==0||dy!==0);
- flightKeyX=Math.max(-1,Math.min(1,fx+dx*FINE_K));flightKeyY=Math.max(-1,Math.min(1,fy+dy*FINE_K));
+ flightKeyFine=false;
+ flightKeyX=Math.max(-1,Math.min(1,fx));flightKeyY=Math.max(-1,Math.min(1,fy));
  refreshFlightInput();
 }
 
@@ -2480,7 +2499,12 @@ if(!astro)return;
     var lift=Math.max(0,flightInput.y),side=Math.abs(flightInput.x);V.addScaledVector(flightDrive,dt*(flightInput.fine?.4:1)*(2.0+lift*5.8+side*2.2));   /* fine diagonals = 40% thrust */
    /* diagonals (A+W, D+W, F+T, H+T): the nozzles also torque him. Up+left rolls him counter-clockwise on screen, up+right clockwise. */
    var diag=Math.min(Math.abs(flightInput.x),Math.max(0,flightInput.y));
-   if(!landReq&&!flightInput.fine&&diag>.05){flightBack.setFromMatrixColumn(camera.matrixWorld,2).normalize();W.addScaledVector(flightBack,(flightInput.x<0?1:-1)*Math.min(1,diag*1.45)*4.2*dt);spinHold=.3;}}
+   if(!landReq&&!flightInput.fine&&diag>.05){flightBack.setFromMatrixColumn(camera.matrixWorld,2).normalize();W.addScaledVector(flightBack,(flightInput.x<0?1:-1)*Math.min(1,diag*1.45)*4.2*dt);spinHold=.3;}
+   /* S / G: the two top pack corners fire up, so the push DOWN is stronger than a plain drive */
+   if((flightKeys.s||flightKeys.g)&&!flightInput.forward)V.addScaledVector(flightDrive,dt*4.6);}
+  /* A / F (arc left) and D / H (arc right): forward push from the four corners plus the matching upper yaw jet, so he carves a curve */
+  if(flightInput.arc&&!A.held&&!landReq&&astro){arcF.copy(BODY_F).applyQuaternion(astro.quaternion).normalize();arcU.copy(Y).applyQuaternion(astro.quaternion);
+   V.addScaledVector(arcF,dt*3.4);W.addScaledVector(arcU,-flightInput.arc*2.2*dt);spinHold=.3;}
   /* Q / R roll him counter-clockwise on screen, E / Y clockwise (same torque the up+left / up+right diagonals use) */
   var rotK=0;   /* roll keys retired (see updateFlightKeys) */
   if(rotK&&!A.held&&!landReq){camera.updateMatrixWorld(true);flightBack.setFromMatrixColumn(camera.matrixWorld,2).normalize();W.addScaledVector(flightBack,rotK*4.2*dt);spinHold=.3;}
