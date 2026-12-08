@@ -212,7 +212,6 @@ apply();})();
 @media(max-width:430px){#mobileCluster{bottom:calc(9px + env(safe-area-inset-bottom,0px))!important;padding:7px 7px 8px;gap:5px}.hud-actions{gap:4px}#mobileCluster .hud-actions button{min-width:59px;min-height:49px;padding:6px 6px;font-size:8px}}
 </style>
 <style>
-/* Launch / Land: the primary control. One big toggle that always offers the opposite of what is happening. */
 /* Single-line HUD: Launch / Land is the first button of the actions row, same box as Zoom / Meteor / Record (identical size at every breakpoint); it keeps the blue / amber primary colouring below. */
 #mobileCluster #mobileFlight{position:relative!important;right:auto!important;top:auto!important;z-index:auto!important;display:flex!important;flex-direction:column!important;align-items:center;justify-content:center;gap:5px!important;width:auto;min-width:66px!important;min-height:53px!important;padding:7px 9px!important;border:1px solid transparent!important;border-radius:11px!important;font:700 9px/1 ui-monospace,Menlo,Consolas,monospace!important;letter-spacing:.09em!important;text-transform:uppercase!important;cursor:pointer;transition:filter .15s,transform .08s,box-shadow .25s,background .25s;}
 #mobileCluster #mobileFlight .fi{font:700 17px/1 ui-monospace,Menlo,Consolas,monospace!important;letter-spacing:0;margin:0}
@@ -1700,6 +1699,19 @@ function armDir(out,th,ph){return out.copy(abU).multiplyScalar(-Math.cos(th)).ad
 var hfQ=new THREE.Quaternion();
 function hingeFrame(ud,bs,bone){bone.getWorldQuaternion(hfQ);abC.set(0,0,bs).applyQuaternion(hfQ);abC.addScaledVector(ud,-abC.dot(ud));if(abC.lengthSq()<1e-10)abC.set(0,0,bs).applyQuaternion(hfQ);abC.normalize();abH.crossVectors(ud,abC).normalize();}
 var thD=[new THREE.Vector3(0,-1,0),new THREE.Vector3(0,-1,0)];   // current thigh directions (left, right), for the knee hinge
+/* ---- spacesuit midline limit ----
+   A pressurised suit's arm bearings and bulk keep the hands out in front of / beside the torso: a wrist never crosses the body's centre plane.
+   AG caches the real segment lengths and shoulder half-width from the rig; wristLat() is the wrist's lateral offset (outward = +) from the
+   body midline for a given upper-arm direction ud and forearm flexion p. WRIST_IN is the smallest allowed offset as a fraction of the half-width,
+   HAND_REACH how much of the hand counts as 'wrist' (palm centre sits past the wrist bone). */
+var AG={ok:false,w:.2,uL:.3,fL:.3},WRIST_IN=.8,HAND_REACH=1.3,mcP1=new THREE.Vector3(),mcP2=new THREE.Vector3(),mcP3=new THREE.Vector3(),mcP4=new THREE.Vector3();
+function armGeoInit(){
+ var a=astro.getObjectByName('CC_Base_L_Upperarm_9'),b=astro.getObjectByName('CC_Base_L_Forearm_8'),c=astro.getObjectByName('CC_Base_L_Hand_7'),r=astro.getObjectByName('CC_Base_R_Upperarm_15');
+ if(!a||!b||!c||!r)return;
+ a.getWorldPosition(mcP1);b.getWorldPosition(mcP2);c.getWorldPosition(mcP3);r.getWorldPosition(mcP4);
+ AG.uL=mcP1.distanceTo(mcP2);AG.fL=mcP2.distanceTo(mcP3)*HAND_REACH;AG.w=Math.max(.05,mcP1.distanceTo(mcP4)/2);AG.ok=AG.uL>1e-3&&AG.fL>1e-3;}
+function wristLat(udO,pc,udD,cD){   // udO = ud.O, cD = abC.O; body-plane lateral offset of the wrist from the midline
+ return AG.w+AG.uL*udO+AG.fL*(Math.cos(pc)*udO+Math.sin(pc)*cD);}
 var lPre=new THREE.Vector3(),ENTRY_T=.5;   // ENTRY_T: how long the ragdoll takes to take over from the animated pose it was pulled out of
 function limbsStep(dt){
  astro.updateMatrixWorld(true);var T=clock.elapsedTime,i,l,c;
@@ -1746,6 +1758,9 @@ function limbsStep(dt){
     else{hingeFrame(abUD[sd],1,l.b.parent);   // elbow flexion: forearm folds forward / up toward the shoulder, never backward
       var psT=0.62+0.24*zeroG+0.14*Math.min(1,A.react)+0.10*zeroG*Math.sin(T*0.85+sd*0.5-1.4);
       psT=Math.max(ELB_MIN,Math.min(ELB_MAX*0.92,psT));if(A.pj>0.002)psT=psT*(1-A.pj)+PJ_ELB*A.pj;
+      if(!AG.ok&&astro)armGeoInit();
+      if(AG.ok){var uO2=abUD[sd].dot(abO),cO2=abC.dot(abO),mL2=AG.w*(WRIST_IN+.15);   // aim a bit inside the hard stop so the arm rests naturally, not pressed against it
+       if(wristLat(uO2,psT,0,cO2)<mL2){var k2,pk2=psT;for(k2=1;k2<=18;k2++){pk2=psT-(psT-ELB_MIN)*k2/18;if(wristLat(uO2,pk2,0,cO2)>=mL2)break;}psT=pk2;}}
       lTg.copy(abUD[sd]).multiplyScalar(Math.cos(psT)).addScaledVector(abC,Math.sin(psT));}
   }
   if(zeroG>0.12 && c[0]==='Clavicle'){
@@ -1786,6 +1801,15 @@ function limbsStep(dt){
   }else if(isFA){
    var ud=abUD[sd];hingeFrame(ud,1,l.b.parent);
    var ps=Math.atan2(l.d.dot(abC),l.d.dot(ud)),pc=Math.max(ELB_MIN,Math.min(ELB_MAX,ps));
+   // spacesuit midline limit: the elbow may bend only as far as keeps the wrist/hand outboard of the body's centre plane
+   if(!AG.ok)armGeoInit();
+   if(AG.ok){var uO=ud.dot(abO),cO=abC.dot(abO),minL=AG.w*WRIST_IN,pc0=pc;
+    if(wristLat(uO,pc,0,cO)<minL){var k,pk=pc;for(k=1;k<=18;k++){pk=pc0-(pc0-ELB_MIN)*k/18;if(wristLat(uO,pk,0,cO)>=minL)break;}pc=pk;}
+    l.d.copy(ud).multiplyScalar(Math.cos(pc)).addScaledVector(abC,Math.sin(pc));
+    var dfc=minL-(AG.w+AG.uL*uO+AG.fL*l.d.dot(abO));   // still short even when straightened: the upper arm points too far inward, so lean the forearm outward
+    if(dfc>0){l.d.addScaledVector(abO,dfc/AG.fL).normalize();var vin=l.v.dot(abO);if(vin<0)l.v.addScaledVector(abO,-vin);}
+    if(pc<pc0-1e-4){var vi2=l.v.dot(abO);if(vi2<0)l.v.addScaledVector(abO,-vi2);}   // no inward velocity into the stop
+   }else
    l.d.copy(ud).multiplyScalar(Math.cos(pc)).addScaledVector(abC,Math.sin(pc));                    // stay in the elbow's bend plane
    l.v.addScaledVector(abH,-l.v.dot(abH));if(pc!==ps)l.v.multiplyScalar(0.5);
    var soft=ELB_MIN+0.3-pc;if(soft>0){tmp.copy(abC).multiplyScalar(Math.cos(pc)).addScaledVector(ud,-Math.sin(pc));l.v.addScaledVector(tmp,soft*soft*70*dt);}   // passive tension: eases away from lock-out
@@ -1911,6 +1935,35 @@ var HJ=[['CC_Base_L_Upperarm_9','CC_Base_L_Forearm_8','CC_Base_L_Hand_7',1,.03,2
  ['CC_Base_L_Thigh_2','CC_Base_L_Calf_1','CC_Base_L_Foot_0',-1,.02,2.5],['CC_Base_R_Thigh_5','CC_Base_R_Calf_4','CC_Base_R_Foot_3',-1,.02,2.5]],hjB=null,
  hgA=new THREE.Vector3(),hgB=new THREE.Vector3(),hgC=new THREE.Vector3(),hgD=new THREE.Vector3(),hgE=new THREE.Vector3(),hgT=new THREE.Vector3(),
  hgQ=new THREE.Quaternion(),hgQ2=new THREE.Quaternion();
+/* Cross guard: runs on the FINAL pose in flight. If a blend (entry pose, landing clip, spin forces) leaves a wrist past the suit's midline limit,
+   the forearm is swung about the elbow just far enough (outward, then the upper arm about the shoulder) to put it back. Fades out as the landing
+   clip takes over (A.lw), so touchdown poses are never altered. */
+var cgN=null,cgS=new THREE.Vector3(),cgE=new THREE.Vector3(),cgW=new THREE.Vector3(),cgO=new THREE.Vector3(),cgA=new THREE.Vector3(),cgB=new THREE.Vector3(),cgQ=new THREE.Quaternion(),cgQ2=new THREE.Quaternion(),cgPS=new THREE.Vector3();
+function cgSwing(bone,pivot,from,to){   // rotate `bone` (and everything under it) about world point `pivot` taking direction from -> to
+ cgQ.setFromUnitVectors(from,to);bone.getWorldQuaternion(cgQ2);cgQ.multiply(cgQ2);
+ bone.parent.getWorldQuaternion(cgQ2).invert();bone.quaternion.copy(cgQ2.multiply(cgQ)).normalize();bone.updateMatrixWorld(true);}
+function crossGuard(){
+ if(!astro)return;if(!AG.ok){armGeoInit();if(!AG.ok)return;}
+ var wgt=1-Math.min(1,A.lw||0);if(wgt<.02)return;
+ if(!cgN)cgN=[['CC_Base_L_Upperarm_9','CC_Base_L_Forearm_8','CC_Base_L_Hand_7',-1],['CC_Base_R_Upperarm_15','CC_Base_R_Forearm_14','CC_Base_R_Hand_13',1]].map(function(n){return {u:astro.getObjectByName(n[0]),f:astro.getObjectByName(n[1]),h:astro.getObjectByName(n[2]),s:n[3]};}).filter(function(n){return n.u&&n.f&&n.h;});
+ astro.updateMatrixWorld(true);
+ abU.copy(Y).applyQuaternion(astro.quaternion);abF.copy(BODY_F).applyQuaternion(astro.quaternion);abR.crossVectors(abF,abU).normalize();
+ var minL=AG.w*WRIST_IN;
+ for(var i=0;i<cgN.length;i++){var n=cgN[i];
+  cgO.copy(abR).multiplyScalar(n.s);   // this arm's outward direction
+  n.u.getWorldPosition(cgS);n.f.getWorldPosition(cgE);n.h.getWorldPosition(cgW);
+  cgA.copy(cgW).sub(cgE);var fl=cgA.length();if(fl<1e-6)continue;
+  // hand lateral offset from the midline (which passes half-way between the shoulders): shoulder half-width + shoulder->wrist + the palm beyond the wrist
+  cgB.copy(cgW).sub(cgS);
+  var lat=AG.w+cgB.dot(cgO)+(HAND_REACH-1)*cgA.dot(cgO);
+  if(lat>=minL)continue;
+  cgPS.copy(cgA).normalize();cgB.copy(cgPS).addScaledVector(cgO,(minL-lat)*wgt/(fl*HAND_REACH)).normalize();
+  cgSwing(n.f,cgE,cgPS,cgB);                       // 1) swing the forearm about the elbow, outward
+  n.f.getWorldPosition(cgE);cgA.copy(cgE).sub(cgS);
+  var eLat=AG.w+cgA.dot(cgO),eMin=AG.w*.95;
+  if(eLat<eMin){cgPS.copy(cgA).normalize();cgB.copy(cgPS).addScaledVector(cgO,(eMin-eLat)*wgt/AG.uL).normalize();cgSwing(n.u,cgS,cgPS,cgB);}   // 2) elbow itself across: swing the upper arm about the shoulder
+ }
+}
 function hingeGuard(){
   if(!astro)return;
   if(!hjB)hjB=HJ.map(function(h){return {a:astro.getObjectByName(h[0]),b:astro.getObjectByName(h[1]),c:astro.getObjectByName(h[2]),s:h[3],lo:h[4],hi:h[5]};}).filter(function(h){return h.a&&h.b&&h.c;});
@@ -1986,6 +2039,7 @@ if(!astro)return;
    if(A.mode==='fly')limbsStep(dt);
   if(A.mode==='fly'){palmAim();applyLandingPose();snapshotPose();}
    try{hingeGuard();}catch(e){console.warn('hinge guard failed',e);}
+   try{if(A.mode==='fly')crossGuard();}catch(e){console.warn('cross guard failed',e);}
    if(TORSO){try{armClear();}catch(e){TORSO=null;console.warn('arm collider disabled:',e);}}
    if(A.mode==='rec'||(A.mode==='stand'&&A.st>0))capturePose();
    modePrev=A.mode;stPrev=A.st;
