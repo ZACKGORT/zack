@@ -600,7 +600,7 @@ new THREE.GLTFLoader().parse(buf.buffer,"",function(gltf){
     var lamps=[],axisY=new THREE.Vector3(0,1,0),
         p=new THREE.Vector3(),q=new THREE.Quaternion(),f=new THREE.Vector3(),g=new THREE.Vector3(),
         right=new THREE.Vector3(),n=new THREE.Vector3(),aim=new THREE.Vector3(),negAim=new THREE.Vector3(),tmp=new THREE.Vector3();
-    var k=0,enabled=true,lift=0,ANGLE=.55,INTENSITY=1.7,gp=new THREE.Vector3(),hitK=0;
+    var k=0,enabled=true,lift=0,glitchT=0,ANGLE=.55,INTENSITY=1.7,gp=new THREE.Vector3(),hitK=0;
     for(var j=0;j<2;j++){
       var L=new THREE.SpotLight(0xdcefff,0,34,ANGLE,.8,1.2);
       L.castShadow=false;scene.add(L);scene.add(L.target);
@@ -657,31 +657,33 @@ new THREE.GLTFLoader().parse(buf.buffer,"",function(gltf){
         var t=enabled?(api.force?1:THREE.MathUtils.smoothstep(-n.dot(SUN_DIR),-.30,.30)):0;   // api.force=true: lights on everywhere (testing)
         k+=(t-k)*Math.min(1,dt*(t>k?4.5:6));
         if(Math.abs(t-k)<.002)k=t;
+        var kq=k;if(glitchT>0){glitchT-=dt;kq=k*(Math.random()<.55?.05:1);}   // meteor damage: lamps short out and flicker
 
         var lampPos=tmp;
         lamps.forEach(function(x){
-          x.L.intensity=INTENSITY*k*(1+dist*.03);x.L.distance=Math.max(34,dist*2.4);
+          x.L.intensity=INTENSITY*kq*(1+dist*.03);x.L.distance=Math.max(34,dist*2.4);
           x.L.position.copy(p).addScaledVector(n,.12).addScaledVector(g,.16).addScaledVector(right,x.side);
           x.L.target.position.copy(x.L.position).addScaledVector(aim,BL);
           x.L.target.updateMatrixWorld();
-          x.B.visible=k>.01;
+          x.B.visible=kq>.01;
           if(x.B.visible){
             x.B.position.copy(x.L.position).addScaledVector(aim,BL*.5);
             negAim.copy(aim).negate();
             x.B.quaternion.setFromUnitVectors(axisY,negAim);   // cone tip (+Y) sits on the lamp, mouth opens toward the ground
             x.B.scale.set(Math.tan(ANGLE)*BL,BL,Math.tan(ANGLE)*BL);
-            x.B.material.uniforms.uOp.value=.4*k;
+            x.B.material.uniforms.uOp.value=.4*kq;
           }
         });
         // soft fill so the terrain around him visibly lights up, not just the beam hot-spots
         if(hit)fill.position.copy(gp).addScaledVector(n,1.4);
-        fill.distance=13+alt*1.2;fill.intensity=.45*k*hitK*(1+alt*.04);
+        fill.distance=13+alt*1.2;fill.intensity=.45*kq*hitK*(1+alt*.04);
 
         // lift bloom while lit, without fighting theme switches
         var base=bloom.strength-lift;
-        lift=.2*k;
+        lift=.2*kq;
         bloom.strength=base+lift;
       },
+      glitch:function(sec){glitchT=sec||2;},
       setEnabled:setEnabled,
       get enabled(){return enabled;},
       get intensity(){return k;}
@@ -736,7 +738,7 @@ var A={mode:'stand',blend:0,rest:0,t:0,hs:0,e:0,held:false,react:0,lw:0,ct:0,wd:
    poseBones: every bone the clip drives, with its sampler, so any of them can be posed at any clip time
    A.lw     : 0..1 how far the whole body has been pulled onto the clip pose;  A.ct : the clip time it is posed at */
 var touchT=0.27,LEAD=0.55,PREP_RATE=6,PRED_H=1/120,PRED_MAX=6,SEAM_T=0.2,LP={tti:Infinity,nx:0,ny:1,nz:0,k:-1,skip:0},poseBones=[],seamOn=false,sq=new THREE.Quaternion(),sq2=new THREE.Quaternion();
-var MD={on:false,r0:0,fD:new THREE.Vector3(1,0,0),eD:new THREE.Vector3(-1,0,0)},MDC={thrust:1.0,torque:1.8,turn:1.1,spinDamp:.35};
+var MD={on:false,pend:false,r0:0,fD:new THREE.Vector3(1,0,0),eD:new THREE.Vector3(-1,0,0)},MDC={thrust:1.0,torque:1.8,turn:1.1,spinDamp:.35};
 /* Leader-arm suit limits (rad): the wrist's flexion/extension range in a pressurised glove, the elbow flexion the leading arm settles at,
    and how far inside the shoulder's hard stop the leading arm is aimed (so it never rests pressed against the bearing). */
 var SOLO_WRIST=1.0,SOLO_ELB=.42,SOLO_SH=.9;
@@ -1350,7 +1352,7 @@ function startMattDamonVideoOnce(){
 })();
 
 var METEOR=(function(){
- var active=null, sparks=[], debris=[], crater=null, crown=null, cooldown=0;
+ var active=null, sparks=[], debris=[], crater=null, crown=null, cooldown=0, impactHook=null;
  var sparkGeo=new THREE.SphereGeometry(.028,6,5);
  var sparkMat=new THREE.MeshBasicMaterial({color:0x9ef6ff,transparent:true,opacity:1,blending:THREE.AdditiveBlending,depthWrite:false});
  var zAxis=new THREE.Vector3(0,0,1), yAxis=new THREE.Vector3(0,1,0);
@@ -1410,6 +1412,7 @@ var METEOR=(function(){
   try{burst(point,normal,power,size);}catch(e){}
   try{makeCrown(point,normal,size);}catch(e){}
   try{HERO_BURST.spawn(point,normal,size);}catch(e){console.warn('Hero burst failed:',e);}
+  var ih=impactHook;impactHook=null;
   if(astro){
    var delta=Pc.clone().sub(point),dist=delta.length(),radius=2.4+size*3.6;
    if(dist<radius){
@@ -1428,6 +1431,7 @@ var METEOR=(function(){
     V.clampLength(0,13);W.clampLength(0,5.5);GM=1;
    }
   }
+  if(ih)try{ih(point,normal);}catch(e){console.warn('meteor hook failed',e);}
  }
  function launch(requestedTarget){
   if(active||cooldown>0||!astro)return;
@@ -1485,6 +1489,7 @@ var METEOR=(function(){
   scene.add(root);
   active={root:root,core:core,mid:mid,halo:halo,tip:tip,start:start,target:target,dir:dir,elapsed:0,duration:travel,speed:speed,power:THREE.MathUtils.clamp(size*(speed/110),.5,1.55),size:size,trail:0};
   cooldown=0.85;
+  return true;
  }
  function step(dt){
   cooldown=Math.max(0,cooldown-dt);
@@ -1522,7 +1527,7 @@ var METEOR=(function(){
   if(crater){crater.age+=dt;var f=Math.max(0,1-Math.max(0,crater.age-crater.duration+.85)/.85);crater.mats.forEach(function(x){x.opacity=f;});crater.group.scale.setScalar(1+.05*Math.min(1,crater.age));if(f<=0){removeObject(crater.group);crater=null;}}
   if(crown){crown.age+=dt;var u2=Math.min(1,crown.age/crown.duration),fade=Math.pow(1-u2,1.4);crown.mats.forEach(function(x){x.opacity=fade;});crown.group.scale.setScalar(crown.size*(.3+u2*1.15));crown.group.rotation.y+=dt*1.1;if(u2>=1){removeObject(crown.group);crown=null;}}
  }
- return {launch:launch,step:step};
+ return {launch:launch,step:step,onNextImpact:function(f){impactHook=f;}};
 })();
 
 
@@ -1750,18 +1755,36 @@ el.addEventListener('pointerleave', clearLongPress);
    orbit keeper nudges radius and speed toward a low circular orbit so he neither crashes nor escapes. Indefinite: no fuel is spent.
    Toggle: the card's back button, or X. Landing / grabbing him ends it. */
 var mdN=new THREE.Vector3(),mdT=new THREE.Vector3(),mdR=new THREE.Vector3(),mdF=new THREE.Vector3(),mdQ=new THREE.Vector3();
-function mdUI(){var b=document.getElementById('mdBtn');if(b){b.classList.toggle('on',MD.on);b.setAttribute('aria-pressed',MD.on?'true':'false');}}
+function mdUI(){var b=document.getElementById('mdBtn');var on=MD.on||MD.pend;if(b){b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false');}}
+function mdEngage(){MD.pend=false;if(A.mode==='stand')launch();landReq=false;GM=1;MD.r0=D0+Math.max(3.2,MR*.2);MD.on=true;FX.solo.on=true;mdUI();}
+/* World lore: from the ground, Matt Damon mode begins with a meteor strike close to him. The hit damages the suit (helmet lamps
+   short out and flicker), throws him off the surface and sends him spinning into zero gravity, where the damaged palm thruster takes over. */
+function mdStrike(){
+ var n=Pc.clone().sub(C).normalize(),t=new THREE.Vector3().crossVectors(n,Y);if(t.lengthSq()<.04)t.crossVectors(n,tmp.set(1,0,0));
+ t.normalize().applyAxisAngle(n,Math.random()*Math.PI*2);
+ var a=(2.6+Math.random()*.8)/MR,tn=n.clone().multiplyScalar(Math.cos(a)).addScaledVector(t,Math.sin(a)).normalize();
+ var tgt=C.clone().addScaledVector(tn,MR);
+ METEOR.onNextImpact(function(){
+  try{if(window.__helmetLamps)window.__helmetLamps.glitch(3.2);}catch(_e){}
+  if(!MD.pend)return;                                   // cancelled while the rock was falling
+  if(A.mode==='fly')W.addScaledVector(new THREE.Vector3(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize(),2.4).clampLength(0,5.5);  // tumble
+  mdEngage();
+ });
+ if(METEOR.launch(tgt)){MD.pend=true;return true;}
+ METEOR.onNextImpact(null);return false;
+}
 function mdSet(on){
+ if(on&&MD.pend)return;
+ if(!on&&MD.pend){MD.pend=false;mdUI();return;}
  if(on===MD.on)return;
  if(on){
   if(!astro||A.mode==='rec')return;
   startMattDamonVideoOnce();
   try{AUDIO.unlock();}catch(_e){}
   if(A.held)release();
-  if(A.mode==='stand')launch();
-  landReq=false;GM=1;MD.r0=D0+Math.max(3.2,MR*.2);MD.on=true;FX.solo.on=true;
- }else{MD.on=false;FX.solo.on=false;FX.solo.ok=false;}
- mdUI();
+  if(A.mode==='stand'&&mdStrike()){mdUI();return;}     // on the ground: the strike starts it
+  mdEngage();
+ }else{MD.on=false;FX.solo.on=false;FX.solo.ok=false;mdUI();}
 }
 (function(){var b=document.getElementById('mdBtn');if(b)b.addEventListener('click',function(){mdSet(!MD.on);});})();
 addEventListener('keydown',function(e){
