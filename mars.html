@@ -87,7 +87,7 @@ canvas{display:block;width:100%;height:100%}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg);font-size:13px}
 </style></head><body>
 <div id="load">loading moon…</div>
-<button id="themeBtn" type="button" aria-label="Switch theme" title="Switch theme [B]">◐ Default</button>
+<div id="topRight"><button id="sfxBtn" type="button" aria-pressed="true" aria-label="Sound effects" title="Sound effects on — click to mute">♪ SFX</button><button id="themeBtn" type="button" aria-label="Switch theme" title="Switch theme [B]">◐ Default</button></div>
 <button id="meteorBtn" aria-label="Fire meteor strike">⚡ Meteor [M]</button>
 <button id="recBtn">● Record [Enter]</button>
 <section id="vid" aria-label="Zack.cx video player">
@@ -328,6 +328,15 @@ html[data-theme="mono"] #fuel i{background:#fff;box-shadow:0 0 8px #ffffff99}
 html[data-theme="mono"] #fuel.low i{background:#7a7a7a;box-shadow:none}
 html[data-theme="mono"] .meteor-reticle:before,html[data-theme="mono"] .meteor-reticle:after{border-color:#fff!important;box-shadow:0 0 8px #ffffff88!important}
 html[data-theme="mono"] .meteor-reticle i{border-color:#ffffff66!important}
+</style>
+<style id="sfx-toggle-css">
+#topRight{position:fixed;z-index:81;right:calc(14px + env(safe-area-inset-right,0px));top:calc(14px + env(safe-area-inset-top,0px));display:flex;align-items:center;gap:8px}
+#topRight #themeBtn{position:static;right:auto;top:auto}
+#sfxBtn{background:#0008;color:var(--fg);border:1px solid #fff4;border-radius:8px;padding:6px 11px;font:600 11px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+#sfxBtn:hover{border-color:#fff9;color:#fff}
+#sfxBtn[aria-pressed="false"]{opacity:.6;text-decoration:line-through}
+html[data-theme="mono"] #sfxBtn{background:#000c;border-color:#ffffff66;color:#fff}
+@media(max-width:767px),(max-height:520px){#sfxBtn{padding:5px 9px;font-size:10px}}
 </style>
 <style id="right-rail-joystick-layout">
 @media (max-width:767px){
@@ -2430,12 +2439,13 @@ addEventListener('resize',resize);resize();
    so WebM recordings contain the music bed and every synthesized effect. */
 var AUDIO=(function(){
  var ctx=null,master=null,fxBus=null,musicBus=null,dest=null,mediaNode=null,mediaGain=null;
- var unlocked=false,started=false,oscillators=[],lastThrust=0;
+ var unlocked=false,started=false,oscillators=[],lastThrust=0,sfxOn=true;
+ try{sfxOn=localStorage.getItem('zackcx-sfx')!=='off';}catch(_e){}
  function ensure(){
   if(ctx)return true;
   var AC=window.AudioContext||window.webkitAudioContext;if(!AC)return false;
   ctx=new AC();master=ctx.createGain();master.gain.value=.82;
-  fxBus=ctx.createGain();fxBus.gain.value=.9;musicBus=ctx.createGain();musicBus.gain.value=.19;
+  fxBus=ctx.createGain();fxBus.gain.value=sfxOn?.9:0;musicBus=ctx.createGain();musicBus.gain.value=.19;
   var spaceDelay=ctx.createDelay(1.2),spaceFeedback=ctx.createGain(),spaceWet=ctx.createGain();spaceDelay.delayTime.value=.23;spaceFeedback.gain.value=.19;spaceWet.gain.value=.14;
   fxBus.connect(master);fxBus.connect(spaceDelay);spaceDelay.connect(spaceFeedback);spaceFeedback.connect(spaceDelay);spaceDelay.connect(spaceWet);spaceWet.connect(master);
   musicBus.connect(master);master.connect(ctx.destination);
@@ -2464,7 +2474,19 @@ var AUDIO=(function(){
  function grab(){unlock();tone(440,.16,'sine',.055,1.8,-.2);tone(660,.22,'sine',.035,.7,.2);}
  function release(){unlock();noise(.32,.045,500,5200,0);tone(260,.3,'triangle',.045,.5,0);}
  function land(){unlock();noise(.8,.16,45,650,0);tone(48,.95,'sine',.22,.55,0);tone(76,.55,'triangle',.075,.4,0);tone(210,.32,'sine',.045,.55,0);}
- function impact(){unlock();noise(.7,.13,120,4200,0);tone(42,1.1,'sine',.22,.42,0);tone(720,.22,'triangle',.07,.18,0);}
+ /* Meteor impact: a very soft, low "tuft" - a dull puff of low-passed noise with a gentle attack, plus a faint low thump. No ping, no boom. */
+ function puff(){
+  if(!ensure())return;var t=ctx.currentTime,dur=.46,n=Math.floor(ctx.sampleRate*dur),b=ctx.createBuffer(1,n,ctx.sampleRate),d=b.getChannelData(0);
+  for(var i=0;i<n;i++){d[i]=(Math.random()*2-1)*Math.pow(1-i/n,1.6);}
+  var src=ctx.createBufferSource(),lp=ctx.createBiquadFilter(),g=ctx.createGain();
+  src.buffer=b;lp.type='lowpass';lp.Q.value=.3;lp.frequency.setValueAtTime(820+Math.random()*160,t);lp.frequency.exponentialRampToValueAtTime(240,t+dur);
+  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.05,t+.035);g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+  src.connect(lp);lp.connect(g);g.connect(fxBus);src.start(t);
+  tone(105,.22,'sine',.035,.62,0);
+ }
+ function impact(){unlock();puff();}
+ function setSfx(on){sfxOn=!!on;try{localStorage.setItem('zackcx-sfx',sfxOn?'on':'off');}catch(_e){}
+  if(ctx&&fxBus){fxBus.gain.cancelScheduledValues(ctx.currentTime);fxBus.gain.setTargetAtTime(sfxOn?.9:0,ctx.currentTime,.015);}}
  function thruster(power){if(!ensure())return;var now=ctx.currentTime;if(now-lastThrust<.13)return;lastThrust=now;var f=65+Math.random()*35;tone(f,.16,'sawtooth',.025+(power||0)*.012,1.5,-.15);noise(.13,.018,450,2600,.15);}
  function tracks(){if(!ensure())return [];return dest.stream.getAudioTracks();}
  var idleVideoWasPlaying=false;
@@ -2481,8 +2503,14 @@ var AUDIO=(function(){
   }
  }
  function state(){return {ready:!!ctx,unlocked:unlocked,recordable:!!dest};}
- return {unlock:unlock,launch:launch,grab:grab,release:release,land:land,impact:impact,thruster:thruster,tracks:tracks,state:state,setIdle:setIdle};
+ return {unlock:unlock,launch:launch,grab:grab,release:release,land:land,impact:impact,thruster:thruster,tracks:tracks,state:state,setIdle:setIdle,setSfx:setSfx,sfx:function(){return sfxOn;}};
 })();
+
+/* SFX toggle (top-right): mutes / unmutes the synthesized sound effects. */
+(function(){var b=document.getElementById('sfxBtn');if(!b)return;
+ function paint(){var on=AUDIO.sfx();b.textContent=(on?'\u266a':'\u00d7')+' SFX';b.setAttribute('aria-pressed',on?'true':'false');b.title=on?'Sound effects on \u2014 click to mute':'Sound effects muted \u2014 click to unmute';}
+ b.addEventListener('click',function(){AUDIO.setSfx(!AUDIO.sfx());paint();b.blur();});
+ paint();})();
 
 /* ================= WEBM RECORD =================
    Captures the post-processed canvas (EffectComposer output) to WebM via MediaRecorder.
