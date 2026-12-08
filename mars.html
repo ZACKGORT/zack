@@ -155,7 +155,7 @@ apply();})();
 </script>
 <div id="edgePads" aria-hidden="true"><i class="ep" data-x="0" data-y="1"></i><i class="ep" data-x="0" data-y="-1"></i><i class="ep" data-x="-1" data-y="0"></i><i class="ep" data-x="1" data-y="0"></i><i class="ep" data-x="-1" data-y="1"></i><i class="ep" data-x="1" data-y="1"></i><i class="ep" data-x="-1" data-y="-1"></i><i class="ep" data-x="1" data-y="-1"></i></div>
 <div id="flightStick" aria-hidden="true"><i class="ring ring-outer"></i><i class="ring ring-middle"></i><i class="ring ring-inner"></i></div>
-<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Launch / Land toggles flight · steer in space with the concentric inertial stick or WASD / arrows / TFGH · Q E / R Y rotate left / right · C toggles outer orbit · M meteor · X Matt Damon · Enter record</div>
+<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space or Launch / Land toggles flight · right-click on the ground to launch · steer in space with the concentric inertial stick or WASD / arrows / TFGH · Q E / R Y rotate left / right · C toggles outer orbit · M meteor · X Matt Damon · Enter record</div>
 <style>
 #flightStick{position:fixed;z-index:24;left:20px;bottom:calc(22px + env(safe-area-inset-bottom,0px));width:156px;height:112px;border:1px solid #9ddcff55;border-radius:50%;background:radial-gradient(ellipse at center,#16304a55 0%,#07101d66 72%,#02060c88 100%);box-shadow:inset 0 0 22px #7acfff18,0 8px 28px #0008;display:none;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 #flightStick.active{display:block}#flightStick:before,#flightStick:after{content:"";position:absolute;pointer-events:none;background:#9ddcff20}
@@ -1447,11 +1447,13 @@ function syncFlightBtn(){
  flightBtn.setAttribute('aria-label',st==='launch'?'Launch astronaut':(st==='land'?'Begin landing descent':'Landing in progress'));
  flightBtn.disabled=st==='busy';
 }
-if(flightBtn)flightBtn.addEventListener('click',function(){
- if(!astro)return;AUDIO.unlock();
+/* Launch / Land toggle: the HUD button, Space, and right-click while standing all run this one function. */
+function toggleFlight(){
+ if(!astro)return;try{AUDIO.unlock();}catch(_e){}
  if(A.mode==='stand')launch();else if(A.mode==='fly'&&!landReq)slam();
  syncFlightBtn();
-});
+}
+if(flightBtn)flightBtn.addEventListener('click',toggleFlight);
 var mobileMeteor=document.getElementById('mobileMeteor');
 /* Inertial spacewalk stick: input applies acceleration; releasing it leaves the astronaut drifting. */
 var flightStick=document.getElementById('flightStick'),stickPointer=-1,stickDX=0,stickDY=0;
@@ -1467,7 +1469,9 @@ var flightStickOn=null;
 function syncFlightStick(){var on=!!(astro&&A.mode==='fly'&&!A.held&&!landReq);if(on!==flightStickOn){flightStickOn=on;flightStick.style.opacity=on?'1':'.34';flightStick.style.pointerEvents=on?'auto':'none';}if(!on&&stickPointer!==-1)resetFlightStick();}
 
 el.addEventListener('pointerdown',function(e){
- if(e.button===2){e.preventDefault();e.stopImmediatePropagation();hopPress();return;}
+ if(e.button===2){e.preventDefault();e.stopImmediatePropagation();
+  if(astro&&A.mode==='stand'){toggleFlight();return;}   /* standing on the ground: right-click = Launch (same as the button / Space) */
+  hopPress();return;}                                    /* in flight: unchanged thruster nudge / hold-boost */
  if(!astro)return;setRay(e);
  if(hit()){A.held=true;resetFlightStick();landReq=false;PALM.t=Math.min(PALM.t,.15);A.st=0;controls.enabled=false;el.setPointerCapture(e.pointerId);el.style.cursor='grabbing';
   plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(tmp),hp);offv.copy(Pc).sub(hp);tp.copy(Pc);
@@ -2516,7 +2520,10 @@ var RECORD=(function(){
   if((!isSpace && !isM) || e.repeat || e.ctrlKey || e.altKey || e.metaKey)return;
   var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
   e.preventDefault(); // blocks page scroll on Space
-  METEOR.launch();
+  if(isSpace){
+   var ae=document.activeElement;if(ae&&ae.tagName==='BUTTON')ae.blur();   // a focused HUD button must not also "click" on Space keyup
+   toggleFlight();                                                          // Space = Launch / Land
+  }else METEOR.launch();                                                    // M = meteor
  });
 // Suspend the entire scene while its tab is backgrounded. Audio/video are paused too;
 // on return, reset the clock origin so no hidden-tab time is simulated as a giant frame.
