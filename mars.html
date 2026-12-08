@@ -1376,6 +1376,7 @@ function initPhysics(m){
  controls.target.copy(homeT);camera.position.copy(homeT).add(new THREE.Vector3(.22,.12,1).normalize().multiplyScalar(camDist));
  camera.far=600;camera.updateProjectionMatrix();controls.update();
  try{FX.init();}catch(e){FX_ON=false;console.warn('FX init failed',e);}
+  fpInit();
 }
 function setRay(e){var r=el.getBoundingClientRect();ndc.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(ndc,camera);}
 function hit(){sph.set(Pc,1.3);return ray.ray.intersectSphere(sph,hp);}
@@ -1785,9 +1786,11 @@ function rec(dt){
   // Position remains fixed at the surface contact point while the supplied pose plays.
   A.t+=dt;
   if(A.t>=(A.recDur||0.9)){
-   A.mode='stand';seamOn=false;
-   if(landingAction)landingAction.stop();
-   beginSettle();
+   for(var _i=0;_i<poseBones.length;_i++){var _p=poseBones[_i];if(!_p.z)_p.z=new THREE.Quaternion();_p.z.copy(_p.b.quaternion);}   // the pose on screen right now
+    A.mode='stand';seamOn=false;
+    if(landingAction)landingAction.stop();   // NB: stop() rewinds every bone to its pre-clip value; put the final landing pose straight back so nothing snaps
+    restorePose();
+    beginSettle();
   }
 }
 /* ---- floating loop (float-fall.fbx, rotations only, baked) ----
@@ -2145,6 +2148,71 @@ function hingeGuard(){
   }
 }
 /* "last pose actually drawn" bookkeeping so every animation<->ragdoll handoff starts from what is on screen, not from a stale or idle pose */
+
+/* ---- foot planting ----
+   The landing clip is rotation-only (no hip translation), so with the pelvis pinned the legs folding into the crouch lifted the boots
+   ~0.4 units off the ground and skated them. Now the soles are sampled from the boot mesh, and for the whole landing (clip + settle)
+   the body is shifted so the lowest sole stays on the regolith and the feet's centroid stays where they first touched.
+   The shift is applied after the final pose and removed at the start of the next frame, so it never accumulates and Pc / camera are untouched. */
+var FP={ok:false,pts:[],ref:0,sh:new THREE.Vector3(),H:new THREE.Vector3(),F0:new THREE.Vector3(),hasF0:false,gnd:false,hh:null,px:null,w:0};
+var fpV=new THREE.Vector3(),fpN=new THREE.Vector3(),fpS=new THREE.Vector3(),fpCen=new THREE.Vector3(),FP_EPS=.022;
+function fpInit(){
+  try{
+   var sk=null;astro.traverse(function(o){if(o.isSkinnedMesh)sk=o;});if(!sk)return;
+   astro.updateMatrixWorld(true);sk.skeleton.update();
+   var feet=[astro.getObjectByName('CC_Base_L_Foot_0'),astro.getObjectByName('CC_Base_R_Foot_3')];if(!feet[0]||!feet[1])return;
+   var side=new Map();feet.forEach(function(f,i){f.traverse(function(o){side.set(o,i);});});
+   var bones=sk.skeleton.bones,pa=sk.geometry.attributes.position,si=sk.geometry.attributes.skinIndex,sw=sk.geometry.attributes.skinWeight;
+   var cand=[[],[]],mn=[1e9,1e9],v=new THREE.Vector3(),n,k;
+   for(n=0;n<pa.count;n++){
+    var bi=-1,bw=0;for(k=0;k<4;k++){var w=gc(sw,n,k);if(w>bw){bw=w;bi=gc(si,n,k);}}
+    var b=bones[bi];if(!b||bw<.5||!side.has(b))continue;
+    v.fromBufferAttribute(pa,n);sk.boneTransform(n,v);v.applyMatrix4(sk.matrixWorld);
+    var h=v.distanceTo(C)-MR,sd=side.get(b);cand[sd].push({b:b,h:h,w:v.clone()});if(h<mn[sd])mn[sd]=h;
+   }
+   for(var sd2=0;sd2<2;sd2++){
+    var c=cand[sd2].filter(function(o){return o.h<mn[sd2]+.05;}),step=Math.max(1,Math.floor(c.length/40));
+    for(var j=0;j<c.length;j+=step)FP.pts.push({b:c[j].b,lp:c[j].b.worldToLocal(c[j].w.clone())});
+   }
+   if(FP.pts.length<8){FP.pts=[];return;}
+   FP.ref=Math.min(mn[0],mn[1]);FP.hh=new Float32Array(FP.pts.length);FP.px=new Float32Array(FP.pts.length*3);FP.ok=true;
+  }catch(e){FP.ok=false;console.warn('foot planting init failed',e);}
+}
+function fpMeasure(){   // smooth-min sole height + weighted contact centroid, from the pose currently on the skeleton
+  var P=FP.pts,N=P.length,hmin=1e9,i,h;
+  for(i=0;i<N;i++){fpV.copy(P[i].lp).applyMatrix4(P[i].b.matrixWorld);h=fpV.distanceTo(C)-MR;FP.hh[i]=h;FP.px[i*3]=fpV.x;FP.px[i*3+1]=fpV.y;FP.px[i*3+2]=fpV.z;if(h<hmin)hmin=h;}
+  var sum=0,cx=0,cy=0,cz=0,wi;
+  for(i=0;i<N;i++){wi=Math.exp(-(FP.hh[i]-hmin)/FP_EPS);sum+=wi;cx+=wi*FP.px[i*3];cy+=wi*FP.px[i*3+1];cz+=wi*FP.px[i*3+2];}
+  fpCen.set(cx/sum,cy/sum,cz/sum);return hmin-FP_EPS*Math.log(sum);
+}
+function fpUndo(){
+  if(FP.sh.x||FP.sh.y||FP.sh.z){
+   if(A.mode==='fly'&&FP.gnd)Pc.add(FP.sh);   // picked up / launched while planted: keep where he visibly is, no pop
+   else astro.position.sub(FP.sh);
+   FP.sh.set(0,0,0);
+  }
+  FP.gnd=false;
+}
+function fpApply(){
+  if(!FP.ok)return;
+  var w=A.mode==='rec'?1:(A.mode==='stand'&&A.st>0?A.st*A.st*(3-2*A.st):0),air=false;
+  if(w<=0.0005){
+   if(FP.hasF0&&A.mode==='stand'){astro.position.add(FP.H);astro.updateMatrixWorld(true);}   // settle finished: he simply stands where his feet are (keeps the planted feet from sliding back)
+   FP.hasF0=false;FP.H.set(0,0,0);
+   // final descent: the boots meet the ground slightly before the body's contact radius does (legs are extended), so stop the body there
+   if(A.mode!=='fly'||A.held||Pc.distanceTo(C)-D0>1.6)return;
+   air=true;w=1;
+  }
+  astro.updateMatrixWorld(true);
+  fpN.copy(Pc).sub(C).normalize();
+  var hs=fpMeasure(),dv=FP.ref-hs;dv=air?Math.max(0,Math.min(.4,dv)):Math.max(-.7,Math.min(.4,dv));
+  if(air){fpS.copy(fpN).multiplyScalar(dv);FP.sh.copy(fpS);astro.position.add(fpS);astro.updateMatrixWorld(true);return;}
+  fpS.copy(fpN).multiplyScalar(dv*w);fpCen.addScaledVector(fpN,dv*w);   // contact centroid after the vertical correction
+  if(!FP.hasF0){FP.F0.copy(fpCen);FP.hasF0=true;}
+  v0.copy(FP.F0).sub(fpCen);v0.addScaledVector(fpN,-v0.dot(fpN));if(v0.length()>.6)v0.setLength(.6);
+  FP.H.copy(v0);fpS.add(v0);
+  FP.sh.copy(fpS);FP.gnd=true;astro.position.add(fpS);astro.updateMatrixWorld(true);
+}
 var modePrev='stand',stPrev=0;
 function capturePose(){for(var i=0;i<poseBones.length;i++){var p=poseBones[i];if(!p.z)p.z=new THREE.Quaternion();p.z.copy(p.b.quaternion);}}
 function restorePose(){for(var i=0;i<poseBones.length;i++){var p=poseBones[i];if(p.z)p.b.quaternion.copy(p.z);}}
@@ -2162,6 +2230,7 @@ addEventListener('blur',function(){flightKeys=Object.create(null);updateFlightKe
 function updateFlightKeys(){flightKeyX=(flightKeys.a||flightKeys.arrowleft||flightKeys.f?-1:0)+(flightKeys.d||flightKeys.arrowright||flightKeys.h?1:0);flightKeyY=(flightKeys.w||flightKeys.arrowup||flightKeys.t?1:0)+(flightKeys.s||flightKeys.arrowdown||flightKeys.g?-1:0);flightKeyX=Math.max(-1,Math.min(1,flightKeyX));flightKeyY=Math.max(-1,Math.min(1,flightKeyY));refreshFlightInput();}
 
 function stepAll(dt){
+ if(astro)fpUndo();
  if(A.mode!=='fly'||A.held)GM=1;
  if(mixer){mixer.timeScale=(A.mode==='rec'?0:1-A.blend);mixer.update(dt);}
  if(A.st>0)applySettle(dt);
@@ -2205,6 +2274,7 @@ if(!astro)return;
    try{hingeGuard();}catch(e){console.warn('hinge guard failed',e);}
    try{if(A.mode==='fly')crossGuard();}catch(e){console.warn('cross guard failed',e);}
    if(TORSO){try{armClear();}catch(e){TORSO=null;console.warn('arm collider disabled:',e);}}
+   try{fpApply();}catch(e){FP.ok=false;console.warn('foot planting disabled',e);}
    if(A.mode==='rec'||(A.mode==='stand'&&A.st>0))capturePose();
    modePrev=A.mode;stPrev=A.st;
   if(DEBUG&&A.mode!=='stand'){if(!dbgEl){dbgEl=document.createElement('div');dbgEl.style.cssText='margin-top:4px;color:#8fd';document.getElementById('hud').appendChild(dbgEl);}
