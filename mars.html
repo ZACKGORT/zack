@@ -202,7 +202,7 @@ apply();})();
 </script>
 <div id="edgePads" aria-hidden="true"><i class="ep" data-x="0" data-y="1"></i><i class="ep" data-x="0" data-y="-1"></i><i class="ep" data-x="-1" data-y="0"></i><i class="ep" data-x="1" data-y="0"></i><i class="ep" data-x="-1" data-y="1"></i><i class="ep" data-x="1" data-y="1"></i><i class="ep" data-x="-1" data-y="-1"></i><i class="ep" data-x="1" data-y="-1"></i></div>
 <div id="flightStick" aria-hidden="true"><i class="ring ring-outer"></i><i class="ring ring-middle"></i><i class="ring ring-inner"></i></div>
-<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space tap: bunny hop · Space hold: boost until fuel runs out · in flight, hold Space to accelerate toward the ground (brief lockout after launch) · Launch / Land button · right-click on ground: quick tap bunny hop · hold to launch · steer in space with the concentric inertial stick · pack thrusters (both hands mirror): X·B lower · Z·V front-flip · C·N backflip · S·G backward · W·T forward · A·F arc left · D·H arc right · arrows drive · C toggles outer orbit · M meteor · X Matt Damon · Enter: go to cursor · Shift+Enter record</div>
+<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space tap: bunny hop · Space hold: boost until fuel runs out · in flight, hold Space to accelerate toward the ground (brief lockout after launch) · Launch / Land button · right-click on ground: quick tap bunny hop · hold to launch · steer in space with the concentric inertial stick · pack thrusters (both hands mirror): X·B lower · Z·V front-flip · C·N backflip · S·G backward · W·T forward · A·F arc left · D·H arc right · arrows drive · C toggles outer orbit · M meteor · X Matt Damon · Enter tap: face cursor target · hold Enter: bunnyhop/spacewalk to target · Shift+Enter record</div>
 <style>
 #flightStick{position:fixed;z-index:24;left:20px;bottom:calc(22px + env(safe-area-inset-bottom,0px));width:156px;height:112px;border:1px solid #9ddcff55;border-radius:50%;background:radial-gradient(ellipse at center,#16304a55 0%,#07101d66 72%,#02060c88 100%);box-shadow:inset 0 0 22px #7acfff18,0 8px 28px #0008;display:none;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 #flightStick.active{display:block}#flightStick:before,#flightStick:after{content:"";position:absolute;pointer-events:none;background:#9ddcff20}
@@ -3023,58 +3023,71 @@ function updateFlightKeys(){
 /* ================= ENTER: TARGET + REORIENT =================
    Enter takes the point of the moon under the cursor, flashes an ellipse there, and glides him to it,
    righting him on the way so he meets the ground upright and plays the normal landing. */
-var NAV={on:false,t:0,dur:1,arc:0,r0:0,n0:new THREE.Vector3(),n1:new THREE.Vector3(),q0:new THREE.Quaternion(),q1:new THREE.Quaternion(),turn:new THREE.Quaternion()};
-var navPtr={x:0,y:0,over:false},navN=new THREE.Vector3(),navP=new THREE.Vector3(),navQ=new THREE.Quaternion();
+var NAV={on:false,t:0,dur:1,arc:0,r0:0,n0:new THREE.Vector3(),n1:new THREE.Vector3(),q0:new THREE.Quaternion(),q1:new THREE.Quaternion(),turn:new THREE.Quaternion(),offset:new THREE.Vector3(),offsetV:new THREE.Vector3(),manualQ:new THREE.Quaternion()};
+var ORIENT={on:false,t:0,dur:.34,q0:new THREE.Quaternion(),q1:new THREE.Quaternion()};
+var navPtr={x:0,y:0,over:false},navN=new THREE.Vector3(),navP=new THREE.Vector3(),navQ=new THREE.Quaternion(),
+ navHead=new THREE.Vector3(),navRight=new THREE.Vector3(),navUp=new THREE.Vector3(),navBasis=new THREE.Matrix4(),navTargetPoint=new THREE.Vector3();
 function navTrack(e){navPtr.x=e.clientX;navPtr.y=e.clientY;navPtr.over=e.target===el;}
 addEventListener('pointermove',navTrack,true);addEventListener('pointerdown',navTrack,true);
 document.documentElement.addEventListener('pointerleave',function(){navPtr.over=false;});
-/* indicator: white glow on the night side, brushed ink on the sunlit side */
+/* One consistent luminous target on both the sunlit and dark hemispheres. */
 var MARK={scene:new THREE.Scene(),mesh:null,t:0,dur:1.25,ink:false,tex:{}};
 function markTexture(ink){
- var k=ink?'ink':'glow';if(MARK.tex[k])return MARK.tex[k];
+ var k='glow';if(MARK.tex[k])return MARK.tex[k];
  var c=document.createElement('canvas');c.width=c.height=256;var g=c.getContext('2d');
- g.translate(128,128);g.scale(1,.66);g.lineCap='round';
- if(ink){   // one brush stroke: swelling width, tapered tail, ends that overlap
-  g.strokeStyle='#120d09';var N=140,a0=-2.5,span=Math.PI*2+.45;
-  for(var i=0;i<N;i++){var u=i/N,a=a0+span*u,b=a0+span*(i+1.6)/N;
-   g.lineWidth=2+11*Math.pow(Math.sin(Math.PI*Math.min(1,u*.9+.07)),.8);
-   g.beginPath();g.arc(0,0,96+3*Math.sin(u*7)-5*u,a,b);g.stroke();}
- }else{
-  g.strokeStyle='#fff';g.shadowColor='#fff';
-  [[26,10],[12,7],[4,5]].forEach(function(p){g.shadowBlur=p[0];g.lineWidth=p[1];g.beginPath();g.arc(0,0,96,0,Math.PI*2);g.stroke();});
- }
+ g.translate(128,128);g.scale(1,.66);g.lineCap='round';g.strokeStyle='#fff';g.shadowColor='#fff';
+ [[26,10],[12,7],[4,5]].forEach(function(p){g.shadowBlur=p[0];g.lineWidth=p[1];g.beginPath();g.arc(0,0,96,0,Math.PI*2);g.stroke();});
  var t=new THREE.CanvasTexture(c);return MARK.tex[k]=t;
 }
 function markShow(n){
- var ink=n.dot(SUN_DIR)>0.04;
  if(!MARK.mesh){MARK.mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,toneMapped:false,fog:false,side:THREE.DoubleSide}));MARK.mesh.renderOrder=5;}
- (ink?MARK.scene:scene).add(MARK.mesh);
- var m=MARK.mesh.material;m.map=markTexture(ink);m.depthTest=!ink;m.blending=ink?THREE.NormalBlending:THREE.AdditiveBlending;m.needsUpdate=true;
- // lie flat on the ground, long axis level with the screen
+ scene.add(MARK.mesh);
+ var m=MARK.mesh.material;m.map=markTexture(false);m.depthTest=false;m.blending=THREE.AdditiveBlending;m.needsUpdate=true;
  var x=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0);x.addScaledVector(n,-x.dot(n)).normalize();
  var y=new THREE.Vector3().crossVectors(n,x);
  MARK.mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,n));
  MARK.mesh.position.copy(C).addScaledVector(n,MR+.07);
- MARK.t=0;MARK.ink=ink;MARK.mesh.visible=true;
+ MARK.t=0;MARK.ink=false;MARK.mesh.visible=true;
 }
 function markStep(dt){
  if(!MARK.mesh||!MARK.mesh.visible)return;
  MARK.t+=dt;var u=MARK.t/MARK.dur;if(u>=1){MARK.mesh.visible=false;return;}
  var inn=Math.min(1,u/.18),s=2.1*(1+.55*Math.pow(1-inn,2));
  MARK.mesh.scale.set(s,s,1);
- MARK.mesh.material.opacity=inn*(1-THREE.MathUtils.smoothstep(u,.6,1))*(MARK.ink?.92:1);
+ MARK.mesh.material.opacity=inn*(1-THREE.MathUtils.smoothstep(u,.6,1));
 }
 function markDraw(){
- if(!MARK.ink||!MARK.mesh||!MARK.mesh.visible)return;
+ if(!MARK.mesh||!MARK.mesh.visible)return;
  var ac=renderer.autoClear;renderer.autoClear=false;renderer.setRenderTarget(null);renderer.render(MARK.scene,camera);renderer.autoClear=ac;
 }
-function navStart(){
- if(!astro||!navPtr.over||A.held||meteorAiming)return;
+function navFacing(normal,heading,out){
+ navUp.copy(normal).normalize();
+ navHead.copy(heading).addScaledVector(navUp,-heading.dot(navUp));
+ if(navHead.lengthSq()<1e-7){navHead.copy(BODY_F).applyQuaternion(Q);navHead.addScaledVector(navUp,-navHead.dot(navUp));}
+ navHead.normalize();navRight.crossVectors(navUp,navHead).normalize();
+ navBasis.makeBasis(navRight,navUp,navHead);out.setFromRotationMatrix(navBasis).normalize();
+}
+function navGetTarget(){
+ if(!astro||!navPtr.over||A.held||meteorAiming)return false;
  camera.updateMatrixWorld(true);setRay({clientX:navPtr.x,clientY:navPtr.y});
- var p=ray.ray.intersectSphere(new THREE.Sphere(C,MR),navP);if(!p)return;   // cursor is off the moon
+ var p=ray.ray.intersectSphere(new THREE.Sphere(C,MR),navTargetPoint);if(!p)return false;
+ NAV.n1.copy(p).sub(C).normalize();markShow(NAV.n1);return true;
+}
+/* A quick Enter press only turns the suit toward the luminous cursor target.
+   Holding Enter commits to a high, powered bunny-hop/spacewalk to that location. */
+function navOrient(){
+ if(!navGetTarget())return;
+ var here=navN.copy(Pc).sub(C).normalize();
+ navHead.copy(NAV.n1).addScaledVector(here,-NAV.n1.dot(here));
+ if(navHead.lengthSq()<1e-7)navHead.copy(BODY_F).applyQuaternion(Q);
+ navFacing(here,navHead,ORIENT.q1);
+ ORIENT.q0.copy(Q);ORIENT.t=0;ORIENT.on=true;
+}
+function navStart(){
+ if(!navGetTarget())return;
  try{AUDIO.unlock();}catch(_e){}
+ ORIENT.on=false;
  if(MD.on)mdSet(false);
- NAV.n1.copy(p).sub(C).normalize();markShow(NAV.n1);
  clearGroundRightPress();hopRelease();
  if(A.mode!=='fly'){
   Q.copy(astro.quaternion);Pc.copy(Y).applyQuaternion(Q).add(astro.position);
@@ -3085,17 +3098,18 @@ function navStart(){
  var ang=NAV.n0.angleTo(NAV.n1);
  NAV.turn.setFromUnitVectors(NAV.n0,NAV.n1);
  NAV.q0.copy(Q);
- // shortest rotation that stands him on the target normal, keeping his heading
- navN.copy(Y).applyQuaternion(Q).normalize();
- NAV.q1.setFromUnitVectors(navN,NAV.n1).multiply(Q).normalize();
- NAV.dur=THREE.MathUtils.clamp(1+ang*MR*.09,1,3.2);
- NAV.arc=.7+ang*2.2;
+ // Face along the great-circle route, staying upright relative to the moon.
+ navHead.copy(NAV.n1).multiplyScalar(Math.cos(ang)).sub(NAV.n0).normalize();
+ if(navHead.lengthSq()<1e-7)navHead.copy(BODY_F).applyQuaternion(Q);
+ navFacing(NAV.n1,navHead,NAV.q1);
+ NAV.dur=THREE.MathUtils.clamp(1.65+ang*MR*.13,1.65,4.8);
+ NAV.arc=2.2+ang*3.8;
+ NAV.offset.set(0,0,0);NAV.offsetV.set(0,0,0);NAV.manualQ.identity();
  NAV.t=0;NAV.on=true;
  V.set(0,0,0);W.set(0,0,0);BURN.t=0;PALM.t=0;landReq=false;LP.tti=Infinity;LP.k=-1;seamOn=false;
 }
 function navCancelled(){
- var f=flightInput;
- return A.held||MD.on||landReq||BURN.t>0||HOP.down||DESC.down||f.active||f.forward||f.backward||f.lower||f.pitch||f.arc;
+ return A.held||MD.on||landReq;
 }
 function navStep(dt){
  NAV.t+=dt;var u=Math.min(1,NAV.t/NAV.dur),e=u*u*(3-2*u);
@@ -3103,15 +3117,26 @@ function navStep(dt){
  navN.copy(NAV.n0).applyQuaternion(navQ);
  var r=THREE.MathUtils.lerp(NAV.r0,D0,e)+NAV.arc*Math.sin(Math.PI*e);
  navP.copy(C).addScaledVector(navN,r);
- if(dt>0)V.copy(navP).sub(Pc).divideScalar(dt);   // real velocity, for the limbs and for a clean hand-back if interrupted
+ // Keep the guided route active while allowing normal flight inputs to steer and reshape the trajectory.
+ if(flightInput.active||flightInput.forward||flightInput.backward||flightInput.lower||flightInput.pitch||flightInput.arc){
+  camera.updateMatrixWorld(true);
+  if(flightInput.forward){arcF.copy(BODY_F).applyQuaternion(Q).normalize();NAV.offsetV.addScaledVector(arcF,dt*8.5);}
+  if(flightInput.backward){arcF.copy(BODY_F).applyQuaternion(Q).normalize();NAV.offsetV.addScaledVector(arcF,-dt*6);}
+  if(flightInput.lower){arcU.copy(Pc).sub(C).normalize();NAV.offsetV.addScaledVector(arcU,-dt*5);}
+  if(flightInput.active){flightRight.setFromMatrixColumn(camera.matrixWorld,0).normalize();flightUp.setFromMatrixColumn(camera.matrixWorld,1).normalize();flightDrive.copy(flightRight).multiplyScalar(flightInput.x).addScaledVector(flightUp,flightInput.y);if(flightDrive.lengthSq()>1e-6)NAV.offsetV.addScaledVector(flightDrive.normalize(),dt*5.5);}
+  if(flightInput.pitch){flightRight.set(1,0,0).applyQuaternion(Q).normalize();NAV.manualQ.premultiply(new THREE.Quaternion().setFromAxisAngle(flightRight,flightInput.pitch*dt*1.7));}
+  if(flightInput.arc){arcU.copy(navN);NAV.manualQ.premultiply(new THREE.Quaternion().setFromAxisAngle(arcU,-flightInput.arc*dt*1.5));}
+ }
+ NAV.offsetV.multiplyScalar(Math.exp(-.42*dt));NAV.offset.addScaledVector(NAV.offsetV,dt);
+ navP.add(NAV.offset);
+ if(dt>0)V.copy(navP).sub(Pc).divideScalar(dt);
  Pc.copy(navP);
- Q.copy(NAV.q0).slerp(NAV.q1,THREE.MathUtils.smoothstep(u,0,.8));
+ Q.copy(NAV.q0).slerp(NAV.q1,THREE.MathUtils.smoothstep(u,0,.8)).multiply(NAV.manualQ);
  W.set(0,0,0);sa.multiplyScalar(.9);sw.multiplyScalar(.9);A.wd=0;
- // ease onto the landing clip so the feet are ready at touchdown
  var tti=(1-u)*NAV.dur,k=THREE.MathUtils.clamp(1-(tti-touchT)/LEAD,0,1);
  A.lw=Math.min(k*k*(3-2*k),A.lw+dt*PREP_RATE);A.ct=THREE.MathUtils.clamp(touchT-tti,0,touchT);
  if(u>=1){
-  NAV.on=false;nl.copy(NAV.n1);Pc.copy(C).addScaledVector(nl,D0);V.set(0,0,0);
+  NAV.on=false;nl.copy(NAV.n1);Pc.copy(C).addScaledVector(nl,D0).add(NAV.offset);V.copy(NAV.offsetV);
   try{AUDIO.land();}catch(_e){}
   if(FX_ON)FX.impact(1.4,0,nl);
   startRec(dt);
@@ -3120,10 +3145,44 @@ function navStep(dt){
 addEventListener('keydown',function(e){
  if(e.key!=='Enter'||e.shiftKey||e.repeat||e.ctrlKey||e.altKey||e.metaKey)return;
  var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
- e.preventDefault();
- if(t&&t.tagName==='BUTTON')t.blur();
- navStart();
+ e.preventDefault();if(t&&t.tagName==='BUTTON')t.blur();
+ enterHeldAt=performance.now();enterTravelTriggered=false;
+ clearTimeout(enterHoldTimer);
+ enterHoldTimer=setTimeout(function(){if(enterHeldAt!==null){enterTravelTriggered=true;navStart();}},260);
 });
+addEventListener('keyup',function(e){
+ if(e.key!=='Enter'||enterHeldAt===null)return;
+ e.preventDefault();clearTimeout(enterHoldTimer);
+ if(!enterTravelTriggered)navOrient();
+ enterHeldAt=null;enterTravelTriggered=false;
+});
+var enterHeldAt=null,enterHoldTimer=0;
+
+/* ================= RIGHT-CLICK WHILE DRAGGING THE GLOBE = ENTER =================
+   Browsers do not fire pointerdown for a second mouse button while the first is still down, so the existing
+   right-click hop/launch handlers never see this gesture. Mouse events do fire, so we listen for those.
+   Hold the left button to rotate the globe, then tap the right button for orient (same as a quick Enter),
+   or hold it 260 ms for the bunny-hop / spacewalk travel (same as holding Enter).
+   The cursor target is re-read at press time, and Enter itself is untouched. */
+var rcNav={on:false,timer:0,travel:false};
+function rcNavClear(){clearTimeout(rcNav.timer);rcNav.timer=0;rcNav.on=false;rcNav.travel=false;}
+addEventListener('mousedown',function(e){
+ if(e.button!==2||!(e.buttons&1)||e.target!==el)return;   /* only a right press while the left button is already down on the canvas */
+ if(!astro||A.held||meteorAiming)return;                   /* dragging the astronaut keeps its own behavior */
+ e.preventDefault();e.stopPropagation();
+ navTrack(e);                                               /* aim from exactly where the cursor is now */
+ rcNavClear();rcNav.on=true;
+ rcNav.timer=setTimeout(function(){rcNav.timer=0;if(!rcNav.on)return;rcNav.travel=true;navStart();},260);
+},true);
+addEventListener('mouseup',function(e){
+ if(e.button!==2||!rcNav.on)return;
+ e.preventDefault();e.stopPropagation();
+ var wasTravel=rcNav.travel;clearTimeout(rcNav.timer);
+ if(!wasTravel){navTrack(e);navOrient();}
+ rcNavClear();
+},true);
+addEventListener('blur',rcNavClear);
+document.addEventListener('visibilitychange',function(){if(document.hidden)rcNavClear();});
 
 function stepAll(dt){
  if(astro)fpUndo();
@@ -3139,6 +3198,7 @@ if(!astro)return;
  hopStep(dt);
  descStep(dt);
  markStep(dt);
+ if(ORIENT.on){ORIENT.t+=dt;var ot=THREE.MathUtils.clamp(ORIENT.t/ORIENT.dur,0,1);Q.copy(ORIENT.q0).slerp(ORIENT.q1,ot*ot*(3-2*ot));if(ot>=1)ORIENT.on=false;}
  if(NAV.on&&(A.mode!=='fly'||navCancelled())){NAV.on=false;V.clampLength(0,3);}
  if(MD.on&&A.mode!=='fly')mdSet(false);
  if(A.mode==='stand'){A.lw=0;A.blend=Math.max(0,A.blend-dt*3);Pc.copy(Y).applyQuaternion(astro.quaternion).add(astro.position);}
