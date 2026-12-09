@@ -202,7 +202,7 @@ apply();})();
 </script>
 <div id="edgePads" aria-hidden="true"><i class="ep" data-x="0" data-y="1"></i><i class="ep" data-x="0" data-y="-1"></i><i class="ep" data-x="-1" data-y="0"></i><i class="ep" data-x="1" data-y="0"></i><i class="ep" data-x="-1" data-y="1"></i><i class="ep" data-x="1" data-y="1"></i><i class="ep" data-x="-1" data-y="-1"></i><i class="ep" data-x="1" data-y="-1"></i></div>
 <div id="flightStick" aria-hidden="true"><i class="ring ring-outer"></i><i class="ring ring-middle"></i><i class="ring ring-inner"></i></div>
-<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space tap: bunny hop · Space hold: boost until fuel runs out · Launch / Land button · right-click on ground: quick tap bunny hop · hold to launch · steer in space with the concentric inertial stick · pack thrusters (both hands mirror): X·B lower · Z·V front-flip · C·N backflip · S·G backward · W·T forward · A·F arc left · D·H arc right · arrows drive · C toggles outer orbit · M meteor · X Matt Damon · Enter: go to cursor · Shift+Enter record</div>
+<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space tap: bunny hop · Space hold: boost until fuel runs out · in flight, hold Space to accelerate toward the ground (brief lockout after launch) · Launch / Land button · right-click on ground: quick tap bunny hop · hold to launch · steer in space with the concentric inertial stick · pack thrusters (both hands mirror): X·B lower · Z·V front-flip · C·N backflip · S·G backward · W·T forward · A·F arc left · D·H arc right · arrows drive · C toggles outer orbit · M meteor · X Matt Damon · Enter: go to cursor · Shift+Enter record</div>
 <style>
 #flightStick{position:fixed;z-index:24;left:20px;bottom:calc(22px + env(safe-area-inset-bottom,0px));width:156px;height:112px;border:1px solid #9ddcff55;border-radius:50%;background:radial-gradient(ellipse at center,#16304a55 0%,#07101d66 72%,#02060c88 100%);box-shadow:inset 0 0 22px #7acfff18,0 8px 28px #0008;display:none;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 #flightStick.active{display:block}#flightStick:before,#flightStick:after{content:"";position:absolute;pointer-events:none;background:#9ddcff20}
@@ -1419,7 +1419,7 @@ var FX=(function(){
     if(th.kind==='boot'){var liftCmd=Math.max(0,flightInput.y);want=Math.max(want,liftCmd*.92);}
     else if(th.kind==='hand'){want=Math.max(want,Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.52);}
     else if(th.kind==='micro'){
-     var backK=!!(flightKeys.s||flightKeys.g),lowerK=!!flightInput.lower,forwardK=!!flightInput.forward;
+     var backK=!!(flightKeys.s||flightKeys.g),lowerK=!!flightInput.lower||DESC.env>.1,forwardK=!!flightInput.forward;
      // Forward W/T: the upper backpack pair supplies a little extra forward impulse,
      // while the lower pair stays quiet. This shifts the thrust line above the COM.
      var topJet=th.corner==='topLeft'||th.corner==='topRight';
@@ -1996,6 +1996,12 @@ el.addEventListener('pointercancel',function(e){
 
 /* right click: thruster hop (tap) and modest limited boost (hold), paid for from the energy line. Land / long-press still bring him down. */
 var BURN={t:0,a:0};
+/* Space-to-descend: after any launch there is a lockout (DESC.lock = performance.now() deadline) during which Space cannot start a descent.
+   After that, HOLDING Space in flight fires a downward thrust that ramps up the longer it is held (a0 -> aMax, eased); release to coast.
+   A tap does nothing in flight. The Launch/Land HUD button still triggers the scripted landing as before. */
+var DESC={down:false,t:0,env:0,lock:0};
+var DESC_CFG={buffer:1.5,delay:.12,ramp:3,a0:1.2,aMax:13,vMax:16};
+function descLockNow(){DESC.lock=performance.now()+DESC_CFG.buffer*1000;DESC.down=false;DESC.t=0;}
 function launch(){
  nl.copy(Pc).sub(C).normalize();
  Q.copy(astro.quaternion);A.mode='fly';A.lw=0;A.ct=0;LP.tti=Infinity;LP.k=-1;seamOn=false;A.rest=0;
@@ -2003,6 +2009,7 @@ function launch(){
  limbs.forEach(function(l){l.init=false;});
  BURN.t=0.5;BURN.a=7.2;if(FX_ON)FX.launch();try{AUDIO.launch();}catch(_e){}
  landReq=false;PALM.t=PALM.dur;A.st=0;A.pj=0;   // palm boosters: arms swing out into the boost posture, jets follow, both are temporary
+ descLockNow();
 }
 function slam(){
  if(astro&&A.mode==='stand'){launch();return;}
@@ -2345,6 +2352,7 @@ function hopPress(){
   Q.copy(astro.quaternion);A.mode='fly';A.lw=0;A.ct=0;A.rest=0;A.st=0;A.pj=0;landReq=false;LP.tti=Infinity;LP.k=-1;seamOn=false;
   V.copy(hopN).multiplyScalar(HOP_CFG.vHop);W.set(0,0,0);Pc.addScaledVector(hopN,0.04);
   limbs.forEach(function(l){l.init=false;});
+  descLockNow();
   if(FX_ON)try{FX.lift();}catch(_e){}
  }else if(A.mode==='fly'){
   var vr=V.dot(hopN);if(vr<HOP_CFG.vcap)V.addScaledVector(hopN,Math.min(HOP_CFG.vNudge,HOP_CFG.vcap-vr));
@@ -2384,6 +2392,19 @@ function hopStep(dt){
   var c=(H.env>.04||H.pulse>.3?'use ':(H.fuel>.995?'rest ':''))+(H.lock||H.fuel<.2?'low':'');
   if(c!==H.cls){H.cls=c;fuelEl.className=c.trim()+(fuelEl.classList.contains('deny')?' deny':'');}
  }
+}
+function descStep(dt){
+ var D=DESC,K=DESC_CFG,can=!!astro&&A.mode==='fly'&&!A.held&&!landReq&&!MD.on;
+ if(!D.down||!can){D.t=0;D.env+=(0-D.env)*Math.min(1,dt*6);if(D.env<.002)D.env=0;return;}
+ D.t+=dt;
+ var u=THREE.MathUtils.clamp((D.t-K.delay)/K.ramp,0,1);
+ D.env+=((D.t>K.delay?1:0)-D.env)*Math.min(1,dt*5);
+ if(D.t<=K.delay)return;
+ var a=K.a0+(K.aMax-K.a0)*u*u*(3-2*u);          // progressive: gentle at first, strong after a couple of seconds
+ hopN.copy(Pc).sub(C).normalize();
+ var vr=V.dot(hopN);                              // radial speed (negative = falling toward the ground)
+ if(vr>-K.vMax)V.addScaledVector(hopN,-Math.min(a*dt,vr+K.vMax));
+ try{if(D.env>.15)AUDIO.thruster(D.env*.5*(.4+.6*u));}catch(_e){}
 }
 function place(){astro.quaternion.copy(Q);astro.position.copy(Pc).sub(tmp.copy(Y).applyQuaternion(Q));}
 function physics(dt){
@@ -3074,7 +3095,7 @@ function navStart(){
 }
 function navCancelled(){
  var f=flightInput;
- return A.held||MD.on||landReq||BURN.t>0||HOP.down||f.active||f.forward||f.backward||f.lower||f.pitch||f.arc;
+ return A.held||MD.on||landReq||BURN.t>0||HOP.down||DESC.down||f.active||f.forward||f.backward||f.lower||f.pitch||f.arc;
 }
 function navStep(dt){
  NAV.t+=dt;var u=Math.min(1,NAV.t/NAV.dur),e=u*u*(3-2*u);
@@ -3116,6 +3137,7 @@ try{HERO_BURST.step(dt);}catch(e){console.warn('Hero burst update failed:',e);}
 if(!astro)return;
  try{if(window.__helmetLamps)window.__helmetLamps.update(dt);}catch(e){console.warn('Helmet floodlights disabled:',e);}
  hopStep(dt);
+ descStep(dt);
  markStep(dt);
  if(NAV.on&&(A.mode!=='fly'||navCancelled())){NAV.on=false;V.clampLength(0,3);}
  if(MD.on&&A.mode!=='fly')mdSet(false);
@@ -3448,11 +3470,17 @@ var RECORD=(function(){
      if(!spaceGroundPress.down||!astro||A.mode!=='stand')return;
      spaceGroundPress.boosted=true;hopPress();syncFlightBtn();
     },420);
-   }else toggleFlight(); // In flight, Space retains its existing Land behavior.
+   }else if(A.mode==='fly'&&!landReq&&!A.held){
+    /* In flight: ignore Space during the post-launch buffer; afterwards a held Space accelerates him toward the ground. */
+    if(performance.now()<DESC.lock)return;
+    if(MD.on)mdSet(false);
+    DESC.down=true;DESC.t=0;try{AUDIO.unlock();}catch(_e){}
+   }
   }else METEOR.launch(); // M = meteor
  });
  addEventListener('keyup',function(e){
   if(!(e.code==='Space'||e.key===' '||String(e.key||'').toLowerCase()==='spacebar'))return;
+  if(DESC.down){DESC.down=false;e.preventDefault();}
   if(!spaceGroundPress.down)return;
   e.preventDefault();
   var didBoost=spaceGroundPress.boosted;
@@ -3461,7 +3489,7 @@ var RECORD=(function(){
   if(!didBoost&&astro&&A.mode==='stand'){hopPress();hopRelease();syncFlightBtn();}
   else hopRelease();
  });
- addEventListener('blur',clearSpaceGroundPress);
+ addEventListener('blur',function(){DESC.down=false;clearSpaceGroundPress();});
 // Suspend the entire scene while its tab is backgrounded. Audio/video are paused too;
 // on return, reset the clock origin so no hidden-tab time is simulated as a giant frame.
 var sceneIdle=document.hidden===true;
