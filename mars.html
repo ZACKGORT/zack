@@ -945,7 +945,7 @@ var PALM={t:0,dur:1.1},landReq=false,SETTLE_T=.7;
 var FX=(function(){
  var H=2,ready=false,T=0,relT=-99,ringT=99,ringK=0,ringSeed=0,burnT=0;
  var SUN=new THREE.Vector3(20,25,15).normalize();
- var uScale={value:900},uC={value:C},uSun={value:SUN};
+ var uScale={value:900},uC={value:C},uSun={value:SUN},uGas={value:0};   // uGas=1 under the neon theme: dust/smoke/ring become glowing coloured gas
  var ANCH=['CC_Base_Pelvis_6','CC_Base_Spine02_17','CC_Base_L_Foot_0','CC_Base_R_Foot_3','CC_Base_L_Hand_7','CC_Base_R_Hand_13','CC_Base_Head_11'];
  var anchorBones=[],anchors=[],ths=[];
  var fn=new THREE.Vector3(),f1=new THREE.Vector3(),f2=new THREE.Vector3(),f3=new THREE.Vector3(),fu=new THREE.Vector3(),fe=new THREE.Vector3(),ft=new THREE.Vector3(),fq=new THREE.Quaternion(),fq2=new THREE.Quaternion(),fm=new THREE.Matrix4();
@@ -955,13 +955,15 @@ var FX=(function(){
  function frame(n,t1,t2){t1.crossVectors(n,Math.abs(n.y)<0.9?YV:new THREE.Vector3(1,0,0)).normalize();t2.crossVectors(n,t1).normalize();}
 
  /* ---------- shaders ---------- */
+ /* neon gas palette: cyan -> violet -> magenta -> mint -> cyan (periodic, so any hue field wraps seamlessly) */
+ var GAS_PAL='vec3 gasPal(float t){t=fract(t);vec3 c=mix(vec3(.10,.80,1.),vec3(.50,.30,1.),smoothstep(.0,.28,t));c=mix(c,vec3(1.,.12,.70),smoothstep(.28,.55,t));c=mix(c,vec3(.20,1.,.65),smoothstep(.55,.78,t));return mix(c,vec3(.10,.80,1.),smoothstep(.78,1.,t));}';
  var VS=['attribute float aSize;attribute float aAlpha;attribute vec3 aCol;attribute float aSeed;',
  'uniform float uScale;uniform vec3 uC;uniform vec3 uSun;',
- 'varying float vA;varying vec3 vCol;varying float vSeed;varying float vLit;',
+ 'varying float vA;varying vec3 vCol;varying float vSeed;varying float vLit;varying vec3 vP;',
  'void main(){vec4 mv=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv;',
  ' gl_PointSize=clamp(aSize*uScale/max(-mv.z,.05),0.,420.);',
- ' vec3 n=normalize(position-uC);vLit=smoothstep(-.3,.6,dot(n,uSun))*.88+.12;vA=aAlpha;vCol=aCol;vSeed=aSeed;}'].join('\n');
- var FS_DUST=['varying float vA;varying vec3 vCol;varying float vSeed;varying float vLit;',
+ ' vec3 n=normalize(position-uC);vLit=smoothstep(-.3,.6,dot(n,uSun))*.88+.12;vA=aAlpha;vCol=aCol;vSeed=aSeed;vP=position;}'].join('\n');
+ var FS_DUST=['varying float vA;varying vec3 vCol;varying float vSeed;varying float vLit;varying vec3 vP;uniform float uGas;',GAS_PAL,
  'float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}',
  'float vn2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y);}',
  'void main(){vec2 p=gl_PointCoord*2.-1.;float ca=cos(vSeed*6.2832),sa=sin(vSeed*6.2832);p=mat2(ca,-sa,sa,ca)*p;',
@@ -969,11 +971,15 @@ var FX=(function(){
  ' float n=vn2(p*2.4+vSeed*13.)*.65+vn2(p*5.1-vSeed*7.)*.35;',
  ' float a=clamp(smoothstep(1.,.1,r)*(.08+1.5*n*n+.35*n),0.,1.)*vA;if(a<.012)discard;',
  ' float sh=.80+.30*(p.y*.5+.5);',
- ' gl_FragColor=vec4(vCol*vLit*sh,a);}'].join('\n');
- var FS_ADD=['varying float vA;varying vec3 vCol;varying float vSeed;varying float vLit;',
+ ' vec3 col=vCol*vLit*sh;',
+ ' if(uGas>.5){float hue=dot(vP,vec3(.37,.29,.43))*.7+vSeed*.18+n*.28+p.y*.06;',
+ '  float core=smoothstep(.55,1.,n)*smoothstep(1.,.15,r);',
+ '  col=gasPal(hue)*(1.05+.9*n*n)+vec3(.45,.5,.55)*core*.5;a=min(1.,a*1.15);}',
+ ' gl_FragColor=vec4(col,a);}'].join('\n');
+ var FS_ADD=['varying float vA;varying vec3 vCol;varying float vSeed;varying float vLit;varying vec3 vP;uniform float uGas;',GAS_PAL,
  'void main(){vec2 p=gl_PointCoord*2.-1.;float r=length(p);if(r>1.)discard;',
- ' float g=exp(-r*r*3.4)*(1.-r*r);gl_FragColor=vec4(vCol,g*vA);}'].join('\n');
- function mkMat(fs,additive){return new THREE.ShaderMaterial({uniforms:{uScale:uScale,uC:uC,uSun:uSun},vertexShader:VS,fragmentShader:fs,
+ ' float g=exp(-r*r*3.4)*(1.-r*r);vec3 c=vCol;if(uGas>.5)c=mix(c,gasPal(dot(vP,vec3(.37,.29,.43))*.7+vSeed*.3)*1.25,.75);gl_FragColor=vec4(c,g*vA);}'].join('\n');
+ function mkMat(fs,additive){return new THREE.ShaderMaterial({uniforms:{uScale:uScale,uC:uC,uSun:uSun,uGas:uGas},vertexShader:VS,fragmentShader:fs,
   transparent:true,depthWrite:false,blending:additive?THREE.AdditiveBlending:THREE.NormalBlending});}
 
  /* ---------- particle pool (ring buffer; oldest gets recycled) ---------- */
@@ -1041,14 +1047,14 @@ var FX=(function(){
   var g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   g.setAttribute('aR',new THREE.Float32BufferAttribute(ar,1));g.setAttribute('aT',new THREE.Float32BufferAttribute(th,1));g.setIndex(idx);
   ringMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,
-   uniforms:{uR:{value:0},uW:{value:.3},uA:{value:0},uR2:{value:0},uW2:{value:.3},uA2:{value:0},uMax:{value:ARCMAX},uSeed:{value:0},uSun:uSun},
+   uniforms:{uR:{value:0},uW:{value:.3},uA:{value:0},uR2:{value:0},uW2:{value:.3},uA2:{value:0},uMax:{value:ARCMAX},uSeed:{value:0},uSun:uSun,uGas:uGas},
    vertexShader:'attribute float aR;attribute float aT;varying float vR;varying float vT;varying float vLit;uniform vec3 uSun;void main(){vR=aR;vT=aT;'+
     'vLit=smoothstep(-.3,.6,dot(normalize(mat3(modelMatrix)*position),uSun))*.88+.12;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-   fragmentShader:'varying float vR;varying float vT;varying float vLit;uniform float uR,uW,uA,uR2,uW2,uA2,uMax,uSeed;'+
+   fragmentShader:'varying float vR;varying float vT;varying float vLit;uniform float uR,uW,uA,uR2,uW2,uA2,uMax,uSeed,uGas;'+GAS_PAL+
     'float prof(float d,float w){float s=d>0.?w*.55:w*1.9;return exp(-d*d/(s*s));}'+
     'void main(){float a=prof(vR-uR,uW)*uA+prof(vR-uR2,uW2)*uA2*.6+smoothstep(uR,uR*.15,vR)*uA*.14;'+
     ' a*=smoothstep(uMax,uMax*.82,vR);a*=.78+.22*sin(vT*9.+uSeed)*sin(vT*23.+uSeed*2.3);if(a<.004)discard;'+
-    ' gl_FragColor=vec4(vec3(.66,.64,.61)*(.5+.5*vLit),clamp(a,0.,.8));}'});
+    ' vec3 rc=vec3(.66,.64,.61)*(.5+.5*vLit);if(uGas>.5)rc=gasPal(vT*.159+vR*.07+uSeed*.1)*1.2;gl_FragColor=vec4(rc,clamp(a,0.,.8));}'});
   ring=new THREE.Mesh(g,ringMat);ring.position.copy(C);ring.visible=false;ring.frustumCulled=false;ring.renderOrder=4;scene.add(ring);
  }
 
@@ -1192,7 +1198,7 @@ var FX=(function(){
   uScale.value=innerHeight*renderer.getPixelRatio()/(2*Math.tan(camera.fov*Math.PI/360));
   astro.updateMatrixWorld(true);
   for(var i=0;i<anchorBones.length;i++)anchorBones[i].getWorldPosition(anchors[i]);
-  var fly=A.mode==='fly',free=fly&&!A.held,sp=V.length();burnT=Math.max(0,burnT-dt);var burnEnv=burnT>0?Math.min(1,burnT/.2):0;if(fly&&sp>1.2&&Math.random()<dt*5){try{AUDIO.thruster(Math.min(1,sp/12));}catch(_e){}}
+  var fly=A.mode==='fly',free=fly&&!A.held,sp=V.length();burnT=Math.max(0,burnT-dt);var burnEnv=burnT>0?Math.min(1,burnT/.2):0;/* (removed) autonomous drift-speed thruster ticks: they read as a constant ambient tapping while coasting */
   rad.copy(Pc).sub(C);var rl=rad.length();rad.divideScalar(rl);
   var hgt=rl-D0,vn=V.dot(rad),tti=LP.tti;
 
@@ -1324,6 +1330,7 @@ var FX=(function(){
     u.uR.value=Rm*(1-Math.exp(-3.2*ringT));u.uW.value=H*(.1+.22*ringT);u.uA.value=env*.62;
     var t2=Math.max(0,ringT-.14);u.uR2.value=Rm*.62*(1-Math.exp(-2.4*t2));u.uW2.value=H*(.18+.3*t2);u.uA2.value=ringT>.14?env*.62:0;u.uSeed.value=ringSeed;}
   }
+  uGas.value=document.documentElement.dataset.theme==='neon'?1:0;
   dust.step(dt);glow.step(dt);
  }
  return {init:init,lift:lift,launch:launch,release:release,impact:impact,step:step,solo:solo,micro:function(){return ths.filter(function(t){return t.kind==='micro';}).map(function(t){return [t.corner,+t.cmd.toFixed(2),+t.d.x.toFixed(2),+t.d.y.toFixed(2),+t.d.z.toFixed(2)];});}};
