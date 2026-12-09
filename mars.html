@@ -490,9 +490,9 @@ document.body.appendChild(renderer.domElement);
 var scene=new THREE.Scene();scene.background=new THREE.Color(0x05060d);
 var camera=new THREE.PerspectiveCamera(45,1,0.05,500);
 var lowBlend=1,lowPos=new THREE.Vector3(),outerOrbit=false,outerOrbitBlend=0,outerOrbitPos=new THREE.Vector3(),outerOrbitTarget=new THREE.Vector3(),cameraHomeEnabled=true;
-var zoomT=0.34,zoomV=0.34,topTx=0,topTy=0,topEx=new THREE.Vector3(),topEy=new THREE.Vector3(),topDir=new THREE.Vector3(),XV=new THREE.Vector3(1,0,0);
+var zoomT=0.34,zoomV=0.34,topTx=0,topTy=0,topEx=new THREE.Vector3(),topEy=new THREE.Vector3(),topDir=new THREE.Vector3(),XV=new THREE.Vector3(1,0,0),elR=new THREE.Vector3(),elT=new THREE.Vector3();
 /* zoom 0..1: ground -> satellite. Low cam knots = [height above regolith, tangent distance]; top cam knots = distance above him. */
-var ZK_LOW=[[.5,6.4],[4,11],[14,16],[34,4]],ZK_TOP=[11,16,24,38],ZK_N=[9,10,20,32],ZPRE=[0,.34,.67,1],ZNAME=['Ground','Mid','High','Orbit'];
+var ZK_LOW=[[.5,6.4],[4,11],[14,16],[34,4]],ZK_TOP=[11,16,24,38],ZK_N=[9,13,26,32],ZPRE=[0,.34,.67,1],ZNAME=['Ground','Mid','High','Orbit'];
 var controls=new THREE.OrbitControls(camera,renderer.domElement);
 // post-processing: bloom + PSX-style grade (chromatic aberration, vignette, grain, dither, gamma)
 var composer=new THREE.EffectComposer(renderer);
@@ -1006,7 +1006,7 @@ new THREE.GLTFLoader().parse(buf.buffer,"",function(gltf){
         var t=enabled?(api.force?1:THREE.MathUtils.smoothstep(-n.dot(SUN_DIR),-.30,.30)):0;   // api.force=true: lights on everywhere (testing)
         k+=(t-k)*Math.min(1,dt*(t>k?4.5:6));
         if(Math.abs(t-k)<.002)k=t;
-        var kq=k;if(glitchT>0){glitchT-=dt;kq=k*(Math.random()<.55?.05:1);}   // meteor damage: lamps short out and flicker
+        var kq=k;glitchT=0;   // lamp flicker removed: steady light
 
         var lampPos=tmp;
         lamps.forEach(function(x){
@@ -1032,7 +1032,7 @@ new THREE.GLTFLoader().parse(buf.buffer,"",function(gltf){
         lift=.2*kq;
         bloom.strength=base+lift;
       },
-      glitch:function(sec){glitchT=sec||2;},
+      glitch:function(sec){},
       setEnabled:setEnabled,
       get enabled(){return enabled;},
       get intensity(){return k;}
@@ -2272,7 +2272,7 @@ el.addEventListener('pointerleave', clearLongPress);
    Toggle: the card's back button, or X. Landing / grabbing him ends it. */
 var mdN=new THREE.Vector3(),mdT=new THREE.Vector3(),mdR=new THREE.Vector3(),mdF=new THREE.Vector3(),mdQ=new THREE.Vector3();
 function mdUI(){var b=document.getElementById('mdBtn');var on=MD.on||MD.pend;if(b){b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false');}}
-function mdEngage(){MD.pend=false;if(A.mode==='stand')launch();landReq=false;GM=1;MD.r0=D0+Math.max(3.2,MR*.2);MD.on=true;FX.solo.on=true;mdUI();}
+function mdEngage(){MD.pend=false;try{if(window.__setZoom)window.__setZoom(1);else zoomT=1;}catch(_e){zoomT=1;}if(A.mode==='stand')launch();landReq=false;GM=1;MD.r0=D0+Math.max(3.2,MR*.2);MD.on=true;FX.solo.on=true;mdUI();}
 /* World lore: from the ground, Matt Damon mode begins with a meteor strike close to him. The hit damages the suit (helmet lamps
    short out and flicker), throws him off the surface and sends him spinning into zero gravity, where the damaged palm thruster takes over. */
 function mdStrike(){
@@ -3192,6 +3192,11 @@ if(FX_ON){try{FX.step(dt);}catch(e){FX_ON=false;console.warn('FX disabled:',e);}
  var lowH=Math.max(0,Pc.distanceTo(C)-D0),zTan=zT+Math.min(5.5,lowH*0.3)*(1-zoomV);
  var estD=lowPos.lengthSq()>1?lowPos.distanceTo(controls.target):zTan;dd=dd+(estD-dd)*lowBlend;   // low cam: distance follows the zoom
  var dir=nl.copy(camera.position).sub(controls.target).normalize();
+ /* Mid / High: keep the camera higher above the horizon (elevation floor ~48 deg at Mid, ~68 deg at High); dragging can still go higher. */
+ var minEl=(zoomV<.34?.84:.84+(1.19-.84)*Math.min(1,(zoomV-.34)/.33))*(1-lowBlend);
+ if(minEl>.01){elR.copy(Pc).sub(C).normalize();var eS=Math.max(-1,Math.min(1,dir.dot(elR)));
+  if(Math.asin(eS)<minEl){elT.copy(dir).addScaledVector(elR,-eS);if(elT.lengthSq()<1e-6)elT.crossVectors(elR,Y);if(elT.lengthSq()<1e-6)elT.set(1,0,0);elT.normalize();
+   elT.multiplyScalar(Math.cos(minEl)).addScaledVector(elR,Math.sin(minEl));dir.lerp(elT,.12).normalize();}}
  controls.target.lerp(follow,0.14);camDist+=(dd-camDist)*0.06;
  camera.position.copy(controls.target).addScaledVector(dir,camDist);
  // hard clamp: never let the camera go inside the moon
@@ -3409,6 +3414,7 @@ var RECORD=(function(){
  document.getElementById('mobileMeteor').addEventListener('click',fireMeteor);
  function syncZoomBtn(){var b=document.getElementById('mobileZoom');if(!b)return;var bi=0;ZPRE.forEach(function(p,i){if(Math.abs(p-zoomT)<Math.abs(ZPRE[bi]-zoomT))bi=i;});var l=b.querySelector('.zl');if(l)l.textContent=ZNAME[bi];}
  function setZoom(z){zoomT=Math.max(0,Math.min(1,z));syncZoomBtn();}
+ window.__setZoom=setZoom;
  /* scroll / trackpad: continuous zoom, ground -> satellite (scroll down = out) */
  el.addEventListener('wheel',function(e){e.preventDefault();var d=e.deltaMode===1?e.deltaY*16:e.deltaY;setZoom(zoomT+Math.max(-120,Math.min(120,d))*0.0011);},{passive:false});
  /* button (mobile-friendly): step through the presets, wrapping from satellite back to ground */
