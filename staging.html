@@ -636,6 +636,33 @@ var ZONES=(function(){
   var tex=flagLoader.load(entry[1],function(t){t.encoding=THREE.sRGBEncoding;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.needsUpdate=true;},undefined,function(err){console.warn('Flag fabric texture unavailable; using colour fallback:',entry[0]);});
   tex.encoding=THREE.sRGBEncoding;flagFabric[entry[0]]=tex;
  });
+ /* Neon zone typography: crisp luminous lettering with a soft optical halo.
+    Each label is a camera-facing sprite, so it remains legible as the user orbits the scene. */
+ function makeZoneNeonLabel(label,color){
+  var cv=document.createElement('canvas');cv.width=1024;cv.height=256;
+  var cx=cv.getContext('2d');cx.clearRect(0,0,cv.width,cv.height);
+  cx.textAlign='center';cx.textBaseline='middle';
+  cx.font='800 112px Satoshi, Arial, sans-serif';
+  cx.lineJoin='round';cx.shadowColor='#'+color.toString(16).padStart(6,'0');cx.shadowBlur=34;
+  cx.strokeStyle='#'+color.toString(16).padStart(6,'0');cx.lineWidth=8;
+  cx.strokeText(label,512,128);
+  cx.shadowBlur=17;cx.fillStyle='#eaffff';cx.fillText(label,512,128);
+  cx.shadowBlur=5;cx.fillStyle='#ffffff';cx.fillText(label,512,128);
+  var tex=new THREE.CanvasTexture(cv);tex.encoding=THREE.sRGBEncoding;
+  tex.minFilter=THREE.LinearMipmapLinearFilter;tex.magFilter=THREE.LinearFilter;
+  var mat=new THREE.SpriteMaterial({map:tex,transparent:true,depthTest:true,depthWrite:false,
+    toneMapped:false,opacity:.96});
+  var sprite=new THREE.Sprite(mat);sprite.name='Neon '+label+' label';
+  sprite.scale.set(1.72,.43,1);sprite.position.set(0,1.52,0);
+  sprite.renderOrder=30;sprite.userData.zoneNeonLabel=true;
+  /* The luminous fringe softens with depth while the letter core remains readable. */
+  sprite.onBeforeRender=function(r,sc,cam){
+   var d=cam.position.distanceTo(sprite.getWorldPosition(_zoneLabelWorld));
+   mat.opacity=THREE.MathUtils.clamp(1-(d-18)*.012,.62,.96);
+  };
+  return sprite;
+ }
+ var _zoneLabelWorld=new THREE.Vector3();
  LIST.forEach(function(z,i){
   var g=new THREE.Group();g.position.set(z.x,0,z.z);scene.add(g);
   /* Each decal has its own tiny height offset and deterministic draw order. The old full-disc + rings
@@ -657,7 +684,41 @@ var ZONES=(function(){
   var cloth=new THREE.Mesh(geo,clothMat);
   cloth.position.set(0,2.85,0);cloth.castShadow=true;fg.add(cloth);
   cloths.push({geo:geo,base:geo.attributes.position.array.slice(),ph:i*1.7});
+  /* Refined title floats just above the flag cloth; Sprite billboarding keeps it camera-facing. */
+  var neonLabel=makeZoneNeonLabel(z.id.toUpperCase(),z.flag);
+  g.add(neonLabel);
  });
+ /* Drag a label to roll it subtly in screen space. Normal orbit/zoom remains available everywhere else. */
+ (function(){
+  var ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),active=null,lastX=0,lastY=0,wasEnabled=true;
+  function hit(e){
+   var r=renderer.domElement.getBoundingClientRect();
+   ndc.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);
+   camera.updateMatrixWorld(true);ray.setFromCamera(ndc,camera);
+   var hits=ray.intersectObjects(scene.children,true);
+   for(var h=0;h<hits.length;h++)if(hits[h].object&&hits[h].object.userData.zoneNeonLabel)return hits[h].object;
+   return null;
+  }
+  renderer.domElement.addEventListener('pointerdown',function(e){
+   var label=hit(e);if(!label)return;
+   active=label;lastX=e.clientX;lastY=e.clientY;wasEnabled=controls.enabled;controls.enabled=false;
+   try{renderer.domElement.setPointerCapture(e.pointerId);}catch(_e){}
+   e.preventDefault();e.stopImmediatePropagation();
+  },true);
+  renderer.domElement.addEventListener('pointermove',function(e){
+   if(!active)return;
+   var dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;
+   active.material.rotation+=dx*.008+dy*.002;
+   e.preventDefault();e.stopImmediatePropagation();
+  },true);
+  function release(e){
+   if(!active)return;active=null;controls.enabled=wasEnabled;
+   try{renderer.domElement.releasePointerCapture(e.pointerId);}catch(_e){}
+   e.preventDefault();e.stopImmediatePropagation();
+  }
+  renderer.domElement.addEventListener('pointerup',release,true);
+  renderer.domElement.addEventListener('pointercancel',release,true);
+ })();
  var cur=HOME,shown=HOME,fade=1,t=0,here=new THREE.Vector3(),goal=new THREE.Vector3(),col=new THREE.Color(),started=false;
  var ambient=null;
  function enter(z){
@@ -3330,7 +3391,11 @@ el.addEventListener('pointerup',function(e){
  if(Math.hypot(e.clientX-c.x,e.clientY-c.y)>6||performance.now()-c.t>450)return;   /* a drag orbits the camera, not a click */
  if(!astro||A.held||NAV.on||meteorAiming||landReq||A.mode==='rec')return;
  var z=zoneAt(e);if(!z)return;
- navForce=new THREE.Vector3(z.x,0,z.z);try{navStart();}finally{navForce=null;}
+ var ctr=new THREE.Vector3(z.x,0,z.z);
+ /* he lands at a random spot inside the target, but never on the flag at dead centre (area-uniform between r=1.3 and 80% of the ring) */
+ var rmin=1.3,rmax=ZONES.R*.8,lr=Math.sqrt(rmin*rmin+Math.random()*(rmax*rmax-rmin*rmin)),la=Math.random()*Math.PI*2;
+ navForce=new THREE.Vector3(z.x+Math.cos(la)*lr,0,z.z+Math.sin(la)*lr);
+ try{navStart();if(NAV.on){try{METEOR.launch(ctr);}catch(_m){console.warn('Meteor failed:',_m);}}}finally{navForce=null;}   /* meteor strikes the target centre as he launches */
 });
 el.addEventListener('pointercancel',function(){zoneClick=null;});
 el.addEventListener('pointermove',function(e){
