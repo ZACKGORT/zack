@@ -553,6 +553,8 @@ var controls=new THREE.OrbitControls(camera,renderer.domElement);
 var composer=new THREE.EffectComposer(renderer);
 composer.addPass(new THREE.RenderPass(scene,camera));
 var bloom=new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),0.55,0.6,0.8);
+var OPT={bloomHalf:false};
+(function(){var bs=bloom.setSize;bloom.setSize=function(w,h){if(OPT.bloomHalf)bs.call(this,Math.ceil(w/2),Math.ceil(h/2));else bs.call(this,w,h);};})();
 composer.addPass(bloom);
 var fx=new THREE.ShaderPass({
 uniforms:{tDiffuse:{value:null},time:{value:0},uMono:{value:0},uContrast:{value:0},uBlack:{value:0},uVig:{value:new THREE.Vector2(.95,.25)},uVigPow:{value:1}},
@@ -572,7 +574,7 @@ fragmentShader:'uniform sampler2D tDiffuse;uniform float time;uniform float uMon
 'c=floor(c*31.+b)/31.;'+
 'gl_FragColor=vec4(c,1.);}'});
 composer.addPass(fx);
-controls.enableDamping=true;controls.autoRotate=true;controls.autoRotateSpeed=0.6;controls.enablePan=false;controls.enableZoom=false;
+controls.enableDamping=true;controls.autoRotate=false;controls.enablePan=false;controls.enableZoom=false;
 // lights
 var hemi=new THREE.HemisphereLight(0x8fa8ff,0x201830,0.12);scene.add(hemi);
 var sun=new THREE.DirectionalLight(0xfff2dd,3.4);sun.position.set(20,25,15);scene.add(sun);
@@ -1603,6 +1605,12 @@ var FX=(function(){
   if(!alive){s.any=false;s.pts.visible=false;}   // empty: skip the step, the upload and the draw until the next emit
  };
  var dust=new Pool(3200,mkMat(FS_DUST,false)),glow=new Pool(1600,mkMat(FS_ADD,true));
+ /* Zone colour: while he is inside a zone (window.__zoneTint, set each frame in stepAll), thruster glow, jet smoke,
+    dust and landing plumes pick up that zone's colour. Rock pebbles (gs:1) keep their natural grey. */
+ [dust,glow].forEach(function(P,isGlow){var e0=P.emit.bind(P);P.emit=function(o){
+  var T=window.__fxTint||window.__zoneTint;
+  if(T&&o&&!o.tt&&(isGlow||o.gs!==1)){var m=Math.max(o.r||0,o.g||0,o.b||0);if(m>0){o.r=(o.r||0)*.2+T.r*m*.8;o.g=(o.g||0)*.2+T.g*m*.8;o.b=(o.b||0)*.2+T.b*m*.8;}}
+  return e0(o);};});
 
  /* ---------- shock ring: a spherical cap that hugs the moon, so it never floats off the ground ---------- */
  var ring=null,ringMat=null,ARCMAX=11;
@@ -1626,7 +1634,7 @@ var FX=(function(){
  }
 
  /* ---------- one-off effects ---------- */
- function dustCol(o,boost){var b=(boost||1)*rr(.9,1.1);o.r=.62*b;o.g=.60*b;o.b=.57*b;return o;}
+ function dustCol(o,boost){var b=(boost||1)*rr(.9,1.1);var T=window.__fxTint||window.__zoneTint;if(T){o.tt=1;o.r=(.16+.78*T.r)*b;o.g=(.16+.78*T.g)*b;o.b=(.16+.78*T.b)*b;}else{o.r=.62*b;o.g=.60*b;o.b=.57*b;}return o;}
  function lift(){   // picked up off the ground: little kick of dust from under his boots
   fn.copy(Pc).sub(C).normalize();frame(fn,f1,f2);
   for(var i=0;i<38;i++){var t=rr(0,6.283),sp=rr(.4,1.6)*H*.5;
@@ -1835,6 +1843,7 @@ var FX=(function(){
    if(th.kind==='hand'){var eff=sst(.18,.62,-th.d.dot(rad));
     want=Math.max(Math.max(desc?auth*(0.18+0.82*Math.pow(Math.max(0,cosA),2))*Math.min(1,tl/0.9):0,palmE)*eff,free&&flightInput.active?Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.52:0);}
    if(NAV.on&&NAV.boost>0&&free)want=Math.max(want,NAV.boost*(th.kind==='micro'?.9:1));   /* guided travel: ALL boosters fire */
+   if(landReq&&LANDFAST&&free)want=Math.max(want,th.kind==='micro'?.92:1);   /* Space landing: ALL boosters fire */
    if(rollOn){var tql2=tq.length();if(tql2>1e-5){var c2=rollAx.dot(tq)/(tql2*rollAx.length());want=Math.max(want,Math.pow(Math.max(0,c2),2)*((th.kind==='boot'||th.kind==='hand')?.55:1));}}
    if(solo.on){var isSolo=th.kind==='hand'&&th.sgn===-1;want=isSolo?(.3+.7*sst(.35,.9,th.d.dot(MD.eD))):0;}   // burns continuously, strongest while the arm has the palm aimed back along the lead
    th.cmd+=(want-th.cmd)*Math.min(1,dt*18);
@@ -1910,7 +1919,7 @@ var FX=(function(){
    Outer swirl dome + inner core + expanding shock ring, oriented to surface normal.
    Driven by the same stylized FBM/swirl mask language as the Node VFX showcase. */
 var HERO_BURST=(function(){
-  var active=[], yAxis=new THREE.Vector3(0,1,0);
+  var active=[], yAxis=new THREE.Vector3(0,1,0), OPTFAST={value:1};
   var SHARED_NOISE=/* glsl */`
     vec4 permute(vec4 x){return mod(((x*34.0)+1.0)*x,289.0);}
     vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
@@ -1936,14 +1945,14 @@ var HERO_BURST=(function(){
     float fbm3D(vec3 p){float val=0.0;float amp=0.55;float freq=1.0;for(int i=0;i<3;i++){val+=amp*snoise(p*freq);freq*=2.02;amp*=0.48;}return clamp(val*0.55+0.5,0.0,1.0);}
     vec3 fbmVec3(vec3 p){return vec3(fbm3D(p),fbm3D(p+vec3(17.3,9.1,4.7)),fbm3D(p+vec3(5.2,23.8,13.4)));}
     vec3 blendLinearLight(vec3 base,vec3 blend,float factor){vec3 ll=clamp(base+2.0*blend-1.0,0.0,1.0);return mix(base,ll,factor);}
-    float evaluateStylizedMask(vec3 genPos,float uAge,float uTime,float uSwirlStrength,float uNoiseScale,float uRoughnessMix,float uThreshMin,float uThreshMax,float uScrollSpeed,int uSwirlMode,float uSeedOffset,float uVerticalFade){
+    float evaluateStylizedMask(vec3 genPos,float uAge,float uTime,float uSwirlStrength,float uNoiseScale,float uRoughnessMix,float uThreshMin,float uThreshMax,float uScrollSpeed,int uSwirlMode,float uSeedOffset,float uVerticalFade,vec3 roughIn,float fastRough){
       vec3 centered=genPos-0.5;float grad=0.0;
       if(uSwirlMode==1){float r=length(centered.xz)*2.0;grad=pow(clamp(1.0-r,0.0,1.0),2.0);}else{grad=genPos.y;}
       float twist=grad*uSwirlStrength;float s=sin(twist);float c=cos(twist);
       vec2 rotXZ=vec2(centered.x*c-centered.z*s,centered.x*s+centered.z*c);
       vec3 swirled=vec3(rotXZ.x+0.5,genPos.y,rotXZ.y+0.5);
       swirled.y-=uTime*uScrollSpeed;swirled+=vec3(uSeedOffset);
-      vec3 roughNoise=fbmVec3((genPos+vec3(uSeedOffset*0.37))*4.8);
+      vec3 roughNoise=fastRough>0.5?roughIn:fbmVec3((genPos+vec3(uSeedOffset*0.37))*4.8);
       vec3 mappedCoord=blendLinearLight(swirled,roughNoise,uRoughnessMix);
       float n=fbm3D(mappedCoord*uNoiseScale);
       if(uVerticalFade>0.0)n-=smoothstep(1.0-uVerticalFade,1.0,genPos.y)*0.42;
@@ -1952,11 +1961,14 @@ var HERO_BURST=(function(){
     }
   `;
   var VERT=/* glsl */`
-    uniform vec3 uBBoxMin;uniform vec3 uBBoxMax;
-    varying vec3 vGenPos;varying vec3 vNormalView;varying vec3 vViewPosition;
+    uniform vec3 uBBoxMin;uniform vec3 uBBoxMax;uniform float uSeedOffset;
+    varying vec3 vGenPos;varying vec3 vNormalView;varying vec3 vViewPosition;varying vec3 vRough;
+    `+SHARED_NOISE+`
     void main(){
       vec3 span=max(uBBoxMax-uBBoxMin,vec3(0.0001));
       vGenPos=(position-uBBoxMin)/span;
+      /* the low-frequency distortion field never changes over time, so it is sampled per vertex and interpolated */
+      vRough=fbmVec3((vGenPos+vec3(uSeedOffset*0.37))*4.8);
       vec4 mvPosition=modelViewMatrix*vec4(position,1.0);
       vViewPosition=-mvPosition.xyz;
       vNormalView=normalize(normalMatrix*normal);
@@ -1966,13 +1978,13 @@ var HERO_BURST=(function(){
   var FRAG=/* glsl */`
     uniform float uAge;uniform float uTime;uniform float uSwirlStrength;uniform float uNoiseScale;
     uniform float uRoughnessMix;uniform float uThreshMin;uniform float uThreshMax;uniform float uScrollSpeed;
-    uniform int uSwirlMode;uniform float uSeedOffset;uniform float uVerticalFade;
+    uniform int uSwirlMode;uniform float uSeedOffset;uniform float uVerticalFade;uniform float uFastRough;varying vec3 vRough;
     uniform vec3 uFrontColor;uniform vec3 uBackColor;uniform float uEmissiveIntensity;
     uniform float uBackEmissiveIntensity;uniform float uGlossiness;
     varying vec3 vGenPos;varying vec3 vNormalView;varying vec3 vViewPosition;
     `+SHARED_NOISE+`
     void main(){
-      float mask=evaluateStylizedMask(vGenPos,uAge,uTime,uSwirlStrength,uNoiseScale,uRoughnessMix,uThreshMin,uThreshMax,uScrollSpeed,uSwirlMode,uSeedOffset,uVerticalFade);
+      float mask=evaluateStylizedMask(vGenPos,uAge,uTime,uSwirlStrength,uNoiseScale,uRoughnessMix,uThreshMin,uThreshMax,uScrollSpeed,uSwirlMode,uSeedOffset,uVerticalFade,vRough,uFastRough);
       if(mask<0.5)discard;
       vec3 N=normalize(vNormalView);if(!gl_FrontFacing)N=-N;
       vec3 V=normalize(vViewPosition);vec3 L=normalize(vec3(-0.45,0.82,0.35));
@@ -2002,12 +2014,13 @@ var HERO_BURST=(function(){
       uBackColor:{value:new THREE.Color(opts.backColor)},
       uEmissiveIntensity:{value:opts.emissiveIntensity},
       uBackEmissiveIntensity:{value:opts.backEmissiveIntensity||0.5},
-      uGlossiness:{value:opts.glossiness||0.25}
+      uGlossiness:{value:opts.glossiness||0.25},
+      uFastRough:OPTFAST
     };
     return {mat:new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:FRAG,uniforms:u,side:THREE.DoubleSide,depthWrite:true}),u:u};
   }
   function easeOut(x){x=Math.min(Math.max(x,0),1);return 1-Math.pow(1-x,3.4);}
-  function spawn(point,normal,size){
+  function spawn(point,normal,size,spring,tint,R){
     size=size||0.8;
     var scale=0.85+size*0.55;
     var g=new THREE.Group();
@@ -2045,25 +2058,96 @@ var HERO_BURST=(function(){
     var ringMesh=new THREE.Mesh(ringGeo,ring.mat);ringMesh.position.y=0.02;ringMesh.scale.set(0.4*scale,1,0.4*scale);
     g.add(ringMesh);
 
+    if(tint!=null){
+      var tc=new THREE.Color(tint),wh=new THREE.Color(1,1,1);
+      [[outer.u,.35,.22],[inner.u,.7,.18],[ring.u,.3,.24]].forEach(function(a){
+        a[0].uFrontColor.value.copy(tc).lerp(wh,a[1]);
+        a[0].uBackColor.value.copy(tc).multiplyScalar(a[2]);
+      });
+    }
+    /* R: size the portal so the outer dome's full-size radius equals R (e.g. the zone radius) and the
+       shockwave ring reaches just past it. */
+    var ringBaseV=new THREE.Vector3(2.25*scale,1,2.25*scale);
+    if(R){
+      var ds=R/.95;
+      outerMesh.scale.set(ds,ds*.92,ds);
+      innerMesh.scale.set(ds*.84,ds*.8,ds*.84);
+      ringBaseV.set(R*1.08,1,R*1.08);
+      ringMesh.scale.set(ringBaseV.x*.25,1,ringBaseV.z*.25);
+    }
     scene.add(g);
     active.push({
       group:g,
       layers:[
         {mesh:outerMesh,u:outer.u,baseScale:outerMesh.scale.clone(),mode:'uniform',rot:0.45},
         {mesh:innerMesh,u:inner.u,baseScale:innerMesh.scale.clone(),mode:'uniform',rot:-0.65},
-        {mesh:ringMesh,u:ring.u,baseScale:new THREE.Vector3(2.25*scale,1,2.25*scale),mode:'ring',rot:0.85}
+        {mesh:ringMesh,u:ring.u,baseScale:ringBaseV,mode:'ring',rot:0.85}
       ],
       age:0,
-      duration:0.95,
+      duration:(spring?1.08:0.95)*(R?1.25:1),
+      spring:!!spring,
       t0:performance.now()*0.001
     });
+  }
+  /* FIERY SOLAR CROWN (from the VFX showcase): jagged rising shell + molten solar torus + ember ground ring.
+     Same shader family as the hero burst; fire palette, per-layer timing/easing. */
+  function curve(x,type){
+    x=Math.min(Math.max(x,0),1);
+    if(type==='pulse_fade'){var rise=Math.min(x/.22,1),fall=1-Math.max((x-.22)/.78,0);return (1-Math.pow(1-rise,2.5))*Math.pow(fall,.75);}
+    return 1-Math.pow(1-x,3.4);
+  }
+  function crown(point,normal,size){
+    var cs=.8+(size||.8)*.9;
+    var g=new THREE.Group();
+    g.position.copy(point).addScaledVector(normal,0.02);
+    g.quaternion.setFromUnitVectors(yAxis,normal);
+    var layers=[];
+    function add(geo,pos,rot,base,mode,ease,s0,s1,spin,sh){
+      var m=makeMat(geo,sh),mesh=new THREE.Mesh(geo,m.mat);
+      mesh.position.copy(pos).multiplyScalar(cs);if(rot)mesh.rotation.copy(rot);
+      mesh.scale.copy(base).multiplyScalar(cs);mesh.renderOrder=3;g.add(mesh);
+      layers.push({mesh:mesh,u:m.u,baseScale:mesh.scale.clone(),mode:mode,ease:ease,s0:s0,s1:s1,rot:spin});
+    }
+    var shellGeo=new THREE.CylinderGeometry(.96,.64,.86,56,16,true);shellGeo.translate(0,.43,0);
+    add(shellGeo,new THREE.Vector3(0,0,0),null,new THREE.Vector3(1.12,1.08,1.12),'rise','ease_out',0,1,.55,
+      {swirlStrength:3.4,noiseScale:4.1,roughnessMix:.34,threshMin:.30,threshMax:1,scrollSpeed:.85,swirlMode:0,seedOffset:41.2+Math.random()*4,verticalFade:.36,
+       frontColor:'#ff3300',backColor:'#ffd400',emissiveIntensity:1.85,backEmissiveIntensity:2.25,glossiness:.35});
+    var torGeo=new THREE.TorusGeometry(.72,.115,24,64);torGeo.rotateX(Math.PI*.45);
+    add(torGeo,new THREE.Vector3(0,.46,0),new THREE.Euler(.14,.3,-.18),new THREE.Vector3(1.02,1.02,1.02),'uniform','pulse_fade',.05,.96,-.95,
+      {swirlStrength:5.2,noiseScale:4.6,roughnessMix:.18,threshMin:.34,threshMax:1,scrollSpeed:.7,swirlMode:0,seedOffset:46.7+Math.random()*4,
+       frontColor:'#ffc400',backColor:'#b81400',emissiveIntensity:2.3,backEmissiveIntensity:.9,glossiness:.25});
+    var rGeo=new THREE.RingGeometry(.45,1.0,64,8);rGeo.rotateX(-Math.PI/2);
+    add(rGeo,new THREE.Vector3(0,.016,0),null,new THREE.Vector3(1.75,1,1.75),'ring','ease_out',.06,1,.75,
+      {swirlStrength:11.5,noiseScale:4.8,roughnessMix:.2,threshMin:.38,threshMax:1,scrollSpeed:.65,swirlMode:1,seedOffset:49.3+Math.random()*4,
+       frontColor:'#ff4400',backColor:'#ffaa00',emissiveIntensity:2.05,backEmissiveIntensity:1.45,glossiness:.15});
+    layers[2].mesh.position.y=.03;   /* ring stays flat on the ground regardless of crown scale */
+    scene.add(g);
+    active.push({kind:'crown',group:g,layers:layers,age:0,duration:1.05,t0:performance.now()*.001});
   }
   function step(dt){
     for(var i=active.length-1;i>=0;i--){
       var b=active[i];
+      if(b.kind==='crown'){
+        b.age+=dt;var tc=Math.min(1,b.age/b.duration);
+        for(var cj=0;cj<b.layers.length;cj++){
+          var CL=b.layers[cj],st=Math.min(1,Math.max(0,(tc-CL.s0)/(CL.s1-CL.s0))),sc=Math.max(curve(st,CL.ease),.001);
+          CL.u.uAge.value=st;CL.u.uTime.value=b.t0+b.age;CL.mesh.rotation.y+=dt*CL.rot;
+          if(CL.mode==='uniform')CL.mesh.scale.set(CL.baseScale.x*sc,CL.baseScale.y*sc,CL.baseScale.z*sc);
+          else if(CL.mode==='ring'){var rs2=.25+.75*sc;CL.mesh.scale.set(CL.baseScale.x*rs2,CL.baseScale.y,CL.baseScale.z*rs2);}
+          else{var rd=.65+.35*sc;CL.mesh.scale.set(CL.baseScale.x*rd,CL.baseScale.y*sc,CL.baseScale.z*rd);}
+        }
+        if(tc>=1){
+          b.group.traverse(function(o){if(o.geometry)o.geometry.dispose();if(o.material&&o.material.dispose)o.material.dispose();});
+          if(b.group.parent)b.group.parent.remove(b.group);
+          active.splice(i,1);
+        }
+        continue;
+      }
       b.age+=dt;
       var t=Math.min(1,b.age/b.duration);
-      var eased=easeOut(t);
+      /* Strike-born singularities get a short damped spring as they rise from
+         the surface; the HERO_BURST geometry, shader and cyan core stay exact. */
+      var eased=b.spring?Math.max(0,Math.min(1.12,1-Math.exp(-7.5*t)*Math.cos(10.5*t))):easeOut(t);
       // age drives shader threshold erosion; keep a slight lead so dissolve starts mid-burst
       var shaderAge=Math.min(1,t*1.15);
       var time=b.t0+b.age;
@@ -2090,7 +2174,15 @@ var HERO_BURST=(function(){
       }
     }
   }
-  return {spawn:spawn,step:step};
+  /* Build every hero/crown program once, off-screen, so the first ESC / strike never stalls on shader compilation. */
+  function warm(){
+    var n0=active.length,far=new THREE.Vector3(0,-900,0);
+    try{spawn(far,yAxis,1,false);crown(far,yAxis,.5);renderer.compile(scene,camera);}catch(e){console.warn('VFX warm-up skipped:',e);}
+    while(active.length>n0){var b=active.pop();
+      b.group.traverse(function(o){if(o.geometry)o.geometry.dispose();if(o.material&&o.material.dispose)o.material.dispose();});
+      if(b.group.parent)b.group.parent.remove(b.group);}
+  }
+  return {spawn:spawn,step:step,crown:crown,warm:warm,setFast:function(v){OPTFAST.value=v?1:0;},get busy(){return active.length>0;}};
 })();
 
 /* ================= LASER STRIKE EVENT =================
@@ -2131,7 +2223,7 @@ function startMattDamonVideoOnce(){
 })();
 
 var METEOR=(function(){
- var active=null, sparks=[], debris=[], crater=null, crown=null, cooldown=0, impactHook=null;
+ var active=null, sparks=[], debris=[], crater=null, crown=null, cooldown=0, impactHook=null, tintHex=null, fillR=null;
  var sparkGeo=new THREE.SphereGeometry(.028,6,5);
  var sparkMat=new THREE.MeshBasicMaterial({color:0x9ef6ff,transparent:true,opacity:1,blending:THREE.AdditiveBlending,depthWrite:false});
  var zAxis=new THREE.Vector3(0,0,1), yAxis=new THREE.Vector3(0,1,0);
@@ -2142,14 +2234,21 @@ var METEOR=(function(){
  }
  function surfacePoint(n){return C.clone().addScaledVector(n,MR+.035);}
  function removeObject(o){if(o&&o.parent)o.parent.remove(o);}
+ /* removes a group AND frees its GPU geometry/materials (crater, crown, meteor beam were leaking one set per strike) */
+ function killGroup(g){if(!g)return;if(g.parent)g.parent.remove(g);g.traverse(function(o){if(o.geometry)o.geometry.dispose();if(o.material){if(o.material.dispose)o.material.dispose();}});}
+ var tA=new THREE.Vector3(),tB=new THREE.Vector3(),tN=new THREE.Vector3();
+ var sparkFree=[];   /* recycled spark meshes (each keeps its own material for per-spark fade) */
+ var rockGeo=new THREE.IcosahedronGeometry(1,0),rockMats=[0,1,2,3,4,5].map(function(i){return new THREE.MeshStandardMaterial({color:new THREE.Color().setHSL(.55+.07*i/5,.35,.35+.2*((i*37)%6)/5),roughness:.85,metalness:.15});});
  function spawnSpark(pos,vel,life,size){
-  var m=new THREE.Mesh(sparkGeo,sparkMat.clone());m.position.copy(pos);m.scale.setScalar(size||1);
-  scene.add(m);sparks.push({m:m,v:vel.clone(),life:life,max:life});
+  var m=sparkFree.pop()||new THREE.Mesh(sparkGeo,sparkMat.clone());
+  m.material.opacity=1;if(tintHex!=null)m.material.color.setHex(tintHex);else m.material.color.copy(sparkMat.color);
+  m.position.copy(pos);m.scale.setScalar(size||1);
+  scene.add(m);sparks.push({m:m,v:vel,life:life,max:life});   /* callers always pass a fresh vector */
  }
  function makeCrown(point,n,size){
-  if(crown){removeObject(crown.group);crown=null;}
+  if(crown){killGroup(crown.group);crown=null;}
   var g=new THREE.Group();g.position.copy(point);g.quaternion.setFromUnitVectors(yAxis,n);
-  var fireMat=new THREE.MeshBasicMaterial({color:0x4fdfff,transparent:true,opacity:1,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+  var fireMat=new THREE.MeshBasicMaterial({color:0x4fdfff,transparent:true,opacity:1,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});if(tintHex!=null)fireMat.color.setHex(tintHex);
   var goldMat=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.95,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
   var crownMesh=new THREE.Mesh(new THREE.CylinderGeometry(.55,.85,.7,16,2,true),fireMat);
   // size is passed; fix scale below
@@ -2161,7 +2260,7 @@ var METEOR=(function(){
   scene.add(g);crown={group:g,mats:[fireMat,goldMat,ground.material],age:0,duration:1.35,size:size};
  }
  function makeCrater(point,n,size){
-  if(crater){removeObject(crater.group);crater=null;}
+  if(crater){killGroup(crater.group);crater=null;}
   var g=new THREE.Group();g.position.copy(point);g.quaternion.setFromUnitVectors(zAxis,n);
   var dark=new THREE.MeshBasicMaterial({color:0x12151c,transparent:true,opacity:.9,depthWrite:false,side:THREE.DoubleSide});
   var bowl=new THREE.Mesh(new THREE.CircleGeometry(1,48),dark);bowl.scale.set(size*1.15,size*.9,1);bowl.position.z=.012;g.add(bowl);
@@ -2173,10 +2272,9 @@ var METEOR=(function(){
    var a=rand(0,Math.PI*2),out=tangent.a.clone().multiplyScalar(Math.cos(a)).addScaledVector(tangent.b,Math.sin(a));
    var speed=rand(1.4,5.2)*power;
    var vel=out.multiplyScalar(speed).addScaledVector(n,rand(1.1,4.8)*power);
-   var rock=new THREE.Mesh(new THREE.IcosahedronGeometry(rand(.06,.17)*size,0),
-     new THREE.MeshStandardMaterial({color:new THREE.Color().setHSL(rand(.55,.62),.35,rand(.35,.55)),roughness:.85,metalness:.15}));
+   var rock=new THREE.Mesh(rockGeo,rockMats[(Math.random()*rockMats.length)|0]);rock.scale.setScalar(rand(.06,.17)*size);
    rock.position.copy(point).addScaledVector(n,.1);rock.rotation.set(rand(0,6),rand(0,6),rand(0,6));
-   scene.add(rock);debris.push({m:rock,v:vel,spin:new THREE.Vector3(rand(-8,8),rand(-8,8),rand(-8,8)),life:rand(2.4,4.0),max:4.0});
+   scene.add(rock);debris.push({m:rock,v:vel,sc:rock.scale.x,spin:new THREE.Vector3(rand(-8,8),rand(-8,8),rand(-8,8)),life:rand(2.4,4.0),max:4.0});
   }
   for(i=0;i<38;i++){
    var aa=rand(0,Math.PI*2),out2=tangent.a.clone().multiplyScalar(Math.cos(aa)).addScaledVector(tangent.b,Math.sin(aa));
@@ -2187,14 +2285,18 @@ var METEOR=(function(){
   var point=m.target.clone(),normal=point.clone().sub(C).normalize(),speed=m.speed,power=m.power,size=m.size;
   try{if(window.__marsPoleFlagImpact)window.__marsPoleFlagImpact(point,normal,power*2.2);}catch(_e){}
   try{ZONES.impact(point,normal,power*1.0,6.0+size*4.5);}catch(_e){console.warn('Neon label impact:',_e);}
-  if(FX_ON)try{FX.impact(3.4+speed*.08,2.6+power*3,normal,.7+size*.75);}catch(e){console.warn('Laser impact FX:',e);}
+  if(FX_ON)try{window.__fxTint=tintHex!=null?new THREE.Color(tintHex):null;FX.impact(3.4+speed*.08,2.6+power*3,normal,.7+size*.75);}catch(e){console.warn('Laser impact FX:',e);}finally{window.__fxTint=null;}
   try{AUDIO.impact();}catch(_e){}
   try{makeCrater(point,normal,size);}catch(e){}
   try{burst(point,normal,power,size);}catch(e){}
-  try{makeCrown(point,normal,size);}catch(e){}
-  try{HERO_BURST.spawn(point,normal,size);}catch(e){console.warn('Hero burst failed:',e);}
+  try{HERO_BURST.crown(point,normal,size);}catch(e){console.warn('Solar crown failed:',e);try{makeCrown(point,normal,size);}catch(_e){}}
+  /* The meteor impact immediately seeds the exit singularity at the struck
+     ground point. Reuse the exact cyan HERO_BURST/core, with a brief spring
+     rise from the surface rather than introducing a separate orb. */
+  if(!m.skipHero)try{HERO_BURST.spawn(point,normal,Math.max(1.35,size*1.65),true,tintHex,fillR);}catch(e){console.warn('Hero burst failed:',e);} 
+  try{if(typeof SINGULARITY!=='undefined'&&SINGULARITY.onMeteorImpact)SINGULARITY.onMeteorImpact(point,normal);}catch(_e){}
   var ih=impactHook;impactHook=null;
-  if(astro){
+  if(astro&&!m.skipPush){
    var delta=Pc.clone().sub(point),dist=delta.length(),radius=2.4+size*3.6;
    if(dist<radius){
     var fall=Math.pow(1-dist/radius,1.35),strength=power*fall;
@@ -2246,14 +2348,14 @@ var METEOR=(function(){
 
   var mid=new THREE.Mesh(
     new THREE.CylinderGeometry(.09*size,.06*size,coreLen*1.05,12,1,true),
-    new THREE.MeshBasicMaterial({color:0x7ef0ff,transparent:true,opacity:.72,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide})
+    new THREE.MeshBasicMaterial({color:(tintHex!=null?tintHex:0x7ef0ff),transparent:true,opacity:.72,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide})
   );
   mid.rotation.x=Math.PI/2;
   root.add(mid);
 
   var halo=new THREE.Mesh(
     new THREE.CylinderGeometry(.22*size,.14*size,coreLen*1.15,14,1,true),
-    new THREE.MeshBasicMaterial({color:0x3ab8ff,transparent:true,opacity:.28,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide})
+    new THREE.MeshBasicMaterial({color:(tintHex!=null?tintHex:0x3ab8ff),transparent:true,opacity:.28,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide})
   );
   halo.rotation.x=Math.PI/2;
   root.add(halo);
@@ -2289,26 +2391,31 @@ var METEOR=(function(){
     spawnSpark(m.root.position.clone().addScaledVector(back,rand(.05,.4)*m.size),
       back.multiplyScalar(rand(2,6)).add(new THREE.Vector3(rand(-1.2,1.2),rand(-1.2,1.2),rand(-1.2,1.2))),
       rand(.12,.32),rand(.4,1.0)*m.size);}
-   if(u>=1){impact(m);removeObject(m.root);active=null;}
+   if(u>=1){impact(m);killGroup(m.root);active=null;}
   }
   for(var i=sparks.length-1;i>=0;i--){
-   var s=sparks[i];s.life-=dt;s.m.position.addScaledVector(s.v,dt);s.v.addScaledVector(s.m.position.clone().sub(C).normalize(),-1.4*dt);s.v.multiplyScalar(Math.exp(-.9*dt));
+   var s=sparks[i];s.life-=dt;s.m.position.addScaledVector(s.v,dt);s.v.addScaledVector(tN.copy(s.m.position).sub(C).normalize(),-1.4*dt);s.v.multiplyScalar(Math.exp(-.9*dt));
    s.m.material.opacity=Math.max(0,s.life/s.max);s.m.scale.multiplyScalar(1-dt*.4);
-   if(s.life<=0){removeObject(s.m);s.m.material.dispose();sparks.splice(i,1);}
+   if(s.life<=0){removeObject(s.m);if(sparkFree.length<400)sparkFree.push(s.m);else s.m.material.dispose();sparks.splice(i,1);}
   }
   for(i=debris.length-1;i>=0;i--){
-   var d=debris[i];d.life-=dt;var rr0=d.m.position.clone().sub(C),r=rr0.length(),n=rr0.normalize();
+   var d=debris[i];d.life-=dt;var rr0=tA.copy(d.m.position).sub(C),r=rr0.length(),n=rr0.normalize();
    d.v.addScaledVector(n,-1.62*dt);d.m.position.addScaledVector(d.v,dt);
-   var rel=d.m.position.clone().sub(C),rd=rel.length();
+   var rel=tB.copy(d.m.position).sub(C),rd=rel.length();
    if(rd<MR+.025){var nn=rel.normalize();d.m.position.copy(C).addScaledVector(nn,MR+.025);var vn=d.v.dot(nn);if(vn<0)d.v.addScaledVector(nn,-1.45*vn);d.v.multiplyScalar(Math.exp(-2.8*dt));}
    d.m.rotation.x+=d.spin.x*dt;d.m.rotation.y+=d.spin.y*dt;d.m.rotation.z+=d.spin.z*dt;
-   if(d.life<.8){var f=Math.max(0,d.life/.8);d.m.scale.setScalar(f);}
-   if(d.life<=0){removeObject(d.m);d.m.geometry.dispose();d.m.material.dispose();debris.splice(i,1);}
+   if(d.life<.8){var f=Math.max(0,d.life/.8);d.m.scale.setScalar(f*d.sc);}
+   if(d.life<=0){removeObject(d.m);debris.splice(i,1);}
   }
-  if(crater){crater.age+=dt;var f=Math.max(0,1-Math.max(0,crater.age-crater.duration+.85)/.85);crater.mats.forEach(function(x){x.opacity=f;});crater.group.scale.setScalar(1+.05*Math.min(1,crater.age));if(f<=0){removeObject(crater.group);crater=null;}}
-  if(crown){crown.age+=dt;var u2=Math.min(1,crown.age/crown.duration),fade=Math.pow(1-u2,1.4);crown.mats.forEach(function(x){x.opacity=fade;});crown.group.scale.setScalar(crown.size*(.3+u2*1.15));crown.group.rotation.y+=dt*1.1;if(u2>=1){removeObject(crown.group);crown=null;}}
+  if(crater){crater.age+=dt;var f=Math.max(0,1-Math.max(0,crater.age-crater.duration+.85)/.85);crater.mats.forEach(function(x){x.opacity=f;});crater.group.scale.setScalar(1+.05*Math.min(1,crater.age));if(f<=0){killGroup(crater.group);crater=null;}}
+  if(crown){crown.age+=dt;var u2=Math.min(1,crown.age/crown.duration),fade=Math.pow(1-u2,1.4);crown.mats.forEach(function(x){x.opacity=fade;});crown.group.scale.setScalar(crown.size*(.3+u2*1.15));crown.group.rotation.y+=dt*1.1;if(u2>=1){killGroup(crown.group);crown=null;}}
  }
- return {launch:launch,step:step,onNextImpact:function(f){impactHook=f;}};
+ return {launch:launch,step:step,onNextImpact:function(f){impactHook=f;},
+  setTint:function(h){tintHex=(h==null?null:h);},
+  setFill:function(r){fillR=(r==null?null:r);},
+  warm:function(){var w=new THREE.Mesh(rockGeo,rockMats[0]);w.position.set(0,-900,0);scene.add(w);try{renderer.compile(scene,camera);}catch(_e){}scene.remove(w);},
+  /* Meteor-grade impact (shockwave, bloom, smoke, debris, label scatter) without a meteor. */
+  strike:function(point,normal,o){o=o||{};impact({target:point.clone(),speed:120,power:o.power||1.25,size:o.size||.85,skipHero:!o.hero,skipPush:true});}};
 })();
 
 
@@ -2402,16 +2509,17 @@ function launch(){
  landReq=false;PALM.t=PALM.dur;A.st=0;A.pj=0;   // palm boosters: arms swing out into the boost posture, jets follow, both are temporary
  descLockNow();
 }
-function slam(){
+var LANDFAST=false;   /* true while an accelerated (Space) landing is under way: all boosters fire */
+function slam(fast){
  if(astro&&A.mode==='stand'){launch();return;}
  if(!astro||A.mode!=='fly')return;
  if(MD.on)mdSet(false);
  if(A.held)release();
  landReq=true;BURN.t=0;PALM.t=Math.min(PALM.t,.3);   // Land: cut the boost, let the palm jets taper, arms relax toward the landing prep
  nl.copy(Pc).sub(C).normalize();
- V.addScaledVector(nl,-Math.max(0,V.dot(nl)));V.addScaledVector(nl,-2.5);   // cancel any climb, add a downward kick
+ V.addScaledVector(nl,-Math.max(0,V.dot(nl)));V.addScaledVector(nl,fast?-6:-2.5);LANDFAST=!!fast;   // cancel any climb, add a downward kick
  try{AUDIO.land();}catch(_e){}
- W.multiplyScalar(0.5);GM=9;
+ W.multiplyScalar(0.5);GM=fast?14:9;
 }
 /* ONE toggle: Launch while he is standing, Land while he is flying; greyed out while the landing is under way. */
 var flightBtn=document.getElementById('mobileFlight'),flightSt='';
@@ -2506,8 +2614,8 @@ el.addEventListener('pointerdown', function(e){
   longPressTimer=setTimeout(function(){
     longPressTimer=null;
     if(longPressMoved || A.held) return;
-    // long press confirmed — apply slam gravity
-    slam();
+    // long press confirmed — same as holding Enter: travel to the luminous cursor target
+    if(astro&&!NAV.on&&!landReq&&!meteorAiming&&A.mode!=='rec'){navStart();clearGroundRightPress();}
     // optional subtle haptic if available
     if(navigator.vibrate) try{navigator.vibrate(30);}catch(_e){}
   }, 480); // ~0.5 s long-press
@@ -2798,7 +2906,7 @@ function descStep(dt){
  try{if(D.env>.15)AUDIO.thruster(D.env*.5*(.4+.6*u));}catch(_e){}
 }
 function place(){astro.quaternion.copy(Q);astro.position.copy(Pc).sub(tmp.copy(Y).applyQuaternion(Q));}
-/* All directional flight input is relative to the ASTRONAUT, never the camera: forward = where he faces, right = his right, up = his head.
+/* Flight translation is deliberately decoupled from OrbitControls: camera orbit / drag / zoom never changes these axes.\n   Forward = where the astronaut faces, right = his right, up = his head.
    BODY_RIGHT_SIGN: the model faces local +Z, so his right is local -X. If left/right ever feel mirrored, flip this to 1. */
 var BODY_RIGHT_SIGN=-1,flightFwdV=new THREE.Vector3(),bodyUpV=new THREE.Vector3();
 function bodyAxes(q){
@@ -2808,6 +2916,52 @@ function bodyAxes(q){
 }
 function bodyDrive(q){   /* stick / arrows: x = strafe right, y = forward (negative = back), all in his own frame */
  bodyAxes(q);return flightDrive.copy(flightRight).multiplyScalar(flightInput.x).addScaledVector(flightFwdV,flightInput.y).normalize();
+}
+
+/* ---- flight guard: moderate ceiling, soft boundary around the main area, automatic smooth re-facing, and a pendulum bias to hang upright ----
+   The ceiling and the area edge are SOFT (an increasing push back plus damping of the outward speed) with a hard clamp behind them, and while
+   he is being nudged back he is smoothly turned to face home (head up, facing the interior). The area grows with the layout (farthest target + margin). */
+var GUARD={ceilSoft:14,ceilHard:22,areaMin:30,upright:1.5,uprightDamp:.45},guardN=new THREE.Vector3(),guardA=new THREE.Vector3(),guardH=new THREE.Vector3(),guardQ=new THREE.Quaternion();
+function flightGuard(dt){
+ if(!astro||A.mode!=='fly'||A.held||landReq||NAV.on)return;
+ var n=guardN.copy(Pc).sub(C).normalize(),h=Pc.distanceTo(C)-D0;
+ /* ceiling */
+ var kc=0;
+ if(h>GUARD.ceilSoft){
+  kc=Math.min(1.4,(h-GUARD.ceilSoft)/(GUARD.ceilHard-GUARD.ceilSoft));
+  var vr=V.dot(n);if(vr>0)V.addScaledVector(n,-vr*Math.min(1,dt*(1.5+4*kc)));   /* damp the climb */
+  V.addScaledVector(n,-6*kc*dt);                                                    /* and lean on it */
+  if(h>GUARD.ceilHard){Pc.addScaledVector(n,-(h-GUARD.ceilHard));vr=V.dot(n);if(vr>0)V.addScaledVector(n,-vr);}
+ }
+ /* area edge, around home */
+ var far=GUARD.areaMin;ZONES.targets.forEach(function(z){var p=z.pt||z;far=Math.max(far,Math.hypot(p.x,p.z));});
+ var soft=far+14,hard=far+26,d=Math.hypot(Pc.x-ZONES.home.x,Pc.z-ZONES.home.z),ka=0;
+ if(d>soft){
+  ka=Math.min(1.4,(d-soft)/(hard-soft));
+  var ux=(ZONES.home.x-Pc.x)/d,uz=(ZONES.home.z-Pc.z)/d,vo=-(V.x*ux+V.z*uz);   /* vo = speed away from home */
+  if(vo>0){V.x+=ux*vo*Math.min(1,dt*(1+5*ka));V.z+=uz*vo*Math.min(1,dt*(1+5*ka));}
+  V.x+=ux*(2+7*ka)*dt;V.z+=uz*(2+7*ka)*dt;
+  if(d>hard){var f=hard/d;Pc.x=ZONES.home.x+(Pc.x-ZONES.home.x)*f;Pc.z=ZONES.home.z+(Pc.z-ZONES.home.z)*f;vo=-(V.x*ux+V.z*uz);if(vo>0){V.x+=ux*vo;V.z+=uz*vo;}}
+ }
+ /* re-face: head up, looking toward home (or just upright when only the ceiling is pressing); skipped during deliberate flips */
+ var sK=Math.max(kc,ka);
+ if(sK>.02&&!flightInput.pitch){
+  if(ka>0)guardH.set(ZONES.home.x-Pc.x,0,ZONES.home.z-Pc.z);else guardH.copy(BODY_F).applyQuaternion(Q);
+  if(guardH.lengthSq()>1e-6){
+   navFacing(n,guardH,guardQ);
+   Q.slerp(guardQ,Math.min(1,dt*(.8+3.2*Math.min(1,sK))));
+   W.multiplyScalar(Math.exp(-3*Math.min(1,sK)*dt));
+  }
+ }
+ /* pendulum: feet-heavy centre of gravity, so he is gently torqued to hang head-up under gravity (weaker while thrusting / flipping) */
+ if(!flightInput.pitch){
+  var up=guardA.set(0,1,0).applyQuaternion(Q),dot=THREE.MathUtils.clamp(up.dot(n),-1,1),ang=Math.acos(dot);
+  var ax=guardH.crossVectors(up,n),sn=ax.length();
+  if(sn<1e-3)ax.set(1,0,0).applyQuaternion(Q);else ax.divideScalar(sn);
+  var k=GUARD.upright*(spinHold>0?.35:1)*(flightInput.forward?.55:1),mag=k*(ang>1.57?Math.max(Math.sin(ang),.3):Math.sin(ang));
+  W.addScaledVector(ax,mag*dt);
+  W.addScaledVector(ax,-W.dot(ax)*GUARD.uprightDamp*dt);   /* settle, don't swing forever */
+ }
 }
 function physics(dt){
  A.hs=A.held?Math.min(1,A.hs+dt/0.35):0;
@@ -3064,11 +3218,12 @@ function limbsStep(dt){
   // zero-G: arms reach forward for balance, legs lightly bicycle as if steadying in water
   var isArm = (c[0]==='Upperarm'||c[0]==='Forearm'||c[0]==='Clavicle');
   var isLeg = (c[0]==='Thigh'||c[0]==='Calf'||c[0]==='Foot');
-  var lean = c[5]*hang;
+  var lean = c[5]*hang*(isLeg?1.8:1);   /* legs carry more implied weight: they hang harder toward gravity */
   if(zeroG>0.15){
     if(isArm) lean = Math.max(lean, 0.6*zeroG);
-    if(isLeg) lean = Math.max(lean, 0.2*zeroG);
+    if(isLeg) lean = Math.max(lean, (c[0]==='Foot'?0.5:0.38)*zeroG);
   }
+  lean=Math.min(lean,2.2);
   lTg.copy(lRel).addScaledVector(gT, lean).normalize();
   var isUA=c[0]==='Upperarm',isFA=c[0]==='Forearm',sd=0,armK=1,sj=0;
   if(isUA||isFA){
@@ -3441,22 +3596,54 @@ function markTexture(ink){
  [[26,10],[12,7],[4,5]].forEach(function(p){g.shadowBlur=p[0];g.lineWidth=p[1];g.beginPath();g.arc(0,0,96,0,Math.PI*2);g.stroke();});
  var t=new THREE.CanvasTexture(c);return MARK.tex[k]=t;
 }
-function markShow(n){
- if(!MARK.mesh){MARK.mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,toneMapped:false,fog:false,side:THREE.DoubleSide}));MARK.mesh.renderOrder=5;}
- scene.add(MARK.mesh);
- var m=MARK.mesh.material;m.map=markTexture(false);m.depthTest=false;m.blending=THREE.AdditiveBlending;m.needsUpdate=true;
- var x=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0);x.addScaledVector(n,-x.dot(n)).normalize();
- var y=new THREE.Vector3().crossVectors(n,x);
- MARK.mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,n));
- MARK.mesh.position.copy(C).addScaledVector(n,MR+.07);
- MARK.t=0;MARK.ink=false;MARK.mesh.visible=true;
+/* The luminous ellipse is now a persistent cursor: it rides the ground under the pointer all the time, dim while idle, and brightens
+   while it is "active" (Enter held, a flash from an Enter press, a guided jump underway) or while the pointer is over a clickable zone. */
+function markEnsure(){
+ if(!MARK.mesh){
+  MARK.mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,toneMapped:false,fog:false,side:THREE.DoubleSide}));MARK.mesh.renderOrder=5;
+  var m=MARK.mesh.material;m.map=markTexture(false);m.depthTest=false;m.blending=THREE.AdditiveBlending;m.opacity=0;m.needsUpdate=true;
+  MARK.mesh.visible=false;MARK.sph=new THREE.Sphere(new THREE.Vector3(),1);MARK.hit=new THREE.Vector3();MARK.n=new THREE.Vector3();MARK.x=new THREE.Vector3();MARK.y=new THREE.Vector3();MARK.bm=new THREE.Matrix4();
+  MARK.t=MARK.dur+1;MARK.lv=0;MARK.enter=false;MARK.touch=false;
+ }
+ if(MARK.mesh.parent!==scene)scene.add(MARK.mesh);
+ return MARK.mesh;
 }
+function markPlace(n,pos){   /* lay the ellipse flat on the ground at pos, its long axis along the camera's horizontal */
+ MARK.x.setFromMatrixColumn(camera.matrixWorld,0);MARK.x.addScaledVector(n,-MARK.x.dot(n));
+ if(MARK.x.lengthSq()<1e-6)MARK.x.set(1,0,0).addScaledVector(n,-n.x);
+ MARK.x.normalize();MARK.y.crossVectors(n,MARK.x);
+ MARK.mesh.quaternion.setFromRotationMatrix(MARK.bm.makeBasis(MARK.x,MARK.y,n));
+ MARK.mesh.position.copy(pos);
+}
+function markShow(n){   /* an Enter press: restart the flash (the persistent cursor does the drawing) */
+ markEnsure();MARK.t=0;MARK.ink=false;
+}
+addEventListener('keydown',function(e){if(e.key!=='Enter')return;var t=e.target;if(t&&/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))return;markEnsure();MARK.enter=true;},true);
+addEventListener('keyup',function(e){if(e.key==='Enter'&&MARK.mesh)MARK.enter=false;},true);
+addEventListener('blur',function(){if(MARK.mesh)MARK.enter=false;});
+['pointerdown','pointermove'].forEach(function(ev){addEventListener(ev,function(e){if(MARK.mesh)MARK.touch=e.pointerType==='touch';},true);});
 function markStep(dt){
- if(!MARK.mesh||!MARK.mesh.visible)return;
- MARK.t+=dt;var u=MARK.t/MARK.dur;if(u>=1){MARK.mesh.visible=false;return;}
- var inn=Math.min(1,u/.18),s=2.1*(1+.55*Math.pow(1-inn,2));
- MARK.mesh.scale.set(s,s,1);
- MARK.mesh.material.opacity=inn*(1-THREE.MathUtils.smoothstep(u,.6,1));
+ var mesh=markEnsure();
+ MARK.t=Math.min(MARK.dur+1,MARK.t+dt);
+ var flashing=MARK.t<MARK.dur,have=false,hot=false;
+ if(!astro||A.mode==='rec'){mesh.visible=false;return;}
+ if(NAV.on){   /* guided jump: the ellipse stays on its destination */
+  MARK.n.copy(NAV.n1);MARK.hit.copy(C).addScaledVector(MARK.n,MR+.07);markPlace(MARK.n,MARK.hit);have=true;
+ }else if(navPtr.over&&!A.held&&!meteorAiming&&(!MARK.touch||flashing)){
+  camera.updateMatrixWorld(true);setRay({clientX:navPtr.x,clientY:navPtr.y});
+  MARK.sph.center.copy(C);MARK.sph.radius=MR;
+  var p=ray.ray.intersectSphere(MARK.sph,MARK.hit);
+  if(p){MARK.n.copy(p).sub(C).normalize();MARK.hit.addScaledVector(MARK.n,.07);have=true;}
+  else if(ray.ray.intersectPlane(zoneGround,MARK.hit)&&MARK.hit.distanceTo(camera.position)<160){MARK.n.set(0,1,0);MARK.hit.y=.07;have=true;}   /* beyond the moon's horizon: flat ground */
+  if(have){markPlace(MARK.n,MARK.hit);hot=!!ZONES.at(MARK.hit.x,MARK.hit.z);}
+ }
+ if(!have){mesh.visible=false;MARK.lv=0;return;}
+ mesh.visible=true;
+ var want=(MARK.enter||NAV.on||flashing)?1:(hot?.6:0);
+ MARK.lv+=(want-MARK.lv)*Math.min(1,dt*10);
+ var pulse=MARK.t<.3?1+.55*Math.pow(1-Math.min(1,MARK.t/.22),2):1,s=(1.7+.4*MARK.lv)*pulse;
+ mesh.scale.set(s,s,1);
+ mesh.material.opacity=.3+.7*MARK.lv;
 }
 function markDraw(){
  if(!MARK.mesh||!MARK.mesh.visible)return;
@@ -3611,7 +3798,17 @@ document.addEventListener('visibilitychange',function(){if(document.hidden)rcNav
    A plain click/tap inside a landing zone does what holding Enter does: a powered hop that lands on its exact centre. */
 var zoneGround=new THREE.Plane(new THREE.Vector3(0,1,0),0),zoneHit=new THREE.Vector3(),zoneClick=null;
 function zoneAt(e){
- setRay(e);if(!ray.ray.intersectPlane(zoneGround,zoneHit))return null;
+ setRay(e);
+ /* Clicking a neon letter itself counts as clicking its zone (letters are tall and often sit off the ground-plane hit). */
+ try{
+  var LT=[];ZONES.targets.forEach(function(z){if(z.letters)z.letters.forEach(function(l){LT.push(l);});});
+  if(LT.length){
+   var hs=ray.intersectObjects(LT,true).filter(function(h){return h.object&&h.object.isMesh;});
+   if(hs.length){var o=hs[0].object;while(o&&!(o.userData&&o.userData.neonLetter))o=o.parent;
+    var lz=o&&ZONES.targets[o.userData.zoneIndex];if(lz)return lz;}
+  }
+ }catch(_e){}
+ if(!ray.ray.intersectPlane(zoneGround,zoneHit))return null;
  return ZONES.at(zoneHit.x,zoneHit.z);
 }
 /* Meteor-assisted guided jump to a zone (home or a text target). Used by clicks and by the zone HUD. */
@@ -3730,6 +3927,168 @@ var DBG=(function(){
  return {set:setLightLines,show:show};
 })();
 
+
+/* ================= SINGULARITY RESET PORTAL =================
+   ESC return: use the exact HERO_BURST cyan strike at both ends.
+   No secondary orb, shell, or portal geometry. */
+var SINGULARITY=(function(){
+ /* ESC sequence:
+    in      portal opens on the astronaut (zone-tinted HERO_BURST) and sucks him down
+    travel  he stays hidden while Pc glides to HOME, so the follow camera pans there on its own
+    strike  a meteor is launched at the centre of the HOME zone
+    open    the strike's spring-rise exit portal is up; short beat
+    out     he pops out of the portal, meteor-grade shockwave/bloom/smoke fires again, normal physics resumes */
+ var phase='idle',t=0,origin=new THREE.Vector3(),homePc=new THREE.Vector3(),travelFrom=new THREE.Vector3(),
+     strikePt=new THREE.Vector3(),strikeN=new THREE.Vector3(0,1,0),strikeTarget=new THREE.Vector3(0,.035,0),
+     startQ=new THREE.Quaternion(),homeQ=new THREE.Quaternion(),startScale=new THREE.Vector3(),
+     up=new THREE.Vector3(0,1,0),look=new THREE.Vector3(),qTurn=new THREE.Quaternion(),
+     exitSurface=new THREE.Vector3(),exitForward=new THREE.Vector3(),launched=false,
+     groundPt=new THREE.Vector3(),suckFrom=new THREE.Vector3(),dVec=new THREE.Vector3(),vT=new THREE.Vector3(),gx=0,gz=0,portalUp=false;
+ var IN_TIME=.42,TRAVEL_TIME=1.0,SETTLE=.14,OPEN_DELAY=.14,OUT_TIME=.32,STRIKE_TIMEOUT=2.2;
+ function zoneHex(z){return z&&z.flag!=null?z.flag:null;}
+ function orientHome(){
+  var curUp=up.clone().applyQuaternion(Q).normalize();
+  qTurn.setFromUnitVectors(curUp,up);
+  homeQ.copy(qTurn).multiply(Q).normalize();
+  look.set(0,0,-1).applyQuaternion(homeQ);look.y=0;
+  if(look.lengthSq()<1e-5)look.set(0,0,-1);look.normalize();
+  var basis=new THREE.Matrix4();basis.lookAt(new THREE.Vector3(),look,up);
+  homeQ.setFromRotationMatrix(basis);
+ }
+ function resetInputs(){
+  flightInput.active=false;flightInput.x=0;flightInput.y=0;
+  flightInput.forward=0;flightInput.backward=0;flightInput.lower=0;
+  flightInput.pitch=0;flightInput.arc=0;flightInput.fine=false;
+  BURN.t=0;PALM.t=0;landReq=false;LANDFAST=false;GM=1;
+  NAV.on=false;ORIENT.on=false;MD.on=false;FX.solo.on=false;
+  hopRelease();clearGroundRightPress();
+  if(typeof resetFlightStick==='function')resetFlightStick();
+  if(typeof DESC!=='undefined'){DESC.down=false;DESC.t=0;}
+  if(typeof controls!=='undefined')controls.enabled=true;
+ }
+ /* Portals always sit on the ground. The entry portal is raised on the surface directly under the astronaut. */
+ function spawnPortal(){
+  if(portalUp)return;portalUp=true;
+  var zHere=null;try{zHere=ZONES.at(gx,gz);}catch(_e){}
+  /* Entry portal takes the colour of the zone it opens in (cyan when between zones). */
+  try{HERO_BURST.spawn(groundPt,up,1.35,false,zoneHex(zHere));}catch(e){console.warn('Entry portal failed:',e);}
+ }
+ function beginSuck(){
+  phase='in';t=0;
+  origin.set(gx,D0-MR,gz);suckFrom.copy(Pc);   /* origin = standing-height Pc at the portal centre */
+  resetInputs();
+  V.set(0,0,0);W.set(0,0,0);
+  A.mode='fly';A.held=false;A.blend=1;A.rest=0;A.st=0;A.lw=0;A.ct=0;A.t=0;A.hs=0;
+  A.pj=0;A.sj=0;A.e=0;LP.tti=Infinity;LP.k=-1;LP.skip=0;seamOn=false;
+ }
+ function start(){
+  if(phase!=='idle'||!astro||!astro.position)return false;
+  try{AUDIO.unlock();}catch(_e){}
+  launched=false;portalUp=false;
+  startQ.copy(Q);startScale.copy(astro.scale);
+  homePc.set(0,D0-MR,0);
+  gx=Pc.x;gz=Pc.z;groundPt.set(gx,0,gz);
+  orientHome();
+  resetInputs();
+  if(A.mode==='fly'&&(Pc.distanceTo(C)-D0)>.6){
+   /* Airborne: forced landing, every booster firing (the same path as an accelerated Space landing),
+      steered onto the ground point beneath him. The portal opens just before he arrives. */
+   slam(true);
+   phase='descend';t=0;
+   return true;
+  }
+  spawnPortal();beginSuck();
+  return true;
+ }
+ function beginOpen(){phase='open';t=0;}
+ function emerge(){
+  /* HOME's surface point is the same radial contact point used by physics(). */
+  C.x=0;C.z=0;
+  exitSurface.copy(C).addScaledVector(up,D0);
+  resetInputs();
+  Pc.copy(exitSurface).addScaledVector(up,.9);
+  Q.copy(homeQ);astro.quaternion.copy(Q);astro.scale.copy(startScale).multiplyScalar(.001);
+  astro.position.copy(Pc).addScaledVector(up,-1);
+  /* Fired out of the portal: a short, hard pop with boosted local gravity so he is back down in well under a second. */
+  exitForward.set(0,0,1).applyQuaternion(homeQ);
+  exitForward.addScaledVector(up,-exitForward.dot(up)).normalize();
+  V.copy(exitForward).multiplyScalar(1.1).addScaledVector(up,2.6);
+  W.set(0,0,0);
+  A.mode='fly';A.held=false;A.blend=1;A.rest=0;A.st=0;A.lw=0;A.ct=0;A.t=0;A.hs=0;
+  A.pj=0;A.sj=0;A.e=0;A.wd=0;
+  LP.tti=Infinity;LP.k=-1;LP.skip=0;seamOn=false;
+  limbs.forEach(function(l){l.init=false;});
+  landReq=true;GM=6;
+  /* Same meteor-strike impact (shockwave ring, bloom crown, smoke, debris, glyph scatter) at the exit portal, in HOME's colour.
+     The strike already raised the portal itself, so no second HERO_BURST here. */
+  try{METEOR.setTint(zoneHex(ZONES.home));METEOR.strike(strikePt,strikeN,{power:1.35,size:.9});}catch(e){console.warn('Reentry impact failed:',e);}
+  try{METEOR.setTint(null);METEOR.setFill(null);}catch(_e){}
+  phase='out';t=0;
+ }
+ function step(dt){
+  if(phase==='idle')return;
+  t+=dt;
+  var u,e;
+  if(phase==='descend'){
+   flightInput.active=false;
+   /* Pull his drift onto the portal centre (spring + damping on the surface-tangent velocity). */
+   dVec.set(gx-Pc.x,0,gz-Pc.z);dVec.addScaledVector(up,-dVec.dot(up));
+   V.addScaledVector(dVec,16*dt);
+   vT.copy(V).addScaledVector(up,-V.dot(up));V.addScaledVector(vT,-6*dt);
+   var alt=Pc.distanceTo(C)-D0,eta=alt/Math.max(.5,-V.dot(up));
+   if(!portalUp&&(eta<.55||alt<1.2||t>3))spawnPortal();
+   if(A.mode!=='fly'||alt<.3||t>4){spawnPortal();beginSuck();}
+  }else if(phase==='in'){
+   u=Math.min(1,t/IN_TIME);e=u*u*(3-2*u);
+   var pull=Math.min(1,u*3);pull=pull*pull*(3-2*pull);
+   Pc.lerpVectors(suckFrom,origin,pull).addScaledVector(up,-e*.6);   /* drawn into the centre, sinking as he shrinks */
+   astro.scale.copy(startScale).multiplyScalar(Math.max(.001,1-e*.999));
+   if(u>=1){phase='travel';t=0;travelFrom.copy(Pc);}
+  }else if(phase==='travel'){
+   /* Astronaut is invisible; moving Pc moves the follow camera (and ground) to HOME. */
+   u=Math.min(1,t/TRAVEL_TIME);e=u*u*(3-2*u);
+   Pc.lerpVectors(travelFrom,homePc,e);
+   astro.scale.copy(startScale).multiplyScalar(.001);
+   if(t>=TRAVEL_TIME+SETTLE){phase='strike';t=0;launched=false;}
+  }else if(phase==='strike'){
+   astro.scale.copy(startScale).multiplyScalar(.001);
+   if(!launched){
+    try{METEOR.setTint(zoneHex(ZONES.home));METEOR.setFill(ZONES.home.R);launched=!!METEOR.launch(strikeTarget);}catch(err){console.warn('Portal meteor failed:',err);launched=true;}
+   }
+   if(t>STRIKE_TIMEOUT){   /* failsafe: strike never landed, raise the exit anyway */
+    strikePt.copy(strikeTarget);strikeN.copy(up);
+    try{METEOR.strike(strikePt,strikeN,{hero:true});}catch(_e){}
+    beginOpen();
+   }
+  }else if(phase==='open'){
+   astro.scale.copy(startScale).multiplyScalar(.001);
+   if(t>=OPEN_DELAY)emerge();
+  }else if(phase==='out'){
+   u=Math.min(1,t/OUT_TIME);
+   var k=u-1,eb=1+2.70158*k*k*k+1.70158*k*k;   /* easeOutBack: pops out slightly oversize, settles */
+   astro.scale.copy(startScale).multiplyScalar(Math.max(.001,eb));
+   if(u>=1){astro.scale.copy(startScale);phase='idle';}
+  }
+ }
+ function onMeteorImpact(point,normal){
+  /* Only the portal's own strike opens the exit; the cyan/zone-tinted HERO_BURST is spawned by METEOR.impact. */
+  if(phase!=='strike')return;
+  strikePt.copy(point);strikeN.copy(normal);
+  beginOpen();
+ }
+ return {start:start,step:step,onMeteorImpact:onMeteorImpact,get busy(){return phase==='in'||phase==='travel'||phase==='strike'||phase==='open';},get active(){return phase!=='idle';}};
+})();
+
+/* ESC: singularity return to the HOME zone. */
+addEventListener('keydown',function(e){
+ if(e.key!=='Escape'||e.repeat||e.ctrlKey||e.metaKey||e.altKey)return;
+ var target=e.target;
+ if(target&&(target.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)))return;
+ e.preventDefault();e.stopImmediatePropagation();
+ if(SINGULARITY.busy)return;
+ SINGULARITY.start();
+},true);
+
 function stepAll(dt){
  if(astro&&!NAV.on){C.x=Pc.x;C.z=Pc.z;}   /* endless flat ground; held still during a guided jump */
  ZONES.step(dt);spotStep(dt);secretMenu.step();
@@ -3754,7 +4113,7 @@ if(!astro)return;
  }
  if(MD.on&&A.mode!=='fly')mdSet(false);
  if(A.mode==='stand'){A.lw=0;A.blend=Math.max(0,A.blend-dt*3);Pc.copy(Y).applyQuaternion(astro.quaternion).add(astro.position);}
- else if(A.mode==='fly'){if(BURN.t>0&&!A.held){var _bn=tmp2.copy(Pc).sub(C).normalize();V.addScaledVector(_bn,BURN.a*dt);BURN.t-=dt;}
+ else if(A.mode==='fly'&&!SINGULARITY.busy){if(BURN.t>0&&!A.held){var _bn=tmp2.copy(Pc).sub(C).normalize();V.addScaledVector(_bn,BURN.a*dt);BURN.t-=dt;}
   if(!A.held&&flightInput.active){bodyDrive(astro.quaternion);
    // Feet provide the strongest lift, palms provide secondary authority, and pack jets add fine lateral control.
    if(flightInput.forward){
@@ -3785,8 +4144,9 @@ if(!astro)return;
   if(MD.on)mdStep(dt);
   spinHold=Math.max(0,spinHold-dt);
   A.blend=Math.min(1,A.blend+dt*4);
-  if(NAV.on){navStep(dt);place();}else{physics(dt);place();updatePrep(dt);}} 
+  if(NAV.on){navStep(dt);place();}else{flightGuard(dt);physics(dt);place();updatePrep(dt);}} 
  else{A.blend=Math.max(0,A.blend-dt*2);sa.multiplyScalar(0.9);rec(dt);place();}
+ if(SINGULARITY.active){SINGULARITY.step(dt);place();}
  syncFlightStick();
  A.e+=((A.mode==='fly'?Math.min(1,Math.max(0,(Pc.distanceTo(C)-D0)/5)):0)-A.e)*Math.min(1,dt*3);
  var motionLoad=A.mode==='fly'?THREE.MathUtils.clamp(W.length()/1.5+sa.length()/18,0,1):0;
@@ -3812,7 +4172,9 @@ if(!astro)return;
    dbgEl.textContent=A.mode==='rec'?'landing clip playing':(LP.tti<1e8?'touchdown in '+LP.tti.toFixed(2)+'s':'no touchdown predicted')+' · body on landing pose '+Math.round(A.lw*100)+'%'+(A.held?' (if released now)':'');}
   else if(dbgEl&&A.mode==='stand')dbgEl.textContent='';
 
-if(FX_ON){try{FX.step(dt);}catch(e){FX_ON=false;console.warn('FX disabled:',e);}}
+/* zone the astronaut is in -> particle tint (null between zones) */
+ try{var zt=ZONES.at(Pc.x,Pc.z);if(zt){var zc=zt.__tintCol||(zt.__tintCol=new THREE.Color(zt.flag));window.__zoneTint=zc;}else window.__zoneTint=null;}catch(_e){window.__zoneTint=null;}
+ if(FX_ON){try{FX.step(dt);}catch(e){FX_ON=false;console.warn('FX disabled:',e);}}
 // Keep the camera centered on the astronaut's real trajectory and final landing site.
  nl.copy(Pc).sub(C).normalize();
  var follow=tmp2.copy(Pc).addScaledVector(nl,0.55);
@@ -4086,8 +4448,8 @@ var RECORD=(function(){
    }else if(A.mode==='fly'&&!landReq&&!A.held){
     /* In flight: ignore Space during the post-launch buffer; afterwards a held Space accelerates him toward the ground. */
     if(performance.now()<DESC.lock)return;
-    if(MD.on)mdSet(false);
-    DESC.down=true;DESC.t=0;try{AUDIO.unlock();}catch(_e){}
+    try{AUDIO.unlock();}catch(_e){}
+    slam(true);   /* tap: accelerated landing, every booster firing */
    }
   }else METEOR.launch(); // M = meteor
  });
@@ -4124,20 +4486,29 @@ if(sceneIdle&&typeof AUDIO!=='undefined')AUDIO.setIdle(true);
    Paused while recording (a changing canvas size would glitch the capture). One failed step up pins the ceiling. */
 var PERF=(function(){
  var base=Math.min(devicePixelRatio||1,COARSE?1.5:2),levels=[base].concat([1.5,1.25,1,.85,.7].filter(function(v){return v<base-0.01;})),
-  P={levels:levels,lvl:0,ceil:0,acc:0,n:0,last:0,cool:2500,good:0,ri:16.7,upAt:-1e9,t:0};
+  P={levels:levels,lvl:0,ceil:0,acc:0,n:0,last:0,cool:2500,good:0,ri:16.7,upAt:-1e9,t:0,slow:0,ceilAt:0};
  function setLvl(i){P.lvl=i;renderer.setPixelRatio(levels[i]);resize();P.cool=2500;P.good=0;}
  P.tick=function(now){
   var d=now-P.last;P.last=now;
   if(d<=0||d>100){P.acc=0;P.n=0;return;}
   if(typeof RECORD!=='undefined'&&RECORD.isRecording&&RECORD.isRecording()){P.acc=0;P.n=0;return;}
-  P.t+=d;P.acc+=d;P.n++;P.cool=Math.max(0,P.cool-d);
+  P.t+=d;
+  /* Portal sequence / big VFX bursts are brief, expected frame-time spikes: never let them lower the render scale. */
+  var fxBusy=false;try{fxBusy=SINGULARITY.active||HERO_BURST.busy;}catch(_e){}
+  if(fxBusy){P.acc=0;P.n=0;P.slow=0;P.cool=Math.max(P.cool,1500);return;}
+  P.acc+=d;P.n++;P.cool=Math.max(0,P.cool-d);
+  if(P.ceil>0&&P.t-P.ceilAt>30000){P.ceil=0;}   /* a pinned ceiling expires: retry full resolution later */
   if(P.n<45)return;
   var avg=P.acc/P.n;P.acc=0;P.n=0;
   P.ri=Math.max(6.5,Math.min(17.5,Math.min(P.ri,avg)));   // best frame time seen ~ the display's refresh interval
   if(P.cool>0)return;
-  if(avg>Math.max(20,P.ri*1.45)&&P.lvl<levels.length-1){
-   if(P.t-P.upAt<9000)P.ceil=P.lvl+1;   // we just stepped up and it did not hold: stay down
-   setLvl(P.lvl+1);
+  var slowNow=avg>Math.max(20,P.ri*1.45);
+  P.slow=slowNow?P.slow+1:0;
+  /* needs two slow windows in a row (a single hitch is ignored); below ratio 1.0 only for genuinely heavy load */
+  var floorOk=levels[Math.min(P.lvl+1,levels.length-1)]>=1||avg>33;
+  if(slowNow&&P.slow>=2&&floorOk&&P.lvl<levels.length-1){
+   if(P.t-P.upAt<9000){P.ceil=P.lvl+1;P.ceilAt=P.t;}   // we just stepped up and it did not hold: stay down (for a while)
+   P.slow=0;setLvl(P.lvl+1);
   }else if(avg<P.ri*1.12&&P.lvl>P.ceil){
    if(++P.good>=4){P.upAt=P.t;setLvl(P.lvl-1);}
   }else P.good=0;
@@ -4145,6 +4516,20 @@ var PERF=(function(){
  return P;
 })();
 window.__perf=PERF;   // inspect in the console: __perf.levels, __perf.lvl
-(function loop(now){requestAnimationFrame(loop);if(sceneIdle||document.hidden){PERF.last=0;return;}PERF.tick(now||performance.now());var frameDt=Math.min(clock.getDelta(),0.05);stepAll(frameDt);controls.update();fx.uniforms.time.value=clock.elapsedTime*60%1000;if(window.__marsPoleFlagUpdate)window.__marsPoleFlagUpdate(frameDt,clock.elapsedTime);composer.render();markDraw();if(typeof RECORD!=='undefined'&&RECORD.onFrame)RECORD.onFrame();})();
+/* A/B switches (console): __opt.noise(false) = original per-pixel noise · __opt.bloomHalf(true) = half-res bloom (cheaper, wider/softer glow) */
+window.__opt={
+ noise:function(v){try{HERO_BURST.setFast(v);}catch(_e){}return !!v;},
+ bloomHalf:function(v){OPT.bloomHalf=!!v;resize();return OPT.bloomHalf;}
+};
+var shadowFrame=0;
+/* Four shadow-casting spot lights each re-render the scene every frame. At full speed all update every frame (full fidelity);
+   only once the resolution governor has had to step down do they alternate frames, which is far cheaper than losing resolution. */
+function shadowBudget(){
+ shadowFrame++;var st=PERF.lvl>0;
+ SPOTS.forEach(function(o,i){var sh=o.L.shadow;sh.autoUpdate=false;sh.needsUpdate=!st||((shadowFrame+i)&1)===0;});
+ try{var pl=secretMenu.L.shadow;pl.autoUpdate=false;pl.needsUpdate=secretMenu.p.projector&&(!st||(shadowFrame&1)===0);}catch(_e){}
+}
+setTimeout(function(){try{HERO_BURST.warm();METEOR.warm();}catch(_e){}},2500);
+(function loop(now){requestAnimationFrame(loop);if(sceneIdle||document.hidden){PERF.last=0;return;}PERF.tick(now||performance.now());shadowBudget();var frameDt=Math.min(clock.getDelta(),0.05);stepAll(frameDt);controls.update();fx.uniforms.time.value=clock.elapsedTime*60%1000;if(window.__marsPoleFlagUpdate)window.__marsPoleFlagUpdate(frameDt,clock.elapsedTime);composer.render();markDraw();if(typeof RECORD!=='undefined'&&RECORD.onFrame)RECORD.onFrame();})();
 })();
 </script></body></html>
