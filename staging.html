@@ -193,6 +193,7 @@ html[data-theme="lumen"] #keyPad{--kp-edge:rgba(160,236,255,.4);--kp-fg:#e6f9ff;
   <button id="mobileMeteor" type="button" aria-label="Fire meteor strike"><span class="hud-icon">✧</span><span>Meteor</span></button>
   <button id="lampBtn" type="button" aria-pressed="true" aria-label="Helmet floodlights" title="Helmet floodlights [L]"><span class="hud-icon">☀</span><span class="lampTxt">Lights On</span></button>
   <button id="mobileRecord" type="button" aria-label="Start recording"><span class="hud-icon">●</span><span>Record</span></button>
+  <button id="mobileHome" type="button" aria-label="Return home through portal" title="Tap: return home · Hold: Matt Damon mode"><span class="home-flag" aria-hidden="true">🚩</span><span class="home-rocket" aria-hidden="true">🚀</span><span class="home-label">Home</span></button>
  </div>
  </div><div class="hud-face hud-back" id="hudBack" inert aria-hidden="true">
   <div class="md-photo" role="img" aria-label="The Martian"></div>
@@ -206,7 +207,8 @@ html[data-theme="lumen"] #keyPad{--kp-edge:rgba(160,236,255,.4);--kp-fg:#e6f9ff;
  if(!md||!actions||!back)return;
  function place(){
   if(mq.matches){
-   actions.appendChild(md);
+   var photo=back.querySelector('.md-photo');
+   if(photo)back.appendChild(md);else back.insertBefore(md,back.firstChild);
    var panel=document.getElementById('mobileCluster');
    if(panel){panel.classList.remove('flipped');var flip=document.getElementById('hudFlip');if(flip)flip.setAttribute('aria-pressed','false');}
   }else{
@@ -320,6 +322,14 @@ apply();})();
 #mobileCluster #mobileFlight:not([data-state=busy]):active{transform:translateY(1px) scale(.992)}
 #mobileCluster .hud-actions{width:100%}
 #mobileCluster .hud-actions button{flex:1 1 0}
+#mobileCluster #mobileHome{position:relative;min-width:53px;flex:0 0 53px;gap:3px;color:#e9f6ff;border-color:rgba(160,220,255,.28)}
+#mobileHome .home-flag{font:700 23px/1 Georgia,serif;display:block}
+#mobileHome .home-rocket{display:none;font:20px/1 "Apple Color Emoji","Segoe UI Emoji",sans-serif}
+#mobileHome .home-label{font:600 7px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.05em}
+#mobileHome.matt-active{background:linear-gradient(145deg,#ffc4e9,#ff78c8 55%,#a77dff)!important;color:#260b29!important;border-color:#ffd5f1!important;box-shadow:0 0 18px rgba(255,87,190,.3)!important}
+#mobileHome.matt-active .home-flag{display:none}#mobileHome.matt-active .home-rocket{display:block}
+@media(min-width:768px) and (min-height:521px){#mobileHome{display:none!important}}
+@media(max-width:430px){#mobileCluster #mobileHome{min-width:43px;flex-basis:43px}}
 /* Back face = one row too (poster thumbnail + Matt Damon button), so the flipped card is no taller than the front. */
 .hud-back{flex-direction:row;align-items:stretch;gap:7px}
 .hud-back .md-photo{flex:0 0 66px;min-height:0}
@@ -1863,7 +1873,7 @@ var FX=(function(){
    else if(th.kind==='hand'){fire=th.cmd>.10?th.cmd*(.78+.22*Math.sin(T*74+i*1.7)):0;}
    else{th.acc+=th.cmd*dt*18;if(th.acc>=1){th.acc-=1;th.on=.05;}th.on-=dt;fire=th.on>0?1:0;}
    /* Off-centre jet reaction torque: paired boots mostly cancel; a single palm burn naturally twists the shoulder girdle. */
-   if(fire>.015&&(th.kind==='boot'||th.kind==='hand'||th.kind==='micro')){
+   if(fire>.015&&(th.kind==='boot'||th.kind==='hand'||th.kind==='micro')&&!(free&&(flightInput.forward||flightInput.backward))){
     rq.copy(th.p).sub(Pc);tq.crossVectors(rq,f3.copy(th.d).negate());
     // Upper backpack jets have a little more authority during W/T, pitching the
     // torso/head into the acceleration instead of letting the boots lead.
@@ -2809,7 +2819,27 @@ function mdSet(on){
   mdEngage();
  }else{MD.on=false;FX.solo.on=false;FX.solo.ok=false;mdUI();}
 }
-(function(){var b=document.getElementById('mdBtn');if(b)b.addEventListener('click',function(){mdSet(!MD.on);});})();
+(function(){
+ var b=document.getElementById('mdBtn');if(b)b.addEventListener('click',function(){mdSet(!MD.on);});
+ var home=document.getElementById('mobileHome');if(!home)return;
+ var timer=0,longFired=false,pointer=-1;
+ function paint(){home.classList.toggle('matt-active',!!(MD.on||MD.pend));}
+ function clear(){if(timer)clearTimeout(timer);timer=0;pointer=-1;}
+ home.addEventListener('pointerdown',function(e){
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  e.preventDefault();e.stopPropagation();pointer=e.pointerId;longFired=false;
+  try{home.setPointerCapture(e.pointerId);}catch(_e){}
+  timer=setTimeout(function(){timer=0;longFired=true;mdSet(true);paint();},520);
+ });
+ function finish(e){if(pointer!==e.pointerId)return;e.preventDefault();e.stopPropagation();
+  if(timer){clearTimeout(timer);timer=0;if(!longFired){if(astro&&A.mode!=='rec'&&!SINGULARITY.busy)SINGULARITY.start();}}
+  pointer=-1;paint();
+ }
+ home.addEventListener('pointerup',finish);home.addEventListener('pointercancel',function(e){if(pointer===e.pointerId)clear();});
+ home.addEventListener('lostpointercapture',function(e){if(pointer===e.pointerId)clear();});
+ home.addEventListener('contextmenu',function(e){e.preventDefault();});
+ var prev=mdUI;mdUI=function(){prev();paint();};paint();
+})();
 // X is reserved for zero-G descent; Matt Damon mode remains available from its HUD button.
 
 if(DEBUG)window.__fk=function(){return {V:V.toArray().map(function(x){return +x.toFixed(2);}),W:W.toArray().map(function(x){return +x.toFixed(2);}),micro:FX.micro()};};
@@ -2910,6 +2940,9 @@ function place(){astro.quaternion.copy(Q);astro.position.copy(Pc).sub(tmp.copy(Y
 /* Flight translation is deliberately decoupled from OrbitControls: camera orbit / drag / zoom never changes these axes.\n   Forward = where the astronaut faces, right = his right, up = his head.
    BODY_RIGHT_SIGN: the model faces local +Z, so his right is local -X. If left/right ever feel mirrored, flip this to 1. */
 var BODY_RIGHT_SIGN=-1,flightFwdV=new THREE.Vector3(),bodyUpV=new THREE.Vector3();
+/* Direct W/T and S/G travel use a latched astronaut heading, not the orbit camera and
+   not incidental yaw introduced by off-centre booster visuals/forces. */
+var directFlightHeading=new THREE.Vector3(),directFlightHeadingActive=false;
 function bodyAxes(q){
  flightFwdV.copy(BODY_F).applyQuaternion(q).normalize();
  flightRight.set(BODY_RIGHT_SIGN,0,0).applyQuaternion(q).normalize();
@@ -2919,49 +2952,30 @@ function bodyDrive(q){   /* stick / arrows: x = strafe right, y = forward (negat
  bodyAxes(q);return flightDrive.copy(flightRight).multiplyScalar(flightInput.x).addScaledVector(flightFwdV,flightInput.y).normalize();
 }
 
-/* ---- flight guard: moderate ceiling, soft boundary around the main area, automatic smooth re-facing, and a pendulum bias to hang upright ----
-   The ceiling and the area edge are SOFT (an increasing push back plus damping of the outward speed) with a hard clamp behind them, and while
-   he is being nudged back he is smoothly turned to face home (head up, facing the interior). The area grows with the layout (farthest target + margin). */
-var GUARD={ceilSoft:14,ceilHard:22,areaMin:30,upright:1.5,uprightDamp:.45},guardN=new THREE.Vector3(),guardA=new THREE.Vector3(),guardH=new THREE.Vector3(),guardQ=new THREE.Quaternion();
+/* ---- flight bounds: crossing the ceiling or the outer flight perimeter triggers the
+   existing singularity reset. No steering, velocity reversal, positional clamping, or
+   automatic re-facing is applied at the boundary; the portal handles the return home. ---- */
+var GUARD={ceilHard:22,areaMin:30,upright:1.5,uprightDamp:.45},guardN=new THREE.Vector3(),guardA=new THREE.Vector3(),guardH=new THREE.Vector3(),guardQ=new THREE.Quaternion();
 function flightGuard(dt){
- if(!astro||A.mode!=='fly'||A.held||landReq||NAV.on)return;
+ if(!astro||A.mode!=='fly'||A.held||landReq||NAV.on||SINGULARITY.active)return;
  var n=guardN.copy(Pc).sub(C).normalize(),h=Pc.distanceTo(C)-D0;
- /* ceiling */
- var kc=0;
- if(h>GUARD.ceilSoft){
-  kc=Math.min(1.4,(h-GUARD.ceilSoft)/(GUARD.ceilHard-GUARD.ceilSoft));
-  var vr=V.dot(n);if(vr>0)V.addScaledVector(n,-vr*Math.min(1,dt*(1.5+4*kc)));   /* damp the climb */
-  V.addScaledVector(n,-6*kc*dt);                                                    /* and lean on it */
-  if(h>GUARD.ceilHard){Pc.addScaledVector(n,-(h-GUARD.ceilHard));vr=V.dot(n);if(vr>0)V.addScaledVector(n,-vr);}
+ var far=GUARD.areaMin;
+ ZONES.targets.forEach(function(z){var p=z.pt||z;far=Math.max(far,Math.hypot(p.x,p.z));});
+ var outerLimit=far+26;
+ var distanceFromHome=Math.hypot(Pc.x-ZONES.home.x,Pc.z-ZONES.home.z);
+ /* Crossing either hard limit starts the same ESC singularity return sequence. */
+ if(h>GUARD.ceilHard||distanceFromHome>outerLimit){
+  SINGULARITY.start();
+  return;
  }
- /* area edge, around home */
- var far=GUARD.areaMin;ZONES.targets.forEach(function(z){var p=z.pt||z;far=Math.max(far,Math.hypot(p.x,p.z));});
- var soft=far+14,hard=far+26,d=Math.hypot(Pc.x-ZONES.home.x,Pc.z-ZONES.home.z),ka=0;
- if(d>soft){
-  ka=Math.min(1.4,(d-soft)/(hard-soft));
-  var ux=(ZONES.home.x-Pc.x)/d,uz=(ZONES.home.z-Pc.z)/d,vo=-(V.x*ux+V.z*uz);   /* vo = speed away from home */
-  if(vo>0){V.x+=ux*vo*Math.min(1,dt*(1+5*ka));V.z+=uz*vo*Math.min(1,dt*(1+5*ka));}
-  V.x+=ux*(2+7*ka)*dt;V.z+=uz*(2+7*ka)*dt;
-  if(d>hard){var f=hard/d;Pc.x=ZONES.home.x+(Pc.x-ZONES.home.x)*f;Pc.z=ZONES.home.z+(Pc.z-ZONES.home.z)*f;vo=-(V.x*ux+V.z*uz);if(vo>0){V.x+=ux*vo;V.z+=uz*vo;}}
- }
- /* re-face: head up, looking toward home (or just upright when only the ceiling is pressing); skipped during deliberate flips */
- var sK=Math.max(kc,ka);
- if(sK>.02&&!flightInput.pitch){
-  if(ka>0)guardH.set(ZONES.home.x-Pc.x,0,ZONES.home.z-Pc.z);else guardH.copy(BODY_F).applyQuaternion(Q);
-  if(guardH.lengthSq()>1e-6){
-   navFacing(n,guardH,guardQ);
-   Q.slerp(guardQ,Math.min(1,dt*(.8+3.2*Math.min(1,sK))));
-   W.multiplyScalar(Math.exp(-3*Math.min(1,sK)*dt));
-  }
- }
- /* pendulum: feet-heavy centre of gravity, so he is gently torqued to hang head-up under gravity (weaker while thrusting / flipping) */
+ /* Keep the gentle head-up equilibrium torque, but never steer the astronaut toward home. */
  if(!flightInput.pitch){
   var up=guardA.set(0,1,0).applyQuaternion(Q),dot=THREE.MathUtils.clamp(up.dot(n),-1,1),ang=Math.acos(dot);
   var ax=guardH.crossVectors(up,n),sn=ax.length();
   if(sn<1e-3)ax.set(1,0,0).applyQuaternion(Q);else ax.divideScalar(sn);
   var k=GUARD.upright*(spinHold>0?.35:1)*(flightInput.forward?.55:1),mag=k*(ang>1.57?Math.max(Math.sin(ang),.3):Math.sin(ang));
   W.addScaledVector(ax,mag*dt);
-  W.addScaledVector(ax,-W.dot(ax)*GUARD.uprightDamp*dt);   /* settle, don't swing forever */
+  W.addScaledVector(ax,-W.dot(ax)*GUARD.uprightDamp*dt);
  }
 }
 function physics(dt){
@@ -3958,7 +3972,7 @@ var SINGULARITY=(function(){
  }
  function resetInputs(){
   flightInput.active=false;flightInput.x=0;flightInput.y=0;
-  flightInput.forward=0;flightInput.backward=0;flightInput.lower=0;
+  flightInput.forward=0;flightInput.backward=0;directFlightHeadingActive=false;
   flightInput.pitch=0;flightInput.arc=0;flightInput.fine=false;
   BURN.t=0;PALM.t=0;landReq=false;LANDFAST=false;GM=1;
   NAV.on=false;ORIENT.on=false;MD.on=false;FX.solo.on=false;
@@ -4118,7 +4132,8 @@ if(!astro)return;
   if(!A.held&&flightInput.active){bodyDrive(astro.quaternion);
    // Feet provide the strongest lift, palms provide secondary authority, and pack jets add fine lateral control.
    if(flightInput.forward){
-    flightDrive.copy(flightFwdV);V.addScaledVector(flightDrive,dt*5.4);   /* W/T: straight ahead of the astronaut */
+    if(!directFlightHeadingActive){directFlightHeading.copy(flightFwdV).normalize();directFlightHeadingActive=true;}
+    flightDrive.copy(directFlightHeading);V.addScaledVector(flightDrive,dt*5.4);   /* W/T: straight along the heading captured at key-down */
     // Top corner jets drive the torso ahead of the feet. Instead of a fixed torque (whose sign depends on model axes),
     // steer the measured lean (up-vector tilt toward the facing direction) to a small head-forward target.
     leanU.copy(Y).applyQuaternion(astro.quaternion);leanF.copy(BODY_F).applyQuaternion(astro.quaternion);
@@ -4133,7 +4148,11 @@ if(!astro)return;
    if(!landReq&&!flightInput.fine&&diag>.05){W.addScaledVector(flightFwdV,(flightInput.x<0?-1:1)*Math.min(1,diag*1.45)*4.2*dt);spinHold=.3;}   /* bank into the turn, about his own forward axis */
   }
   /* S/G backward thrust, X/B radial descent, and Z/V/C/N somersault torque. */
-  if(flightInput.backward&&!A.held&&!landReq){arcF.copy(BODY_F).applyQuaternion(astro.quaternion).normalize();V.addScaledVector(arcF,-dt*5.4);}
+  if(flightInput.backward&&!A.held&&!landReq){
+   if(!directFlightHeadingActive){bodyAxes(astro.quaternion);directFlightHeading.copy(flightFwdV).normalize();directFlightHeadingActive=true;}
+   V.addScaledVector(directFlightHeading,-dt*5.4);
+  }
+  if(!flightInput.forward&&!flightInput.backward)directFlightHeadingActive=false;
   if(flightInput.lower&&!A.held&&!landReq){arcU.copy(Pc).sub(C).normalize();V.addScaledVector(arcU,-dt*4.2);}
   if(flightInput.pitch&&!A.held&&!landReq){flightRight.set(1,0,0).applyQuaternion(astro.quaternion).normalize();W.addScaledVector(flightRight,flightInput.pitch*2.5*dt);spinHold=.3;}
   /* A / F (arc left) and D / H (arc right): forward push from the four corners plus the matching upper yaw jet, so he carves a curve */
