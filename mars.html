@@ -1416,14 +1416,14 @@ var FX=(function(){
     want=Math.max(want,mYaw);
    }
    if(free&&flightInput.active){
-    if(th.kind==='boot'){var liftCmd=Math.max(0,flightInput.y);want=Math.max(want,liftCmd*.92);}
+    if(th.kind==='boot'){var liftCmd=Math.max(0,flightInput.y);want=Math.max(want,liftCmd*(flightInput.forward?.72:.92));}   /* moving forward: the pack's top jets outgun the boots */
     else if(th.kind==='hand'){want=Math.max(want,Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.52);}
     else if(th.kind==='micro'){
      var backK=!!(flightKeys.s||flightKeys.g),lowerK=!!flightInput.lower||DESC.env>.1,forwardK=!!flightInput.forward;
      // Forward W/T: the upper backpack pair supplies a little extra forward impulse,
      // while the lower pair stays quiet. This shifts the thrust line above the COM.
      var topJet=th.corner==='topLeft'||th.corner==='topRight';
-     if(forwardK&&topJet){mTr=Math.max(mTr,.78);arcDir.copy(BODY_F).applyQuaternion(Q).negate().normalize();}
+     if(forwardK&&topJet){mTr=Math.max(mTr,1);arcDir.copy(BODY_F).applyQuaternion(Q).negate().normalize();}
      // S/G fires all four pack corners forward for backward thrust; X/B vents outward to lower radial altitude.
      else if(backK||lowerK){mTr=Math.max(mTr,1);if(backK)arcDir.copy(BODY_F).applyQuaternion(Q).normalize();else arcDir.copy(Pc).sub(C).normalize();}
      else if(!forwardK){mTr=Math.max(mTr,Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.82);if(mTr>0)arcDir.copy(flightDrive).negate().normalize();}
@@ -1441,6 +1441,7 @@ var FX=(function(){
    // so the jets light up as the arms swing out and the palms come around, and die as they rotate away.
    if(th.kind==='hand'){var eff=sst(.18,.62,-th.d.dot(rad));
     want=Math.max(Math.max(desc?auth*(0.18+0.82*Math.pow(Math.max(0,cosA),2))*Math.min(1,tl/0.9):0,palmE)*eff,free&&flightInput.active?Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.52:0);}
+   if(NAV.on&&NAV.boost>0&&free)want=Math.max(want,NAV.boost*(th.kind==='micro'?.9:1));   /* guided travel: ALL boosters fire */
    if(rollOn){var tql2=tq.length();if(tql2>1e-5){var c2=rollAx.dot(tq)/(tql2*rollAx.length());want=Math.max(want,Math.pow(Math.max(0,c2),2)*((th.kind==='boot'||th.kind==='hand')?.55:1));}}
    if(solo.on){var isSolo=th.kind==='hand'&&th.sgn===-1;want=isSolo?(.3+.7*sst(.35,.9,th.d.dot(MD.eD))):0;}   // burns continuously, strongest while the arm has the palm aimed back along the lead
    th.cmd+=(want-th.cmd)*Math.min(1,dt*18);
@@ -1449,6 +1450,7 @@ var FX=(function(){
     var dT=(palmE>.02||th.cmd>.03)?1:0;th.dep+=(dT-th.dep)*Math.min(1,dt*(dT>th.dep?12:4.5));
     var dd=th.dep*th.dep*(3-2*th.dep),ks=.12+.88*dd;th.mesh.visible=false;   // palm bell is implied: jet + smoke only, no visible booster shape
     th.mesh.scale.copy(th.sc).multiplyScalar(ks);th.mesh.position.set(th.sgn*(th.face+.034*H/th.sx*ks),th.cy,0);}
+   var topF=(th.kind==='micro'&&free&&flightInput.forward&&(th.corner==='topLeft'||th.corner==='topRight'))?2.2:1;   /* forward: top corner jets read bigger/hotter than the boots */
    var fire;
    if(th.kind==='boot'||th.kind==='micro'){fire=th.cmd>.04?th.cmd*(.8+.2*Math.sin(T*90+i)):0;if(th.kind==='boot'){bootAvg+=fire;nb++;}}
    else if(th.kind==='hand'){fire=th.cmd>.10?th.cmd*(.78+.22*Math.sin(T*74+i*1.7)):0;}
@@ -1463,13 +1465,13 @@ var FX=(function(){
    }
    th.mat.emissiveIntensity=fire*1.4;if(th.kind==='hand')handAvg+=fire;
    if(fire>0){
-    th.ga+=fire*(th.kind==='boot'?520:th.kind==='micro'?210:300)*dt;var ne=th.ga|0;th.ga-=ne;
+    th.ga+=fire*(th.kind==='boot'?520:th.kind==='micro'?210*topF:300)*dt;var ne=th.ga|0;th.ga-=ne;
     f2.copy(th.d).multiplyScalar(H*.03).add(th.p);
     /* thruster exhaust = the landing-impact dust: soft grey billow puffs (same colour, turbulence, growth, ground-rolling),
        plus the odd skittering pebble and fine glint, but jetted along the nozzle axis instead of rolling out from a touchdown */
-    var micro=th.kind==='micro',big=micro?.38:(th.kind==='boot'?1:.7),jetScale=micro?.48:1;
+    var micro=th.kind==='micro',big=(micro?.38:(th.kind==='boot'?1:.7))*topF,jetScale=(micro?.48:1)*topF;
     var nf=ne*.4;ne=(nf|0)+(Math.random()<nf-(nf|0)?1:0);
-    var orig=th.kind==='boot'||th.kind==='hand'||micro,ng=orig?(th.ga0=(th.ga0||0)+fire*(th.kind==='boot'?520:micro?210:300)*dt,th.ga0|0):0;if(orig)th.ga0-=ng;
+    var orig=th.kind==='boot'||th.kind==='hand'||micro,ng=orig?(th.ga0=(th.ga0||0)+fire*(th.kind==='boot'?520:micro?210*topF:300)*dt,th.ga0|0):0;if(orig)th.ga0-=ng;
     /* original palm/boot jets restored: bright cold-gas glow stream + its thin smoke, layered under the dust billow */
     for(var g2=0;g2<ng;g2++){var os=rr(2.4,4.6)*H,oc=(th.kind==='boot'||micro)?.1:.14,cc=rr(.82,1.2);
      glow.emit({x:f2.x+rr(-1,1)*H*.004,y:f2.y+rr(-1,1)*H*.004,z:f2.z+rr(-1,1)*H*.004,
@@ -3023,7 +3025,9 @@ function updateFlightKeys(){
 /* ================= ENTER: TARGET + REORIENT =================
    Enter takes the point of the moon under the cursor, flashes an ellipse there, and glides him to it,
    righting him on the way so he meets the ground upright and plays the normal landing. */
-var NAV={on:false,t:0,dur:1,arc:0,r0:0,n0:new THREE.Vector3(),n1:new THREE.Vector3(),q0:new THREE.Quaternion(),q1:new THREE.Quaternion(),turn:new THREE.Quaternion(),offset:new THREE.Vector3(),offsetV:new THREE.Vector3(),manualQ:new THREE.Quaternion()};
+var NAV={on:false,t:0,dur:1,arc:0,r0:0,n0:new THREE.Vector3(),n1:new THREE.Vector3(),q0:new THREE.Quaternion(),q1:new THREE.Quaternion(),turn:new THREE.Quaternion(),offset:new THREE.Vector3(),offsetV:new THREE.Vector3(),manualQ:new THREE.Quaternion(),flip:1,flipQ:new THREE.Quaternion(),boost:0};
+var NAV_X=new THREE.Vector3(1,0,0);
+var leanU=new THREE.Vector3(),leanF=new THREE.Vector3(),leanAx=new THREE.Vector3(),LEAN_T=.2;   /* ~11 degrees head-ahead-of-feet while moving forward */
 var ORIENT={on:false,t:0,dur:.34,q0:new THREE.Quaternion(),q1:new THREE.Quaternion()};
 var navPtr={x:0,y:0,over:false},navN=new THREE.Vector3(),navP=new THREE.Vector3(),navQ=new THREE.Quaternion(),
  navHead=new THREE.Vector3(),navRight=new THREE.Vector3(),navUp=new THREE.Vector3(),navBasis=new THREE.Matrix4(),navTargetPoint=new THREE.Vector3();
@@ -3098,6 +3102,13 @@ function navStart(){
  var ang=NAV.n0.angleTo(NAV.n1);
  NAV.turn.setFromUnitVectors(NAV.n0,NAV.n1);
  NAV.q0.copy(Q);
+ // Flip direction: facing the target = forward flip, facing away = backward flip.
+ navHead.copy(NAV.n1).addScaledVector(NAV.n0,-Math.cos(ang));
+ if(navHead.lengthSq()<1e-7)navHead.copy(BODY_F).applyQuaternion(Q);
+ navHead.normalize();
+ NAV.flip=tmp.copy(BODY_F).applyQuaternion(Q).dot(navHead)>=0?1:-1;
+ NAV.flipQ.identity();NAV.boost=0;
+ if(FX_ON)FX.launch();try{AUDIO.launch();}catch(_e){}
  // Face along the great-circle route, staying upright relative to the moon.
  navHead.copy(NAV.n1).multiplyScalar(Math.cos(ang)).sub(NAV.n0).normalize();
  if(navHead.lengthSq()<1e-7)navHead.copy(BODY_F).applyQuaternion(Q);
@@ -3132,6 +3143,12 @@ function navStep(dt){
  if(dt>0)V.copy(navP).sub(Pc).divideScalar(dt);
  Pc.copy(navP);
  Q.copy(NAV.q0).slerp(NAV.q1,THREE.MathUtils.smoothstep(u,0,.8)).multiply(NAV.manualQ);
+ // One full somersault about the body's pitch axis (+ = forward, - = backward), finished before the landing prep.
+ var fu=THREE.MathUtils.smoothstep(u,.08,.72);
+ if(fu>0&&fu<1){NAV.flipQ.setFromAxisAngle(NAV_X,NAV.flip*Math.PI*2*fu);Q.multiply(NAV.flipQ);}
+ // All boosters: ramp up at once, burn through the flip, taper off for touchdown.
+ NAV.boost=THREE.MathUtils.smoothstep(u,0,.05)*(1-THREE.MathUtils.smoothstep(u,.74,.93));
+ if(NAV.boost>.25)PALM.t=PALM.dur-.3;   /* holds the palm jets at full burn and the arms in boost posture */
  W.set(0,0,0);sa.multiplyScalar(.9);sw.multiplyScalar(.9);A.wd=0;
  var tti=(1-u)*NAV.dur,k=THREE.MathUtils.clamp(1-(tti-touchT)/LEAD,0,1);
  A.lw=Math.min(k*k*(3-2*k),A.lw+dt*PREP_RATE);A.ct=THREE.MathUtils.clamp(touchT-tti,0,touchT);
@@ -3207,10 +3224,13 @@ if(!astro)return;
    // Feet provide the strongest lift, palms provide secondary authority, and pack jets add fine lateral control.
    if(flightInput.forward){
     flightDrive.copy(BODY_F).applyQuaternion(astro.quaternion).normalize();V.addScaledVector(flightDrive,dt*5.4);
-    // Lean the upper body gently into forward acceleration: negative local-right
-    // torque tips the helmet ahead of the hips/feet without hard-locking the pose.
-    flightRight.set(1,0,0).applyQuaternion(astro.quaternion).normalize();
-    W.addScaledVector(flightRight,-1.15*dt);spinHold=Math.max(spinHold,.12);
+    // Top corner jets drive the torso ahead of the feet. Instead of a fixed torque (whose sign depends on model axes),
+    // steer the measured lean (up-vector tilt toward the facing direction) to a small head-forward target.
+    leanU.copy(Y).applyQuaternion(astro.quaternion);leanF.copy(BODY_F).applyQuaternion(astro.quaternion);
+    leanAx.crossVectors(leanU,leanF);var leanL=leanAx.length();
+    if(leanL>1e-4){leanAx.divideScalar(leanL);
+     W.addScaledVector(leanAx,(8*(LEAN_T-leanU.dot(leanF))-4.2*W.dot(leanAx))*dt);}
+    spinHold=Math.max(spinHold,.12);
    }
     var lift=Math.max(0,flightInput.y),side=Math.abs(flightInput.x);V.addScaledVector(flightDrive,dt*(flightInput.fine?.4:1)*(2.0+lift*5.8+side*2.2));   /* fine diagonals = 40% thrust */
    /* diagonals (A+W, D+W, F+T, H+T): the nozzles also torque him. Up+left rolls him counter-clockwise on screen, up+right clockwise. */
