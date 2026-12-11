@@ -4172,6 +4172,7 @@ var SINGULARITY=(function(){
     out     he pops out of the portal, meteor-grade shockwave/bloom/smoke fires again, normal physics resumes */
  var phase='idle',t=0,speed=1,origin=new THREE.Vector3(),homePc=new THREE.Vector3(),travelFrom=new THREE.Vector3(),
      strikePt=new THREE.Vector3(),strikeN=new THREE.Vector3(0,1,0),strikeTarget=new THREE.Vector3(0,.035,0),
+     lampsRestore=null,
      startQ=new THREE.Quaternion(),homeQ=new THREE.Quaternion(),startScale=new THREE.Vector3(),
      up=new THREE.Vector3(0,1,0),look=new THREE.Vector3(),qTurn=new THREE.Quaternion(),
      exitSurface=new THREE.Vector3(),exitForward=new THREE.Vector3(),launched=false,
@@ -4217,7 +4218,8 @@ var SINGULARITY=(function(){
   if(phase!=='idle'||!astro||!astro.position)return false;
   speed=opts&&opts.fast?1.65:1;
   try{AUDIO.unlock();}catch(_e){}
-  launched=false;portalUp=false;
+  launched=false;portalUp=!!(opts&&opts.preBurstGround);
+  var lamps=window.__helmetLamps;lampsRestore=lamps?!!lamps.enabled:null;if(lamps)lamps.setEnabled(false);
   startQ.copy(Q);startScale.copy(astro.scale);
   homePc.set(0,D0-MR,0);
   gx=Pc.x;gz=Pc.z;groundPt.set(gx,0,gz);
@@ -4256,6 +4258,9 @@ var SINGULARITY=(function(){
      The strike already raised the portal itself, so no second HERO_BURST here. */
   try{METEOR.setTint(zoneHex(ZONES.home));METEOR.strike(strikePt,strikeN,{power:1.35,size:.9});}catch(e){console.warn('Reentry impact failed:',e);}
   try{METEOR.setTint(null);METEOR.setFill(null);}catch(_e){}
+  /* Re-enable helmet lights at the instant he re-enters, preserving the user's prior setting. */
+  if(window.__helmetLamps&&lampsRestore!==null)window.__helmetLamps.setEnabled(lampsRestore);
+  lampsRestore=null;
   phase='out';t=0;
  }
  function step(dt){
@@ -4956,17 +4961,21 @@ setTimeout(function(){try{HERO_BURST.warm();METEOR.warm();}catch(_e){}},2500);
  function focusAstronaut(){
   if(!astro)return;
   stopNavigation();topTx=topTy=0;
+  var radial=Pc.clone().sub(C).normalize(),facing=new THREE.Vector3(0,0,1).applyQuaternion(astro.quaternion);
+  facing.addScaledVector(radial,-facing.dot(radial));
+  if(facing.lengthSq()<1e-6){facing.set(0,0,1).applyQuaternion(Q);facing.addScaledVector(radial,-facing.dot(radial));}
+  if(facing.lengthSq()<1e-6){facing.set(1,0,0);facing.addScaledVector(radial,-facing.dot(radial));}
+  facing.normalize();
+  /* Screen-up follows his forward tangent; the planet/camera align to the astronaut's current vector. */
   if(landscapeMode==='globe'){
-   var n=Pc.clone().sub(C).normalize();GV.focus(n);GR.up.copy(n);GR.prev.copy(n);
+   GV.focus(radial);GV.up.copy(facing);GR.up.copy(facing);GR.prev.copy(facing);
   }else{
-   var radial=Pc.clone().sub(C).normalize();
+   var side=new THREE.Vector3().crossVectors(radial,facing).normalize();
    controls.target.copy(Pc).addScaledVector(radial,.55);
-   var bearing=camera.position.clone().sub(controls.target);
-   bearing.addScaledVector(radial,-bearing.dot(radial));
-   if(bearing.lengthSq()<1e-6)bearing.set(0,0,1).applyQuaternion(astro.quaternion);
-   bearing.normalize().multiplyScalar(Math.cos(.42)).addScaledVector(radial,Math.sin(.42));
+   var bearing=radial.clone().multiplyScalar(Math.cos(.42)).addScaledVector(side,Math.sin(.42)).normalize();
+   camera.up.copy(facing);
    camera.position.copy(controls.target).addScaledVector(bearing,camDist);
-   camera.lookAt(controls.target);
+   camera.lookAt(controls.target);controls.update();
   }
   focus.blur();
  }
@@ -4976,6 +4985,12 @@ setTimeout(function(){try{HERO_BURST.warm();METEOR.warm();}catch(_e){}},2500);
   try{METEOR.clear();METEOR.setTint(null);METEOR.setFill(null);}catch(e){console.warn('Meteor reset:',e);}
   clearMeteorTarget();
   try{HERO_BURST.clear();}catch(_e){}
+  /* Hero-cyan impact at his actual vector: surface level when grounded, current altitude when floating. */
+  var resetUp=Pc.clone().sub(C).normalize(),resetFloating=(A.mode==='fly'&&(Pc.distanceTo(C)-D0)>.6),resetPoint;
+  if(landscapeMode==='globe')resetPoint=resetFloating?Pc.clone():C.clone().addScaledVector(resetUp,MR);
+  else resetPoint=resetFloating?Pc.clone():new THREE.Vector3(Pc.x,0,Pc.z);
+  var resetZone=null;try{resetZone=ZONES.at(Pc.x,Pc.z);}catch(_e){}
+  try{HERO_BURST.spawn(resetPoint,landscapeMode==='globe'?resetUp:new THREE.Vector3(0,1,0),1.35,false,resetZone&&resetZone.flag!=null?resetZone.flag:null);}catch(e){console.warn('Reset hero burst failed:',e);}
   try{mdSet(false);}catch(_e){}
   try{ZONES.setLayout('circular',true);}catch(_e){}
   try{if(window.__setZoom)window.__setZoom(.34);else zoomT=.34;}catch(_e){zoomT=.34;}
@@ -4984,7 +4999,7 @@ setTimeout(function(){try{HERO_BURST.warm();METEOR.warm();}catch(_e){}},2500);
   if(A.held)release();
   landReq=false;GM=1;V.set(0,0,0);W.set(0,0,0);
   flightInput.active=false;flightInput.x=flightInput.y=flightInput.forward=flightInput.backward=flightInput.pitch=flightInput.arc=0;
-  SINGULARITY.start({fast:true});
+  SINGULARITY.start({fast:true,preBurstGround:!resetFloating});
   reset.blur();
  }
  if(focus)focus.addEventListener('click',focusAstronaut);
