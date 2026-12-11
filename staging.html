@@ -150,7 +150,7 @@ html[data-theme="lumen"] #keyPad{--kp-edge:rgba(160,236,255,.4);--kp-fg:#e6f9ff;
 </style>
 </head><body>
 <div id="load">loading…</div>
-<div id="topRight"><button id="sfxBtn" type="button" aria-pressed="true" aria-label="Sound effects" title="Sound effects on — click to mute">♪ SFX</button><button id="themeBtn" type="button" aria-label="Switch theme" title="Switch theme [B]">◐ Default</button></div>
+<div id="topRight"><button id="sfxBtn" type="button" aria-pressed="true" aria-label="Sound effects" title="Sound effects on — click to mute">♪ SFX</button><button id="landscapeBtn" type="button" aria-pressed="false" aria-label="Switch to globe view" title="Switch between surface and globe view">◌ Globe</button><button id="themeBtn" type="button" aria-label="Switch theme" title="Switch theme [B]">◐ Default</button></div>
 <button id="meteorBtn" aria-label="Fire meteor strike">⚡ Meteor [M]</button>
 <button id="recBtn">● Record [Shift+Enter]</button>
 <section id="vid" aria-label="Zack.cx video player">
@@ -483,6 +483,13 @@ html[data-theme="lumen"] #hud{color:#d4f6ff;text-shadow:0 0 10px rgba(108,232,25
 <style id="sfx-toggle-css">
 #topRight{position:fixed;z-index:81;right:calc(14px + env(safe-area-inset-right,0px));top:calc(14px + env(safe-area-inset-top,0px));display:flex;align-items:center;gap:8px}
 #topRight #themeBtn{position:static;right:auto;top:auto}
+#landscapeBtn{appearance:none;position:static;background:rgba(0,0,0,.38);color:var(--fg);border:1px solid #ffffff28;border-radius:8px;padding:6px 9px;font:600 10px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.07em;cursor:pointer;opacity:.78;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:opacity .18s,border-color .18s,background .18s}
+#landscapeBtn:hover{opacity:1;border-color:#ffffff70}
+#landscapeBtn[aria-pressed="true"]{opacity:1;background:#ffffff12;border-color:#ffffff55}
+@media(max-width:767px),(max-height:520px){#landscapeBtn{padding:5px 7px;font-size:9px}}
+html[data-theme="mono"] #landscapeBtn{background:#000c;border-color:#ffffff55;color:#fff}
+html[data-theme="neon"] #landscapeBtn{background:rgba(8,12,30,.72);border-color:rgba(105,239,255,.35);color:#dffaff}
+html[data-theme="lumen"] #landscapeBtn{background:rgba(14,22,44,.55);border-color:rgba(160,236,255,.34);color:#e6f9ff}
 #sfxBtn{background:#0008;color:var(--fg);border:1px solid #fff4;border-radius:8px;padding:6px 11px;font:600 11px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 #sfxBtn:hover{border-color:#fff9;color:#fff}
 #sfxBtn[aria-pressed="false"]{opacity:.6;text-decoration:line-through}
@@ -556,6 +563,7 @@ var scene=new THREE.Scene();scene.background=new THREE.Color(0x05060d);
 var camera=new THREE.PerspectiveCamera(45,1,0.05,5000);
 var lowBlend=1,lowPos=new THREE.Vector3(),outerOrbit=false,outerOrbitBlend=0,outerOrbitPos=new THREE.Vector3(),outerOrbitTarget=new THREE.Vector3(),cameraHomeEnabled=true;
 var zoomT=0.34,zoomV=0.34,topTx=0,topTy=0,topEx=new THREE.Vector3(),topEy=new THREE.Vector3(),topDir=new THREE.Vector3(),XV=new THREE.Vector3(1,0,0),elR=new THREE.Vector3(),elT=new THREE.Vector3();
+var landscapeMoon=null,landscapeMode="surface",surfaceZoomBeforeGlobe=0.34,landscapeCenter=new THREE.Vector3(0,-15.152,0),landscapeCameraDir=new THREE.Vector3(0,.42,.907),landscapeCameraPos=new THREE.Vector3(),landscapeAxisX=new THREE.Vector3(1,0,0);
 /* zoom 0..1: ground -> satellite. Low cam knots = [height above regolith, tangent distance]; top cam knots = distance above him. */
 var ZK_LOW=[[.5,6.4],[4,11],[14,16],[34,4]],ZK_TOP=[11,16,24,38],ZK_N=[9,34,46,54],ZPRE=[0,.34,.67,1],ZNAME=['Ground','Mid','High','Orbit'];
 var controls=new THREE.OrbitControls(camera,renderer.domElement);
@@ -1189,14 +1197,35 @@ new THREE.GLTFLoader().parse(buf.buffer,"",function(gltf){
   if(gltf.animations.length){mixer=new THREE.AnimationMixer(m);
     gltf.animations.forEach(function(a){mixer.clipAction(a).play();});}
   m.updateMatrixWorld(true);
-  // Smooth moon that matches the physics sphere exactly (no craters)
-  // Hardcoded to match C=(0,-15.152,0) MR=15.289 defined later in the file
-  /* Procedural regolith: no image, no UV map. Albedo + bump are evaluated per-pixel from the object-space
-     position (3D noise), so there are no seams or pole pinching and the detail stays sharp at any zoom.
-     Injected into MeshStandardMaterial so the existing lights, bloom and PSX grade are untouched. */
+  // Globe landscape: the same procedural, seamless regolith sphere used by the referenced mars.html revision.
+  // It is a visual landscape toggle only; the current flat-surface flight/physics model remains untouched.
   (function(){
+    var moonMat=new THREE.MeshStandardMaterial({color:0x7a7a7a,roughness:.95,metalness:.02});
+    moonMat.onBeforeCompile=function(sh){
+      sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vObj;').replace('#include <begin_vertex>','#include <begin_vertex>\nvObj=position;');
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>',[
+        '#include <common>','varying vec3 vObj;',
+        'float h13(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}',
+        'float vn(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*f*(f*(f*6.-15.)+10.);',
+        'return mix(mix(mix(h13(i),h13(i+vec3(1,0,0)),f.x),mix(h13(i+vec3(0,1,0)),h13(i+vec3(1,1,0)),f.x),f.y),',
+        'mix(mix(h13(i+vec3(0,0,1)),h13(i+vec3(1,0,1)),f.x),mix(h13(i+vec3(0,1,1)),h13(i+vec3(1,1,1)),f.x),f.y),f.z);}',
+        'float fbm(vec3 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*vn(p);p=p*2.03+17.1;a*=.5;}return s;}',
+        'float pebbles(vec3 p,float sc,float thr,out float tone){vec3 q=p*sc,c=floor(q),f=fract(q);float on=step(thr,h13(c+7.7));vec3 j=.3+.4*vec3(h13(c+1.3),h13(c+2.7),h13(c+4.1));float r=.14+.14*h13(c+9.1),d=length(f-j)/r;tone=h13(c+3.3);return on*sqrt(max(0.,1.-d*d))*r/sc;}',
+        'vec3 procBump(vec3 pos,vec3 n,float h,float k){vec3 dx=dFdx(pos),dy=dFdy(pos);float hx=dFdx(h),hy=dFdy(h);vec3 r1=cross(dy,n),r2=cross(n,dx);float det=dot(dx,r1);return normalize(abs(det)*n-k*sign(det)*(hx*r1+hy*r2));}',
+        'float gH;'
+      ].join('\n')).replace('#include <map_fragment>',[
+        '#include <map_fragment>','{vec3 p=vObj;float lo=fbm(p*.11),mid=fbm(p*.55+4.2),fine=vn(p*3.1);float t1,t2;float pb=pebbles(p,2.6,.86,t1)+pebbles(p+9.,6.5,.90,t2)*.6;',
+        'float grain=h13(floor(p*20.));float dust=smoothstep(.42,.62,mid);float lum=.60+.85*(lo-.5)+.45*(mid-.5)*(1.-dust*.5)+.16*(fine-.5)+.22*(grain-.5)+dust*.12;',
+        'lum*=1.-.30*clamp(pb*14.,0.,1.)*(.4+t1);vec3 tint=mix(vec3(1.,.95,.88),vec3(.92,.96,1.04),smoothstep(.3,.7,fbm(p*.08+31.)));diffuseColor.rgb*=lum*tint;gH=.30*lo+.06*mid+.012*fine+pb;}'
+      ].join('\n')).replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\nnormal=procBump(-vViewPosition,normal,gH,1.0);');
+    };
+    landscapeMoon=new THREE.Mesh(new THREE.SphereGeometry(15.289,64,48),moonMat);
+    try{THEME.bindMoon(moonMat);}catch(e){console.warn('theme moon bind failed',e);}
+    landscapeMoon.position.set(0,-15.152,0);landscapeMoon.name='SmoothMoon';landscapeMoon.receiveShadow=true;
+    landscapeMoon.visible=(landscapeMode==='globe');scene.add(landscapeMoon);
+  })();
 
-
+  (function(){
     /* NORTH / SOUTH POLE FLAGS — compact, stiff cloth with a soft ambient breeze
        and a strong, directional gust from nearby surface impacts. Image URLs remain replaceable. */
     window.MARS_POLE_FLAG_IMAGES = window.MARS_POLE_FLAG_IMAGES || {north:"", south:""};
@@ -4239,6 +4268,13 @@ if(!astro)return;
   lowPos.copy(C).addScaledVector(rv,lowR).addScaledVector(vg,zTan);
   lowPos.sub(C).setLength(lowR).add(C);
   camera.position.lerp(lowPos,lowBlend*0.16);}
+ // Dedicated globe framing: center the complete lunar sphere, not the astronaut's local horizon.
+ // The existing top-view drag deltas now orbit this camera around the globe while physics stay unchanged.
+ if(landscapeMode==='globe'){
+  landscapeCameraDir.set(0,.42,.907).applyAxisAngle(Y,topTx).applyAxisAngle(landscapeAxisX,topTy).normalize();
+  landscapeCameraPos.copy(landscapeCenter).addScaledVector(landscapeCameraDir,54);
+  camera.position.lerp(landscapeCameraPos,.18);controls.target.lerp(landscapeCenter,.18);camera.lookAt(controls.target);
+ }
 }
 function resize(){var w=innerWidth,h=innerHeight;renderer.setSize(w,h);composer.setPixelRatio(renderer.getPixelRatio());composer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();}
 addEventListener('resize',resize);resize();
@@ -4432,6 +4468,20 @@ var RECORD=(function(){
  function syncZoomBtn(){var b=document.getElementById('mobileZoom');if(!b)return;var bi=0;ZPRE.forEach(function(p,i){if(Math.abs(p-zoomT)<Math.abs(ZPRE[bi]-zoomT))bi=i;});var l=b.querySelector('.zl');if(l)l.textContent=ZNAME[bi];}
  function setZoom(z){zoomT=Math.max(0,Math.min(1,z));syncZoomBtn();}
  window.__setZoom=setZoom;
+ function setLandscapeMode(mode){
+  var next=(mode==='globe'?'globe':'surface');if(next===landscapeMode)return;
+  if(next==='globe'){
+   surfaceZoomBeforeGlobe=zoomT;landscapeMode='globe';
+   if(landscapeMoon)landscapeMoon.visible=true;if(floor)floor.visible=false;
+   topTx=topTy=0;setZoom(1);
+  }else{
+   landscapeMode='surface';if(landscapeMoon)landscapeMoon.visible=false;if(floor)floor.visible=true;
+   setZoom(surfaceZoomBeforeGlobe);
+  }
+  var b=document.getElementById('landscapeBtn');if(b){var on=landscapeMode==='globe';b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'◌ Surface':'◌ Globe';b.setAttribute('aria-label',on?'Switch to surface view':'Switch to globe view');}
+ }
+ var landscapeBtn=document.getElementById('landscapeBtn');if(landscapeBtn){landscapeBtn.addEventListener('click',function(){setLandscapeMode(landscapeMode==='globe'?'surface':'globe');});setLandscapeMode('surface');}
+ window.__setLandscapeMode=setLandscapeMode;
  /* scroll / trackpad: continuous zoom, ground -> satellite (scroll down = out) */
  el.addEventListener('wheel',function(e){e.preventDefault();var d=e.deltaMode===1?e.deltaY*16:e.deltaY;setZoom(zoomT+Math.max(-120,Math.min(120,d))*0.0011);},{passive:false});
  /* button (mobile-friendly): step through the presets, wrapping from satellite back to ground */
