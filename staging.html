@@ -3180,7 +3180,7 @@ function findTouchdown(root,clip){
 function startRec(dt){
   if(A.mode!=='fly')return;
   nl.copy(Pc).sub(C).normalize();
-  var landingZone=null;try{landingZone=landscapeMode==='globe'?ZONES.at(Pc.x,Pc.z):ZONES.at(Pc.x,Pc.z);}catch(_lz){}
+  var landingZone=null;try{if(landscapeMode==='globe'){globeNormalToFlat(nl,new THREE.Vector3());landingZone=ZONES.at(_globeAxis.x,_globeAxis.z);}else landingZone=ZONES.at(Pc.x,Pc.z);}catch(_lz){}
   if(landingZone){if(landscapeMode==='globe')flatToGlobeNormal(landingZone.x,landingZone.z,nl);else nl.set(0,1,0);}
   if(FX_ON){var _vn=V.dot(nl);FX.impact(Math.max(0,-_vn),Math.sqrt(Math.max(0,V.lengthSq()-_vn*_vn)),nl);}
   try{ZONES.impact(Pc,nl,4.0+Math.min(5.0,V.length()*.8),5.4);}catch(_zl){}
@@ -3734,7 +3734,7 @@ function markStep(dt){
   var p=ray.ray.intersectSphere(MARK.sph,MARK.hit);
   if(p){MARK.n.copy(p).sub(C).normalize();MARK.hit.addScaledVector(MARK.n,.07);have=true;}
   else if(ray.ray.intersectPlane(zoneGround,MARK.hit)&&MARK.hit.distanceTo(camera.position)<160){MARK.n.set(0,1,0);MARK.hit.y=.07;have=true;}   /* beyond the moon's horizon: flat ground */
-  if(have){markPlace(MARK.n,MARK.hit);hot=!!ZONES.at(MARK.hit.x,MARK.hit.z);}
+  if(have){markPlace(MARK.n,MARK.hit);if(landscapeMode==='globe'){globeNormalToFlat(MARK.n,_globeAxis);hot=!!ZONES.at(_globeAxis.x,_globeAxis.z);}else hot=!!ZONES.at(MARK.hit.x,MARK.hit.z);}
  }
  if(!have){mesh.visible=false;MARK.lv=0;return;}
  mesh.visible=true;
@@ -3907,15 +3907,16 @@ function zoneAt(e){
     var lz=o&&ZONES.targets[o.userData.zoneIndex];if(lz)return lz;}
   }
  }catch(_e){}
+ if(landscapeMode==='globe'){var sphHit=new THREE.Vector3();if(ray.ray.intersectSphere(new THREE.Sphere(C,MR),sphHit)){var sn=sphHit.clone().sub(C).normalize();globeNormalToFlat(sn,_globeAxis);return ZONES.at(_globeAxis.x,_globeAxis.z);}return null;}
  if(!ray.ray.intersectPlane(zoneGround,zoneHit))return null;
  return ZONES.at(zoneHit.x,zoneHit.z);
 }
 /* Meteor-assisted guided jump to a zone (home or a text target). Used by clicks and by the zone HUD. */
 function jumpToZone(z){
  if(!z||!astro||A.held||NAV.on||meteorAiming||landReq||A.mode==='rec')return false;
- var ctr=new THREE.Vector3(z.x,0,z.z);
+ var ctr,landingPoint;
  var zr=z.R||ZONES.R,rmin=1.35,rmax=zr*.78,lr=Math.sqrt(rmin*rmin+Math.random()*(rmax*rmax-rmin*rmin)),la=Math.random()*Math.PI*2;
- navForce=new THREE.Vector3(z.x+Math.cos(la)*lr,0,z.z+Math.sin(la)*lr);
+ if(landscapeMode==='globe'){var zn=flatToGlobeNormal(z.x,z.z,new THREE.Vector3()),east=new THREE.Vector3(1,0,0).addScaledVector(zn,-zn.x).normalize(),north=new THREE.Vector3().crossVectors(zn,east).normalize();landingPoint=zn.clone().addScaledVector(east,Math.cos(la)*lr/GLOBE.radius).addScaledVector(north,Math.sin(la)*lr/GLOBE.radius).normalize();ctr=C.clone().addScaledVector(zn,MR);navForce=C.clone().addScaledVector(landingPoint,MR);}else{ctr=new THREE.Vector3(z.x,0,z.z);navForce=new THREE.Vector3(z.x+Math.cos(la)*lr,0,z.z+Math.sin(la)*lr);}
  try{navStart();if(NAV.on){try{METEOR.launch(ctr);}catch(_m){console.warn('Meteor failed:',_m);}}}finally{navForce=null;}   /* meteor strikes the target centre as he launches */
  return true;
 }
