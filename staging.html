@@ -948,7 +948,7 @@ var ZONES=(function(){
    });
    /* Low-gravity topple physics: each glyph has its own pivot and retains its fallen pose. */
    TARGETS.forEach(function(zone){
-    var occupied=!!(astro&&Math.hypot(Pc.x-zone.x,Pc.z-zone.z)<zone.R+1.1);
+    var occupied=false;if(astro){if(landscapeMode==='globe'){var on=_globeV.copy(Pc).sub(GLOBE.center).normalize();flatToGlobeNormal(zone.x,zone.z,_globeN);occupied=Math.acos(THREE.MathUtils.clamp(on.dot(_globeN),-1,1))*GLOBE.radius<zone.R+1.1;}else occupied=Math.hypot(Pc.x-zone.x,Pc.z-zone.z)<zone.R+1.1;}
     zone.emptyTime=occupied?0:(zone.emptyTime||0)+dt;
     var restore=zone.emptyTime>5.5?Math.min(1,(zone.emptyTime-5.5)/3.4):0;
     zone.letters.forEach(function(letter){
@@ -972,7 +972,7 @@ var ZONES=(function(){
    if(astro&&A.mode!=='fly'){
     /* A touchdown or a walk-through physically clips nearby letters and tips them over. */
     TARGETS.forEach(function(zone){zone.letters.forEach(function(letter){var u=letter.userData;if(u.cool>0||Math.abs(u.rx)>.9)return;
-     var wp=letter.getWorldPosition(_zoneLabelWorld),d=Math.hypot(Pc.x-wp.x,Pc.z-wp.z);
+     var wp=letter.getWorldPosition(_zoneLabelWorld),d=landscapeMode==='globe'?Pc.distanceTo(wp):Math.hypot(Pc.x-wp.x,Pc.z-wp.z);
      if(d<.82){var dx=wp.x-Pc.x,dz=wp.z-Pc.z,sg=dx===0?(Math.random()<.5?-1:1):Math.sign(dx);
       u.vx+=sg*(1.5+Math.min(2,V.length()*.25));u.vz+=(dz===0?1:Math.sign(dz))*.55;u.cool=1.1;
      }
@@ -993,10 +993,10 @@ var ZONES=(function(){
    scene.background.lerp(col.setHex(cur.bg),k);scene.fog.color.copy(scene.background);
    if(ambient)ambient.color.lerp(col.setHex(cur.amb),k);
    /* lights sit on the zone while he is inside it, otherwise they travel with him */
-   var inside=cur!==HOME&&Math.hypot(Pc.x-cur.x,Pc.z-cur.z)<R*1.6;
-   goal.set(inside?cur.x:Pc.x,0,inside?cur.z:Pc.z);rig.lerp(goal,Math.min(1,dt*3));
+   var inside=cur!==HOME&&(landscapeMode==='globe'?Math.acos(THREE.MathUtils.clamp(_globeV.copy(Pc).sub(GLOBE.center).normalize().dot(flatToGlobeNormal(cur.x,cur.z,_globeN)),-1,1))*GLOBE.radius<R*1.6:Math.hypot(Pc.x-cur.x,Pc.z-cur.z)<R*1.6);
+   if(landscapeMode==='globe'){if(inside)flatToGlobeNormal(cur.x,cur.z,_globeN);else _globeN.copy(Pc).sub(GLOBE.center).normalize();goal.copy(GLOBE.center).addScaledVector(_globeN,GLOBE.radius+1.1);}else goal.set(inside?cur.x:Pc.x,0,inside?cur.z:Pc.z);rig.lerp(goal,Math.min(1,dt*3));
    secretMenu.L.visible=true;secretMenu.aim(rig);
-   floor.position.set(Pc.x,0,Pc.z);
+   if(landscapeMode!=='globe')floor.position.set(Pc.x,0,Pc.z);
    /* Stable luminance: the zone he is on is brighter, the rest stay legible. */
    ALL.forEach(function(q){var on=q===HOME?Math.hypot(Pc.x-HOME.x,Pc.z-HOME.z)<R+.5:q===cur,level=on?1:.72;q.lv=(q.lv==null?level:q.lv+(level-q.lv)*Math.min(1,dt*6));q.mats.forEach(function(m){m.opacity=m.userData.o*q.lv;});});
   }
