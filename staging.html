@@ -769,7 +769,7 @@ var _globeN=new THREE.Vector3(),_globeQ=new THREE.Quaternion(),_globeAxis=new TH
 function flatToGlobeNormal(x,z,out){var d=Math.hypot(x,z),a=d/GLOBE.radius;if(d<1e-8)return out.set(0,1,0);var k=Math.sin(a)/d;return out.set(x*k,Math.cos(a),z*k).normalize();}
 function globeNormalToFlat(n,out){var a=Math.acos(THREE.MathUtils.clamp(n.y,-1,1)),sn=Math.sin(a);if(a<1e-8)return out.set(0,0,0);var k=GLOBE.radius*a/(sn||1);return out.set(n.x*k,0,n.z*k);}
 function globeFrame(n,out){return out.setFromUnitVectors(Y,n);}
-function curveZoneDecal(mesh,on){var geo=mesh.geometry,a=geo.attributes.position,base=geo.userData.flatPositions,R=GLOBE.radius,offset=.008,h=mesh.userData.surfaceHeight||0;for(var i=0;i<a.count;i++){var ix=i*3,x=base[ix],z=base[ix+2];if(on){var d=Math.hypot(x,z),theta=d/R,k=d>1e-7?Math.sin(theta)/d:1/R,rad=R+h;a.setXYZ(i,rad*k*x,rad*Math.cos(theta)-(R+offset),rad*k*z);}else a.setXYZ(i,x,0,z);}a.needsUpdate=true;geo.computeVertexNormals();mesh.position.y=on?0:h;}
+function curveZoneDecal(mesh,on){if(mesh.userData.curved===on)return;mesh.userData.curved=on;var geo=mesh.geometry,a=geo.attributes.position,base=geo.userData.flatPositions,R=GLOBE.radius,offset=.008,h=mesh.userData.surfaceHeight||0;for(var i=0;i<a.count;i++){var ix=i*3,x=base[ix],z=base[ix+2];if(on){var d=Math.hypot(x,z),theta=d/R,k=d>1e-7?Math.sin(theta)/d:1/R,rad=R+h;a.setXYZ(i,rad*k*x,rad*Math.cos(theta)-(R+offset),rad*k*z);}else a.setXYZ(i,x,0,z);}a.needsUpdate=true;geo.computeVertexNormals();mesh.position.y=on?0:h;}
 function applyZoneGlobeTransform(z,yaw){flatToGlobeNormal(z.x,z.z,_globeN);globeFrame(_globeN,_globeQ);_globeYawQ.setFromAxisAngle(Y,yaw||0);z.group.position.copy(GLOBE.center).addScaledVector(_globeN,GLOBE.radius+.008);z.group.quaternion.copy(_globeQ).multiply(_globeYawQ);z.group.traverse(function(o){if(o.userData&&o.userData.zoneDecal)curveZoneDecal(o,true);});(z.letters||[]).forEach(function(letter){var u=letter.userData,frame=u.surfaceFrame;if(!frame)return;var x=u.surfaceX||0,theta=x/GLOBE.radius,n=new THREE.Vector3(Math.sin(theta),Math.cos(theta),0);frame.position.set((GLOBE.radius+.008)*Math.sin(theta),(GLOBE.radius+.008)*Math.cos(theta)-(GLOBE.radius+.008),0);frame.quaternion.setFromUnitVectors(Y,n);});}
 function applyZoneSurfaceTransform(z){z.group.position.set(z.x,0,z.z);z.group.rotation.set(0,z._yaw||0,0);z.group.traverse(function(o){if(o.userData&&o.userData.zoneDecal)curveZoneDecal(o,false);});(z.letters||[]).forEach(function(letter){var u=letter.userData,frame=u.surfaceFrame;if(!frame)return;frame.position.set(u.surfaceX||0,0,0);frame.quaternion.identity();});}
 var ZONES=(function(){
@@ -839,7 +839,7 @@ var ZONES=(function(){
  function labelImpact(point,normal,energy,radius){
   if(!point)return;radius=radius||5;energy=Math.max(.2,energy||1);
   neonLabels.forEach(function(root){root.userData.letters.forEach(function(letter){
-   var wp=letter.getWorldPosition(_zoneLabelWorld),dx=wp.x-point.x,dz=wp.z-point.z,d=Math.hypot(dx,dz);
+   var frame=letter.parent,hitLocal=frame.worldToLocal(point.clone()),wp=letter.getWorldPosition(_zoneLabelWorld),letterLocal=frame.worldToLocal(wp.clone()),dx=letterLocal.x-hitLocal.x,dz=letterLocal.z-hitLocal.z,d=Math.hypot(dx,dz);
    if(d>radius)return;
    var fall=Math.pow(1-d/radius,1.15),u=letter.userData;
    var nx=d>.001?dx/d:(Math.random()-.5)*2,nz=d>.001?dz/d:(Math.random()-.5)*2;
@@ -885,7 +885,7 @@ var ZONES=(function(){
  var SP=13,ARC_R=8.5,ROW_Z=-15,seed=7;
  function rng(s){return function(){s|=0;s=s+0x6D2B79F5|0;var t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
  var LAYOUTS={
-  linear:function(n){var o=[];for(var i=0;i<n;i++){var d=Math.PI*GLOBE.radius*(i+1)/(n+1);o.push({x:0,z:d,ry:0});}return o;},
+  linear:function(n){var o=[];for(var i=0;i<n;i++){var d=Math.PI*GLOBE.radius*(i+1)/(n+1);o.push({x:0,z:d,ry:Math.PI});}return o;},
   circular:function(n){var o=[];for(var i=0;i<n;i++){var a=n===1?0:-Math.PI/2+Math.PI*i/(n-1),x=ARC_R*Math.sin(a),z=-ARC_R*Math.cos(a);o.push({x:x,z:z,ry:Math.atan2(-x,-z)});}return o;},
   random:function(n){
    var r=rng(seed),o=[],normals=[];
@@ -979,8 +979,8 @@ var ZONES=(function(){
    if(astro&&A.mode!=='fly'){
     /* A touchdown or a walk-through physically clips nearby letters and tips them over. */
     TARGETS.forEach(function(zone){zone.letters.forEach(function(letter){var u=letter.userData;if(u.cool>0||Math.abs(u.rx)>.9)return;
-     var wp=letter.getWorldPosition(_zoneLabelWorld),d=landscapeMode==='globe'?Pc.distanceTo(wp):Math.hypot(Pc.x-wp.x,Pc.z-wp.z);
-     if(d<.82){var dx=wp.x-Pc.x,dz=wp.z-Pc.z,sg=dx===0?(Math.random()<.5?-1:1):Math.sign(dx);
+     var frame=letter.parent,wp=letter.getWorldPosition(_zoneLabelWorld),pLocal=frame.worldToLocal(Pc.clone()),wLocal=frame.worldToLocal(wp.clone()),dx=wLocal.x-pLocal.x,dz=wLocal.z-pLocal.z,d=Math.hypot(dx,dz);
+     if(d<.82){var sg=dx===0?(Math.random()<.5?-1:1):Math.sign(dx);
       u.vx+=sg*(1.5+Math.min(2,V.length()*.25));u.vz+=(dz===0?1:Math.sign(dz))*.55;u.cool=1.1;
      }
     });});
