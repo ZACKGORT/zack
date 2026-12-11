@@ -764,6 +764,14 @@ var secretMenu=(function(){
    API: ZONES.list (home first) · ZONES.targets · ZONES.layout · ZONES.setLayout(name) · ZONES.get(id) · ZONES.at(x,z)
    Events on window: 'zonechange' (detail:{id,zone}), 'zonelayout' (detail:{layout}), 'zonecontent' (detail:{id}).
    Every zone projects the PROCEDURAL light, tinted to its colour. */
+var GLOBE={center:new THREE.Vector3(0,-15.152,0),radius:15.289};
+var _globeN=new THREE.Vector3(),_globeQ=new THREE.Quaternion(),_globeAxis=new THREE.Vector3(),_globeYawQ=new THREE.Quaternion(),_globeV=new THREE.Vector3();
+function flatToGlobeNormal(x,z,out){var d=Math.hypot(x,z),a=d/GLOBE.radius;if(d<1e-8)return out.set(0,1,0);var k=Math.sin(a)/d;return out.set(x*k,Math.cos(a),z*k).normalize();}
+function globeNormalToFlat(n,out){var a=Math.acos(THREE.MathUtils.clamp(n.y,-1,1)),sn=Math.sin(a);if(a<1e-8)return out.set(0,0,0);var k=GLOBE.radius*a/(sn||1);return out.set(n.x*k,0,n.z*k);}
+function globeFrame(n,out){return out.setFromUnitVectors(Y,n);}
+function curveZoneDecal(mesh,on){if(mesh.userData.curved===on)return;mesh.userData.curved=on;var geo=mesh.geometry,a=geo.attributes.position,base=geo.userData.flatPositions,R=GLOBE.radius,offset=.008,h=mesh.userData.surfaceHeight||0;for(var i=0;i<a.count;i++){var ix=i*3,x=base[ix],z=base[ix+2];if(on){var d=Math.hypot(x,z),theta=d/R,k=d>1e-7?Math.sin(theta)/d:1/R,rad=R+h;a.setXYZ(i,rad*k*x,rad*Math.cos(theta)-(R+offset),rad*k*z);}else a.setXYZ(i,x,0,z);}a.needsUpdate=true;geo.computeVertexNormals();mesh.position.y=on?0:h;}
+function applyZoneGlobeTransform(z,yaw){flatToGlobeNormal(z.x,z.z,_globeN);globeFrame(_globeN,_globeQ);_globeYawQ.setFromAxisAngle(Y,yaw||0);z.group.position.copy(GLOBE.center).addScaledVector(_globeN,GLOBE.radius+.008);z.group.quaternion.copy(_globeQ).multiply(_globeYawQ);z.group.traverse(function(o){if(o.userData&&o.userData.zoneDecal)curveZoneDecal(o,true);});(z.letters||[]).forEach(function(letter){var u=letter.userData,frame=u.surfaceFrame;if(!frame)return;var x=u.surfaceX||0,theta=x/GLOBE.radius,n=new THREE.Vector3(Math.sin(theta),Math.cos(theta),0);frame.position.set((GLOBE.radius+.008)*Math.sin(theta),(GLOBE.radius+.008)*Math.cos(theta)-(GLOBE.radius+.008),0);frame.quaternion.setFromUnitVectors(Y,n);});}
+function applyZoneSurfaceTransform(z){z.group.position.set(z.x,0,z.z);z.group.rotation.set(0,z._yaw||0,0);z.group.traverse(function(o){if(o.userData&&o.userData.zoneDecal)curveZoneDecal(o,false);});(z.letters||[]).forEach(function(letter){var u=letter.userData,frame=u.surfaceFrame;if(!frame)return;frame.position.set(u.surfaceX||0,0,0);frame.quaternion.identity();});}
 var ZONES=(function(){
  var R=3.6,TR=3.4,cloths=[];
  var HOME={id:'home',label:'HOME',index:0,x:0,z:0,R:R,flag:0xffe2a8,spots:[0xFF7F00,0x00FF7F,0x7F00FF],spotI:2,projI:1.3,bg:0x000000,amb:0x111111,
@@ -805,13 +813,14 @@ var ZONES=(function(){
   }
   var cursor=-total/2;
   glyphs.forEach(function(g,i){
+   var frame=new THREE.Group();frame.name='Curved glyph anchor '+word[i];frame.position.set(cursor+g.width/2,0,0);root.add(frame);
    var pivot=new THREE.Group();pivot.name='Neon letter '+word[i];
-   pivot.position.set(cursor+g.width/2,.045,0);
-   pivot.userData={neonLetter:true,zoneIndex:zoneIndex,homeX:pivot.position.x,homeY:.045,homeZ:0,homeRx:0,homeRy:0,homeRz:0,halfWidth:g.width*.5,halfDepth:depth*.5,rx:0,ry:0,rz:0,vx:0,vy:0,vz:0,wx:0,wy:0,wz:0,cool:0};
+   pivot.position.set(0,.045,0);
+   pivot.userData={neonLetter:true,zoneIndex:zoneIndex,homeX:0,homeY:.045,homeZ:0,homeRx:0,homeRy:0,homeRz:0,halfWidth:g.width*.5,halfDepth:depth*.5,rx:0,ry:0,rz:0,vx:0,vy:0,vz:0,wx:0,wy:0,wz:0,cool:0,surfaceFrame:frame,surfaceX:cursor+g.width/2};
    g.geo.translate(-(g.geo.boundingBox.min.x+g.geo.boundingBox.max.x)/2,-g.geo.boundingBox.min.y+.045,0);
    var mesh=new THREE.Mesh(g.geo,mat);mesh.castShadow=true;mesh.receiveShadow=true;pivot.add(mesh);
    var edges=new THREE.LineSegments(new THREE.EdgesGeometry(g.geo,24),edgeMat);edges.renderOrder=2;pivot.add(edges);
-   root.add(pivot);letters.push(pivot);cursor+=g.width+spacing;
+   frame.add(pivot);letters.push(pivot);cursor+=g.width+spacing;
   });
   root.userData.neonWord=true;root.userData.letters=letters;
   return root;
@@ -820,17 +829,17 @@ var ZONES=(function(){
     k scales opacity so text pads stay quieter than the home pad. Returns the materials (so the active zone can brighten). */
  function decals(g,color,k,Rr){
   var flat=function(a,b,op,y,order){
-   var geo=a===0?new THREE.CircleGeometry(b,64):new THREE.RingGeometry(a,b,96);
+   var geo=a===0?new THREE.CircleGeometry(b,64):new THREE.RingGeometry(a,b,96);geo.rotateX(-Math.PI/2);geo.userData.flatPositions=geo.attributes.position.array.slice();
    var mat=new THREE.MeshBasicMaterial({color:color,transparent:true,opacity:op,depthWrite:false,depthTest:true,
-    polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-order*4,toneMapped:false,fog:false});
-   var m=new THREE.Mesh(geo,mat);m.rotation.x=-Math.PI/2;m.position.y=y;m.renderOrder=order;g.add(m);return m;
+    polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-order*4,toneMapped:false,fog:false,side:THREE.DoubleSide});
+   var m=new THREE.Mesh(geo,mat);m.userData.zoneDecal=true;m.userData.surfaceHeight=y;m.position.y=y;m.renderOrder=order;g.add(m);return m;
   };
   return [flat(Rr-.18,Rr,.9*k,.06,20),flat(Rr*.62-.08,Rr*.62,.58*k,.075,21),flat(0,.45,.82*k,.09,22)].map(function(m){m.material.userData.o=m.material.opacity;return m.material;});
  }
  function labelImpact(point,normal,energy,radius){
   if(!point)return;radius=radius||5;energy=Math.max(.2,energy||1);
   neonLabels.forEach(function(root){root.userData.letters.forEach(function(letter){
-   var wp=letter.getWorldPosition(_zoneLabelWorld),dx=wp.x-point.x,dz=wp.z-point.z,d=Math.hypot(dx,dz);
+   var frame=letter.parent,hitLocal=frame.worldToLocal(point.clone()),wp=letter.getWorldPosition(_zoneLabelWorld),letterLocal=frame.worldToLocal(wp.clone()),dx=letterLocal.x-hitLocal.x,dz=letterLocal.z-hitLocal.z,d=Math.hypot(dx,dz);
    if(d>radius)return;
    var fall=Math.pow(1-d/radius,1.15),u=letter.userData;
    var nx=d>.001?dx/d:(Math.random()-.5)*2,nz=d>.001?dz/d:(Math.random()-.5)*2;
@@ -867,27 +876,31 @@ var ZONES=(function(){
   var build=function(){
    var w=makePhysicalWord(z.label,z.flag,i);g.add(w);
    z.letters=w.userData.letters;g.userData.letters=z.letters;neonLabels.push(g);
+   if(landscapeMode==='globe')applyZoneGlobeTransform(z,z._yaw||0);
   };
   if(labelFontReady)build();else pendingLabelBuild.push(build);
  });
 
- /* ---- LAYOUT PRESETS: pure functions (n) -> [{x,z,ry}] ; ry turns the word to face home ---- */
- var SP=13,ARC_R=19,ROW_Z=-15,seed=7;
+ /* ---- LAYOUT PRESETS: spherical anchors expressed in the moon-centred azimuthal map ---- */
+ var SP=13,ARC_X=9.5,ARC_Z=19.5,ROW_Z=-15,seed=7;
  function rng(s){return function(){s|=0;s=s+0x6D2B79F5|0;var t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
  var LAYOUTS={
-  linear:function(n){var o=[];for(var i=0;i<n;i++)o.push({x:(i-(n-1)/2)*SP,z:ROW_Z,ry:0});return o;},
-  circular:function(n){var o=[];for(var i=0;i<n;i++){var a=n===1?0:-Math.PI/2+Math.PI*i/(n-1),x=ARC_R*Math.sin(a),z=-ARC_R*Math.cos(a);o.push({x:x,z:z,ry:Math.atan2(-x,-z)});}return o;},
+  linear:function(n){var o=[];for(var i=0;i<n;i++){var d=Math.PI*GLOBE.radius*(i+1)/(n+1);o.push({x:0,z:d,ry:Math.PI});}return o;},
+  circular:function(n){var o=[];for(var i=0;i<n;i++){var a=n===1?0:-Math.PI/2+Math.PI*i/(n-1),x=ARC_X*Math.sin(a),z=-ARC_Z*Math.cos(a);o.push({x:x,z:z,ry:Math.atan2(-x,-z)});}return o;},
   random:function(n){
-   var r=rng(seed),o=[];
+   var r=rng(seed),o=[],normals=[];
+   function candidate(){var y=r()*1.94-.97,a=r()*Math.PI*2,h=Math.sqrt(1-y*y);return new THREE.Vector3(h*Math.cos(a),y,h*Math.sin(a)).normalize();}
    for(var i=0;i<n;i++){
     var best=null,bd=-1;
-    for(var k=0;k<80;k++){   /* best-candidate sampling: keep the point farthest from the others */
-     var a=r()*Math.PI*2,d=14+r()*14,x=Math.cos(a)*d,z=Math.sin(a)*d,md=1e9;
-     o.forEach(function(q){md=Math.min(md,Math.hypot(x-q.x,z-q.z));});
-     if(md>bd){bd=md;best={x:x,z:z};}
-     if(md>=SP)break;
+    for(var k=0;k<160;k++){
+     var v=candidate();if(v.y<-.985)continue;
+     var md=Math.acos(THREE.MathUtils.clamp(v.y,-1,1));
+     normals.forEach(function(q){md=Math.min(md,Math.acos(THREE.MathUtils.clamp(v.dot(q),-1,1)));});
+     if(md>bd){bd=md;best=v;}
     }
-    o.push({x:best.x,z:best.z,ry:Math.atan2(-best.x,-best.z)});
+    normals.push(best);var p=globeNormalToFlat(best,new THREE.Vector3());
+    var homeT=new THREE.Vector3(0,1,0).addScaledVector(best,-best.y),frameQ=globeFrame(best,new THREE.Quaternion());homeT.applyQuaternion(frameQ.invert());
+    o.push({x:p.x,z:p.z,ry:Math.atan2(homeT.x,homeT.z)});
    }
    return o;
   }
@@ -897,7 +910,7 @@ var ZONES=(function(){
   var out=LAYOUTS[layout](TARGETS.length);
   TARGETS.forEach(function(z,i){
    z.pt=out[i];
-   if(snap){z.x=out[i].x;z.z=out[i].z;z.group.position.set(z.x,0,z.z);z.group.rotation.y=out[i].ry;}
+   if(snap){z.x=out[i].x;z.z=out[i].z;z._yaw=out[i].ry;if(landscapeMode==='globe')applyZoneGlobeTransform(z,z._yaw);else applyZoneSurfaceTransform(z);}
   });
  }
  function setLayout(name,snap){
@@ -925,6 +938,7 @@ var ZONES=(function(){
   get active(){return cur;},get id(){return cur.id;},
   setContent:function(id,c){var z=byId[id];if(!z)return;z.content=Object.assign({},z.content,c);window.dispatchEvent(new CustomEvent('zonecontent',{detail:{id:id}}));if(cur===z)emit(z);},
   at:function(x,z){
+   if(landscapeMode==='globe'&&astro){var n=_globeV.copy(Pc).sub(GLOBE.center).normalize(),best=null,bd=Infinity;ALL.forEach(function(q){flatToGlobeNormal(q.x,q.z,_globeN);var dist=Math.acos(THREE.MathUtils.clamp(n.dot(_globeN),-1,1))*GLOBE.radius;if(dist<q.R&&dist<bd){best=q;bd=dist;}});return best;}
    for(var i=0;i<TARGETS.length;i++)if(Math.hypot(x-TARGETS[i].x,z-TARGETS[i].z)<TARGETS[i].R)return TARGETS[i];
    return Math.hypot(x-HOME.x,z-HOME.z)<HOME.R?HOME:null;
   },
@@ -935,12 +949,13 @@ var ZONES=(function(){
    var ease=1-Math.exp(-dt*2.2);
    TARGETS.forEach(function(z){
     var p=z.pt;if(!p)return;
-    z.x+=(p.x-z.x)*ease;z.z+=(p.z-z.z)*ease;z.group.position.set(z.x,0,z.z);
-    var d=((p.ry-z.group.rotation.y+Math.PI)%(Math.PI*2)+Math.PI*2)%(Math.PI*2)-Math.PI;z.group.rotation.y+=d*ease;
+    z.x+=(p.x-z.x)*ease;z.z+=(p.z-z.z)*ease;
+    var d=((p.ry-(z._yaw||0)+Math.PI)%(Math.PI*2)+Math.PI*2)%(Math.PI*2)-Math.PI;z._yaw=(z._yaw||0)+d*ease;
+    if(landscapeMode==='globe')applyZoneGlobeTransform(z,z._yaw);else applyZoneSurfaceTransform(z);
    });
    /* Low-gravity topple physics: each glyph has its own pivot and retains its fallen pose. */
    TARGETS.forEach(function(zone){
-    var occupied=!!(astro&&Math.hypot(Pc.x-zone.x,Pc.z-zone.z)<zone.R+1.1);
+    var occupied=false;if(astro){if(landscapeMode==='globe'){var on=_globeV.copy(Pc).sub(GLOBE.center).normalize();flatToGlobeNormal(zone.x,zone.z,_globeN);occupied=Math.acos(THREE.MathUtils.clamp(on.dot(_globeN),-1,1))*GLOBE.radius<zone.R+1.1;}else occupied=Math.hypot(Pc.x-zone.x,Pc.z-zone.z)<zone.R+1.1;}
     zone.emptyTime=occupied?0:(zone.emptyTime||0)+dt;
     var restore=zone.emptyTime>5.5?Math.min(1,(zone.emptyTime-5.5)/3.4):0;
     zone.letters.forEach(function(letter){
@@ -964,8 +979,8 @@ var ZONES=(function(){
    if(astro&&A.mode!=='fly'){
     /* A touchdown or a walk-through physically clips nearby letters and tips them over. */
     TARGETS.forEach(function(zone){zone.letters.forEach(function(letter){var u=letter.userData;if(u.cool>0||Math.abs(u.rx)>.9)return;
-     var wp=letter.getWorldPosition(_zoneLabelWorld),d=Math.hypot(Pc.x-wp.x,Pc.z-wp.z);
-     if(d<.82){var dx=wp.x-Pc.x,dz=wp.z-Pc.z,sg=dx===0?(Math.random()<.5?-1:1):Math.sign(dx);
+     var frame=letter.parent,wp=letter.getWorldPosition(_zoneLabelWorld),pLocal=frame.worldToLocal(Pc.clone()),wLocal=frame.worldToLocal(wp.clone()),dx=wLocal.x-pLocal.x,dz=wLocal.z-pLocal.z,d=Math.hypot(dx,dz);
+     if(d<.82){var sg=dx===0?(Math.random()<.5?-1:1):Math.sign(dx);
       u.vx+=sg*(1.5+Math.min(2,V.length()*.25));u.vz+=(dz===0?1:Math.sign(dz))*.55;u.cool=1.1;
      }
     });});
@@ -973,7 +988,9 @@ var ZONES=(function(){
    if(!astro)return;
    if(!started){started=true;scene.children.forEach(function(o){if(o.isAmbientLight)ambient=o;});showImage(HOME);emit(HOME);}
    if(A.mode!=='fly'){   /* on the ground: whichever target he is standing in, else the home ambiance */
-    var z=HOME;TARGETS.forEach(function(q){if(Math.hypot(Pc.x-q.x,Pc.z-q.z)<(q===cur?q.R+.5:q.R))z=q;});   /* +.5 hysteresis: no on/off chatter at the rim */
+    var z=HOME;
+    if(landscapeMode==='globe'){var pn=_globeV.copy(Pc).sub(GLOBE.center).normalize();ALL.forEach(function(q){flatToGlobeNormal(q.x,q.z,_globeN);var sd=Math.acos(THREE.MathUtils.clamp(pn.dot(_globeN),-1,1))*GLOBE.radius;if(sd<(q===cur?q.R+.5:q.R))z=q;});}
+    else TARGETS.forEach(function(q){if(Math.hypot(Pc.x-q.x,Pc.z-q.z)<(q===cur?q.R+.5:q.R))z=q;});   /* +.5 hysteresis: no on/off chatter at the rim */
     if(z!==cur)enter(z);
    }
    var k=Math.min(1,dt*2.5);
@@ -983,10 +1000,10 @@ var ZONES=(function(){
    scene.background.lerp(col.setHex(cur.bg),k);scene.fog.color.copy(scene.background);
    if(ambient)ambient.color.lerp(col.setHex(cur.amb),k);
    /* lights sit on the zone while he is inside it, otherwise they travel with him */
-   var inside=cur!==HOME&&Math.hypot(Pc.x-cur.x,Pc.z-cur.z)<R*1.6;
-   goal.set(inside?cur.x:Pc.x,0,inside?cur.z:Pc.z);rig.lerp(goal,Math.min(1,dt*3));
+   var inside=cur!==HOME&&(landscapeMode==='globe'?Math.acos(THREE.MathUtils.clamp(_globeV.copy(Pc).sub(GLOBE.center).normalize().dot(flatToGlobeNormal(cur.x,cur.z,_globeN)),-1,1))*GLOBE.radius<R*1.6:Math.hypot(Pc.x-cur.x,Pc.z-cur.z)<R*1.6);
+   if(landscapeMode==='globe'){if(inside)flatToGlobeNormal(cur.x,cur.z,_globeN);else _globeN.copy(Pc).sub(GLOBE.center).normalize();goal.copy(GLOBE.center).addScaledVector(_globeN,GLOBE.radius+1.1);}else goal.set(inside?cur.x:Pc.x,0,inside?cur.z:Pc.z);rig.lerp(goal,Math.min(1,dt*3));
    secretMenu.L.visible=true;secretMenu.aim(rig);
-   floor.position.set(Pc.x,0,Pc.z);
+   if(landscapeMode!=='globe')floor.position.set(Pc.x,0,Pc.z);
    /* Stable luminance: the zone he is on is brighter, the rest stay legible. */
    ALL.forEach(function(q){var on=q===HOME?Math.hypot(Pc.x-HOME.x,Pc.z-HOME.z)<R+.5:q===cur,level=on?1:.72;q.lv=(q.lv==null?level:q.lv+(level-q.lv)*Math.min(1,dt*6));q.mats.forEach(function(m){m.opacity=m.userData.o*q.lv;});});
   }
@@ -2984,7 +3001,7 @@ function bodyDrive(q){   /* stick / arrows: x = strafe right, y = forward (negat
 /* ---- flight bounds: crossing the ceiling or the outer flight perimeter triggers the
    existing singularity reset. No steering, velocity reversal, positional clamping, or
    automatic re-facing is applied at the boundary; the portal handles the return home. ---- */
-var GUARD={ceilHard:22,areaMin:30,upright:1.5,uprightDamp:.45},guardN=new THREE.Vector3(),guardA=new THREE.Vector3(),guardH=new THREE.Vector3(),guardQ=new THREE.Quaternion();
+var GUARD={ceilHard:22,areaMin:30,upright:1.5,uprightDamp:.45},guardN=new THREE.Vector3(),guardA=new THREE.Vector3(),guardH=new THREE.Vector3(),guardQ=new THREE.Quaternion(),mobileFlight=window.matchMedia('(max-width:767px),(max-height:520px)').matches;
 function flightGuard(dt){
  if(!astro||A.mode!=='fly'||A.held||landReq||NAV.on||SINGULARITY.active)return;
  var n=guardN.copy(Pc).sub(C).normalize(),h=Pc.distanceTo(C)-D0;
@@ -3002,9 +3019,9 @@ function flightGuard(dt){
   var up=guardA.set(0,1,0).applyQuaternion(Q),dot=THREE.MathUtils.clamp(up.dot(n),-1,1),ang=Math.acos(dot);
   var ax=guardH.crossVectors(up,n),sn=ax.length();
   if(sn<1e-3)ax.set(1,0,0).applyQuaternion(Q);else ax.divideScalar(sn);
-  var k=GUARD.upright*(spinHold>0?.35:1)*(flightInput.forward?.55:1),mag=k*(ang>1.57?Math.max(Math.sin(ang),.3):Math.sin(ang));
+  var k=(mobileFlight?5.8:GUARD.upright)*(spinHold>0?(mobileFlight?.72:.35):1)*(flightInput.forward?(mobileFlight?.82:.55):1),mag=k*(ang>1.57?Math.max(Math.sin(ang),mobileFlight?.58:.3):Math.sin(ang));
   W.addScaledVector(ax,mag*dt);
-  W.addScaledVector(ax,-W.dot(ax)*GUARD.uprightDamp*dt);
+  W.addScaledVector(ax,-W.dot(ax)*(mobileFlight?1.35:GUARD.uprightDamp)*dt);
  }
 }
 function physics(dt){
@@ -3129,10 +3146,14 @@ function findTouchdown(root,clip){
 function startRec(dt){
   if(A.mode!=='fly')return;
   nl.copy(Pc).sub(C).normalize();
+  var landingZone=null;try{landingZone=landscapeMode==='globe'?ZONES.at(Pc.x,Pc.z):ZONES.at(Pc.x,Pc.z);}catch(_lz){}
+  if(landingZone){if(landscapeMode==='globe')flatToGlobeNormal(landingZone.x,landingZone.z,nl);else nl.set(0,1,0);}
   if(FX_ON){var _vn=V.dot(nl);FX.impact(Math.max(0,-_vn),Math.sqrt(Math.max(0,V.lengthSq()-_vn*_vn)),nl);}
   try{ZONES.impact(Pc,nl,4.0+Math.min(5.0,V.length()*.8),5.4);}catch(_zl){}
-  Pc.copy(C).addScaledVector(nl,D0); // only the sub-step penetration; he has been tracking the surface all the way down
+  if(landingZone){if(landscapeMode==='globe')Pc.copy(GLOBE.center).addScaledVector(nl,D0);else Pc.set(landingZone.x,D0-MR,landingZone.z);V.set(0,0,0);W.set(0,0,0);sa.set(0,0,0);sw.set(0,0,0);}
+  else Pc.copy(C).addScaledVector(nl,D0); // retain the actual contact point outside target pads
   tq.setFromUnitVectors(tmp2.copy(Y).applyQuaternion(Q),nl);Q.premultiply(tq).normalize();
+  if(landingZone&&landingZone.group){var desired=new THREE.Vector3(0,0,1).applyQuaternion(landingZone.group.getWorldQuaternion(new THREE.Quaternion()));desired.addScaledVector(nl,-desired.dot(nl)).normalize();var forward=BODY_F.clone().applyQuaternion(Q);forward.addScaledVector(nl,-forward.dot(nl)).normalize();if(desired.lengthSq()>.5&&forward.lengthSq()>.5){tq.setFromUnitVectors(forward,desired);Q.premultiply(tq).normalize();}}
   A.mode='rec';A.t=0;A.blend=0;
   // the clip has effectively been playing in the air up to A.ct: carry on from there, never from frame 0
   var ct0=Math.min(touchT,A.ct+dt);
@@ -4134,7 +4155,7 @@ addEventListener('keydown',function(e){
 },true);
 
 function stepAll(dt){
- if(astro&&!NAV.on){C.x=Pc.x;C.z=Pc.z;}   /* endless flat ground; held still during a guided jump */
+ if(astro&&!NAV.on){if(landscapeMode==='globe')C.copy(GLOBE.center);else{C.x=Pc.x;C.z=Pc.z;}}   /* flat ground follows the astronaut; globe gravity stays at the lunar centre */
  ZONES.step(dt);spotStep(dt);secretMenu.step();
  if(astro)fpUndo();
  if(A.mode!=='fly'||A.held)GM=1;
@@ -4271,7 +4292,8 @@ if(!astro)return;
  // Dedicated globe framing: center the complete lunar sphere, not the astronaut's local horizon.
  // The existing top-view drag deltas now orbit this camera around the globe while physics stay unchanged.
  if(landscapeMode==='globe'){
-  landscapeCameraDir.set(0,.42,.907).applyAxisAngle(Y,topTx).applyAxisAngle(landscapeAxisX,topTy).normalize();
+  landscapeCameraDir.set(0,mobileFlight?.64:.42,mobileFlight?.768:.907).applyAxisAngle(Y,topTx).applyAxisAngle(landscapeAxisX,topTy).normalize();
+  if(mobileFlight&&landscapeCameraDir.y<.58){var az=Math.atan2(landscapeCameraDir.x,landscapeCameraDir.z),hh=Math.sqrt(1-.58*.58);landscapeCameraDir.set(Math.sin(az)*hh,.58,Math.cos(az)*hh);}
   landscapeCameraPos.copy(landscapeCenter).addScaledVector(landscapeCameraDir,54);
   camera.position.lerp(landscapeCameraPos,.18);controls.target.lerp(landscapeCenter,.18);camera.lookAt(controls.target);
  }
@@ -4470,14 +4492,30 @@ var RECORD=(function(){
  window.__setZoom=setZoom;
  function setLandscapeMode(mode){
   var next=(mode==='globe'?'globe':'surface');if(next===landscapeMode)return;
+  if(!astro||!Pc){landscapeMode=next;if(landscapeMoon)landscapeMoon.visible=next==='globe';if(floor)floor.visible=next!=='globe';return;}
+  var oldPos=astro.position.clone(),targetOff=controls.target.clone().sub(oldPos),cameraOff=camera.position.clone().sub(oldPos),n=_globeN.clone(),q=_globeQ.clone(),inv=new THREE.Quaternion(),h=0;
   if(next==='globe'){
-   surfaceZoomBeforeGlobe=zoomT;landscapeMode='globe';
+   surfaceZoomBeforeGlobe=zoomT;
+   h=Pc.y-1.0;flatToGlobeNormal(Pc.x,Pc.z,n);globeFrame(n,q);
+   Pc.copy(GLOBE.center).addScaledVector(n,GLOBE.radius+1.0+h);
+   Q.premultiply(q).normalize();V.applyQuaternion(q);W.applyQuaternion(q);
+   MR=GLOBE.radius;R0=GLOBE.radius;MU=G*R0*R0;D0=MR+1.0;C.copy(GLOBE.center);
+   landscapeMode='globe';
    if(landscapeMoon)landscapeMoon.visible=true;if(floor)floor.visible=false;
    topTx=topTy=0;setZoom(1);
   }else{
+   n.copy(Pc).sub(GLOBE.center).normalize();globeFrame(n,q);inv.copy(q).invert();
+   h=Pc.distanceTo(GLOBE.center)-(GLOBE.radius+1.0);
+   globeNormalToFlat(n,_globeAxis);Pc.set(_globeAxis.x,1.0+h,_globeAxis.z);
+   Q.premultiply(inv).normalize();V.applyQuaternion(inv);W.applyQuaternion(inv);
+   MR=10000;R0=15.289;MU=G*R0*R0;D0=MR+1.0;C.set(0,-MR,0);
    landscapeMode='surface';if(landscapeMoon)landscapeMoon.visible=false;if(floor)floor.visible=true;
    setZoom(surfaceZoomBeforeGlobe);
   }
+  place();
+  var frameQ=next==='globe'?q:inv;controls.target.copy(astro.position).add(targetOff.applyQuaternion(frameQ));camera.position.copy(astro.position).add(cameraOff.applyQuaternion(frameQ));controls.update();
+  if(typeof ZONES!=='undefined')ZONES.list.forEach(function(z){if(next==='globe')applyZoneGlobeTransform(z,z._yaw||0);else applyZoneSurfaceTransform(z);});
+
   var b=document.getElementById('landscapeBtn');if(b){var on=landscapeMode==='globe';b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'◌ Surface':'◌ Globe';b.setAttribute('aria-label',on?'Switch to surface view':'Switch to globe view');}
  }
  var landscapeBtn=document.getElementById('landscapeBtn');if(landscapeBtn){landscapeBtn.addEventListener('click',function(){setLandscapeMode(landscapeMode==='globe'?'surface':'globe');});setLandscapeMode('surface');}
