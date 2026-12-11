@@ -4218,11 +4218,16 @@ var SINGULARITY=(function(){
   if(phase!=='idle'||!astro||!astro.position)return false;
   speed=opts&&opts.fast?1.65:1;
   try{AUDIO.unlock();}catch(_e){}
-  launched=false;portalUp=!!(opts&&opts.preBurstGround);
+  launched=false;portalUp=false;
   var lamps=window.__helmetLamps;lampsRestore=lamps?!!lamps.enabled:null;if(lamps)lamps.setEnabled(false);
   startQ.copy(Q);startScale.copy(astro.scale);
   homePc.set(0,D0-MR,0);
-  gx=Pc.x;gz=Pc.z;groundPt.set(gx,0,gz);
+  gx=Pc.x;gz=Pc.z;
+  var entryFloating=(A.mode==='fly'&&(Pc.distanceTo(C)-D0)>.6);
+  if(landscapeMode==='globe'){
+   var entryUp=Pc.clone().sub(C).normalize();
+   groundPt.copy(entryFloating?Pc:C.clone().addScaledVector(entryUp,MR));
+  }else groundPt.set(Pc.x,entryFloating?Pc.y:0,Pc.z);
   orientHome();
   resetInputs();
   if(A.mode==='fly'&&(Pc.distanceTo(C)-D0)>.6){
@@ -4985,12 +4990,6 @@ setTimeout(function(){try{HERO_BURST.warm();METEOR.warm();}catch(_e){}},2500);
   try{METEOR.clear();METEOR.setTint(null);METEOR.setFill(null);}catch(e){console.warn('Meteor reset:',e);}
   clearMeteorTarget();
   try{HERO_BURST.clear();}catch(_e){}
-  /* Hero-cyan impact at his actual vector: surface level when grounded, current altitude when floating. */
-  var resetUp=Pc.clone().sub(C).normalize(),resetFloating=(A.mode==='fly'&&(Pc.distanceTo(C)-D0)>.6),resetPoint;
-  if(landscapeMode==='globe')resetPoint=resetFloating?Pc.clone():C.clone().addScaledVector(resetUp,MR);
-  else resetPoint=resetFloating?Pc.clone():new THREE.Vector3(Pc.x,0,Pc.z);
-  var resetZone=null;try{resetZone=ZONES.at(Pc.x,Pc.z);}catch(_e){}
-  try{HERO_BURST.spawn(resetPoint,landscapeMode==='globe'?resetUp:new THREE.Vector3(0,1,0),1.35,false,resetZone&&resetZone.flag!=null?resetZone.flag:null);}catch(e){console.warn('Reset hero burst failed:',e);}
   try{mdSet(false);}catch(_e){}
   try{ZONES.setLayout('circular',true);}catch(_e){}
   try{if(window.__setZoom)window.__setZoom(.34);else zoomT=.34;}catch(_e){zoomT=.34;}
@@ -4999,7 +4998,7 @@ setTimeout(function(){try{HERO_BURST.warm();METEOR.warm();}catch(_e){}},2500);
   if(A.held)release();
   landReq=false;GM=1;V.set(0,0,0);W.set(0,0,0);
   flightInput.active=false;flightInput.x=flightInput.y=flightInput.forward=flightInput.backward=flightInput.pitch=flightInput.arc=0;
-  SINGULARITY.start({fast:true,preBurstGround:!resetFloating});
+  SINGULARITY.start({fast:true});
   reset.blur();
  }
  if(focus)focus.addEventListener('click',focusAstronaut);
