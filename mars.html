@@ -1400,13 +1400,44 @@ new THREE.GLTFLoader().parse(buf.buffer,"",function(gltf){
         LeftUpLeg:"CC_Base_L_Thigh_2",LeftLeg:"CC_Base_L_Calf_1",LeftFoot:"CC_Base_L_Foot_0",
         RightUpLeg:"CC_Base_R_Thigh_5",RightLeg:"CC_Base_R_Calf_4",RightFoot:"CC_Base_R_Foot_3"
       },tracks=[];
+      /* Retarget rotations as deltas from each source bone's bind pose, not as raw Mixamo
+         local quaternions. The CC rig has different shoulder/neck/head axes and proportions;
+         copying absolute source rotations makes the upper-body chain shear during touchdown. */
+      var retargetQ=new THREE.Quaternion(),sourceRestInv=new THREE.Quaternion(),targetRest=new THREE.Quaternion(),sourceKey=new THREE.Quaternion(),deltaQ=new THREE.Quaternion(),targetKey=new THREE.Quaternion();
+      function findSourceBone(name){
+        var found=fbxScene.getObjectByName(name);
+        if(found)return found;
+        fbxScene.traverse(function(o){if(!found&&o.isBone&&o.name.slice(-name.length)===name)found=o;});
+        return found;
+      }
+      var upperBodyWeights={
+        CC_Base_Waist_19:0.92,CC_Base_Spine01_18:0.86,CC_Base_Spine02_17:0.72,
+        CC_Base_NeckTwist01_12:0.34,CC_Base_Head_11:0.22,
+        CC_Base_L_Clavicle_10:0.38,CC_Base_R_Clavicle_16:0.38,
+        CC_Base_L_Upperarm_9:0.72,CC_Base_R_Upperarm_15:0.72,
+        CC_Base_L_Forearm_8:0.78,CC_Base_R_Forearm_14:0.78
+      };
       srcClip.tracks.forEach(function(tr){
         var parts=tr.name.split("."),raw=parts[0].split(":").pop(),node=raw,target=map[node];
         // FBXLoader versions differ in whether the Mixamo namespace separator survives.
         if(!target){Object.keys(map).some(function(k){if(raw.slice(-k.length)===k){target=map[k];return true;}return false;});}
         if(!target||parts[1]!=="quaternion")return;
-        if(!astro.getObjectByName(target))return;
-        var nt=tr.clone();nt.name=target+".quaternion";tracks.push(nt);
+        var dst=astro.getObjectByName(target),src=findSourceBone(node);
+        if(!dst||!src)return;
+        sourceRestInv.copy(src.quaternion).normalize().invert();
+        targetRest.copy(dst.quaternion).normalize();
+        var weight=upperBodyWeights[target]===undefined?1:upperBodyWeights[target];
+        var values=new Float32Array(tr.values.length);
+        for(var qi=0;qi<tr.values.length;qi+=4){
+          sourceKey.fromArray(tr.values,qi).normalize();
+          deltaQ.copy(sourceRestInv).multiply(sourceKey).normalize();
+          targetKey.copy(targetRest).multiply(deltaQ).normalize();
+          // Keep the landing gesture, but temper the small, high-leverage neck/shoulder joints.
+          if(weight<1)retargetQ.copy(targetRest).slerp(targetKey,weight);
+          else retargetQ.copy(targetKey);
+          retargetQ.toArray(values,qi);
+        }
+        var nt=tr.clone();nt.values=values;nt.name=target+".quaternion";tracks.push(nt);
       });
       if(tracks.length){
         landingClip=new THREE.AnimationClip("falling-to-landing",srcClip.duration,tracks);
