@@ -143,6 +143,24 @@ body{margin:0;background:#000;color:#fff;font-family:var(--font-sans);font-weigh
 .zx-art{position:absolute;inset:0;display:flex;align-items:flex-start;padding:14px;font:500 11px/1 var(--font-montserrat);letter-spacing:.16em;text-transform:uppercase;color:rgba(255,255,255,.35)}
 .zx-art b{position:absolute;left:14px;top:38px;font:600 clamp(40px,6vw,64px)/.95 var(--font-bricolage);letter-spacing:-.04em;text-transform:none;color:rgba(255,255,255,.12);max-width:90%;word-break:break-word}
 .zx-frame{position:absolute;inset:0;overflow:hidden;background:transparent;transition:transform .7s ease-out}
+.zx-shot-placeholder{position:absolute;inset:0;z-index:1;overflow:hidden;display:flex;flex-direction:column;padding:9px;background:var(--shot-bg,linear-gradient(135deg,#111827,#263747 58%,#111));color:#fff;transition:opacity .42s ease,visibility .42s ease}
+.zx-shot-placeholder:before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 76% 18%,rgba(255,255,255,.16),transparent 48%),linear-gradient(180deg,rgba(0,0,0,.06),rgba(0,0,0,.48));pointer-events:none}
+.zx-shot-bar{position:relative;z-index:1;display:flex;align-items:center;gap:4px;height:15px;flex:none}
+.zx-shot-bar i{width:4px;height:4px;border-radius:50%;background:rgba(255,255,255,.5)}
+.zx-shot-url{height:9px;max-width:48%;flex:1;margin-left:5px;border-radius:99px;background:rgba(255,255,255,.14)}
+.zx-shot-content{position:relative;z-index:1;display:flex;flex:1;min-height:0;flex-direction:column;justify-content:center;gap:8px;padding:10% 7%}
+.zx-shot-kicker{width:28%;height:4px;border-radius:8px;background:rgba(255,255,255,.55)}
+.zx-shot-title{max-width:78%;font:600 clamp(15px,3vw,28px)/.98 var(--font-bricolage);letter-spacing:-.04em;color:rgba(255,255,255,.92);text-wrap:balance}
+.zx-shot-copy{width:58%;height:4px;border-radius:8px;background:rgba(255,255,255,.34)}
+.zx-shot-copy.short{width:36%}
+.zx-shot-cta{width:48px;height:14px;margin-top:3px;border-radius:99px;background:rgba(255,255,255,.78)}
+.zx-shot-footer{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:8px;font:500 8px/1 var(--font-montserrat);letter-spacing:.1em;text-transform:uppercase;color:rgba(255,255,255,.62)}
+.zx-shot-loading{display:inline-flex;align-items:center;gap:5px}
+.zx-shot-loading:before{content:"";width:5px;height:5px;border-radius:50%;background:#b7d5d1;box-shadow:0 0 8px #b7d5d1;animation:zx-shot-pulse 1.1s ease-in-out infinite}
+@keyframes zx-shot-pulse{50%{opacity:.3;transform:scale(.72)}}
+.zx-frame.is-loaded .zx-shot-placeholder{opacity:0;visibility:hidden;pointer-events:none}
+.zx-frame.is-error .zx-shot-loading{color:#ffd2c7}
+.zx-frame.is-error .zx-shot-loading:before{background:#ff907c;box-shadow:none;animation:none}
 .group:hover .zx-frame{transform:scale(1.06)}
 .zx-frame iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0;pointer-events:none;opacity:0;transition:opacity .6s}.zx-frame iframe.ld{opacity:1}
 .zx-proto.is-live iframe{pointer-events:auto}
@@ -597,7 +615,11 @@ function wireIframes(root){
   frames.forEach(f=>{
     if(f.dataset.wired) return;
     f.dataset.wired='1';
-    f.addEventListener('load',()=>{f.classList.add('ld');f.style.willChange='auto'},{once:true});
+    f.addEventListener('load',()=>{
+       f.classList.add('ld');f.style.willChange='auto';
+       f.closest('.zx-frame')?.classList.add('is-loaded');
+     },{once:true});
+     f.addEventListener('error',()=>{f.closest('.zx-frame')?.classList.add('is-error')},{once:true});
     // Safari sometimes paints iframe black until a composite — nudge after load
     f.addEventListener('load',()=>{
       requestAnimationFrame(()=>{f.style.opacity='0.99';requestAnimationFrame(()=>{f.style.opacity=''})});
@@ -673,7 +695,7 @@ function renderProtos(){
     const idx = PROTOS.indexOf(p);
     return `<div class="dashboard-strip-item" style="--strip-i:${i}"><article class="zx-proto group relative flex flex-shrink-0 flex-col justify-between overflow-hidden bg-black/60 font-montserrat transition-colors select-none rounded-[22px] border-0 h-[var(--deliverable-card-h,192px)] w-[var(--deliverable-card-w,256px)] max-w-none aspect-auto shrink-0" data-i="${idx}" role="button" tabindex="0" aria-label="${esc(p.title)}">
  <div class="zx-art" style="--h:${p.hue??210};background:${p.bg}">${esc(p.location)}<b>${esc(p.title)}</b></div>
- <div class="zx-frame"><iframe title="${esc(p.title)}" data-src="${p.url}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-popups-to-escape-sandbox" allow="fullscreen"></iframe></div>
+ <div class="zx-frame"><div class="zx-shot-placeholder" aria-hidden="true" style="--shot-bg:${p.bg}"><div class="zx-shot-bar"><i></i><i></i><i></i><span class="zx-shot-url"></span></div><div class="zx-shot-content"><span class="zx-shot-kicker"></span><strong class="zx-shot-title">${esc(p.title)}</strong><span class="zx-shot-copy"></span><span class="zx-shot-copy short"></span><span class="zx-shot-cta"></span></div><div class="zx-shot-footer"><span>${esc(p.location)}</span><span class="zx-shot-loading">Loading preview</span></div></div><iframe title="${esc(p.title)}" data-src="${p.url}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-popups-to-escape-sandbox" allow="fullscreen"></iframe></div>
  <div class="zx-acts"><button class="zx-act" data-live type="button">Widget</button><a class="zx-act" href="${p.url}" target="_blank" rel="noopener">Open ↗</a></div>
  <div class="zx-blur zx-cap"></div>
  <div class="zx-cap zx-scrim pointer-events-none absolute inset-0" style="z-index:2"></div>
@@ -968,7 +990,7 @@ function openGallery(){
     const dataI = idx >= 0 ? idx : -1;
     return `<div class="dashboard-strip-item" style="--strip-i:${i}"><article class="zx-proto group relative flex flex-col justify-between overflow-hidden bg-black/60 font-montserrat transition-colors select-none rounded-[22px] border-0" data-gal-url="${esc(p.url)}" role="button" tabindex="0" aria-label="${esc(p.title)}" style="animation-delay:calc(${Math.min(i,20)}*45ms)">
  <div class="zx-art" style="--h:${p.hue??210};background:${p.bg}">${esc(p.location)}<b>${esc(p.title)}</b></div>
- <div class="zx-frame"><iframe title="${esc(p.title)}" data-src="${esc(p.url)}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-popups-to-escape-sandbox" allow="fullscreen"></iframe></div>
+ <div class="zx-frame"><div class="zx-shot-placeholder" aria-hidden="true" style="--shot-bg:${p.bg}"><div class="zx-shot-bar"><i></i><i></i><i></i><span class="zx-shot-url"></span></div><div class="zx-shot-content"><span class="zx-shot-kicker"></span><strong class="zx-shot-title">${esc(p.title)}</strong><span class="zx-shot-copy"></span><span class="zx-shot-copy short"></span><span class="zx-shot-cta"></span></div><div class="zx-shot-footer"><span>${esc(p.location)}</span><span class="zx-shot-loading">Loading preview</span></div></div><iframe title="${esc(p.title)}" data-src="${esc(p.url)}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-popups-to-escape-sandbox" allow="fullscreen"></iframe></div>
  <div class="zx-acts"><button class="zx-act" data-gal-widget type="button">Widget</button><a class="zx-act" href="${esc(p.url)}" target="_blank" rel="noopener">Open ↗</a></div>
  <div class="zx-blur zx-cap"></div>
  <div class="zx-cap zx-scrim pointer-events-none absolute inset-0" style="z-index:2"></div>
