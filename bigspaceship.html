@@ -180,7 +180,7 @@ html[data-theme="neon"] #keyPad{--kp-edge:rgba(108,232,255,.48);--kp-fg:#e8fbff;
  </div>
 </aside>
 <section id="fieldGuide" class="fg-hidden" aria-live="polite" aria-label="Handbook content">
- <div class="fg-top"><span class="fg-mark">BIG SPACESHIP <i>·</i> FIELD GUIDE</span><button id="fgClose" type="button" aria-label="Dismiss content card" title="Dismiss card">×</button></div>
+ <div class="fg-top" id="fgHandle" title="Drag to move · double-click to reset"><span class="fg-grip" aria-hidden="true">⠿</span><span class="fg-mark">BIG SPACESHIP <i>·</i> FIELD GUIDE</span><button id="fgClose" type="button" aria-label="Dismiss content card" title="Dismiss card">×</button></div>
  <div class="fg-kicker" id="fgKicker"></div>
  <h2 id="fgTitle"></h2>
  <p class="fg-body" id="fgBody"></p>
@@ -1447,10 +1447,10 @@ var ZONES=(function(){
   layoutTree();
   if(snap)TEXTS.forEach(function(z){var p=z.pt;if(!p)return;z.x=p.x;z.z=p.z;z._yaw=p.ry;applyTransform(z);});
  }
- function setLayout(name,snap){
+ function setLayout(name,snap,release){
   if(!LAYOUTS[name])return layout;
   if(name==='random')seed=(Math.random()*1e9)|0;   /* pressing Random again re-rolls */
-  if(snap){
+  if(snap||release){   /* release: a deliberate press on the zones panel. Drop the landing anchor and rebuild the nested slots, but let the pads glide instead of snapping */
    anchor=null;anchorNode=null;
    /* A deliberate preset change is the only operation that invalidates the
       previously solved child slots. Rebuild the hierarchy in the new preset,
@@ -4846,7 +4846,7 @@ el.addEventListener('pointerup',function(e){
  function paintLayout(){segs.forEach(function(x){x.setAttribute('aria-pressed',x.dataset.layout===ZONES.layout?'true':'false');});}
  function paintActive(){var z=ZONES.active;if(!z)return;root.style.setProperty('--zc',hex(z.flag));now.textContent=z.label;
   list.querySelectorAll('button').forEach(function(b){var on=b.dataset.id===z.id;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');});}
- segs.forEach(function(x){x.addEventListener('click',function(){ZONES.setLayout(x.dataset.layout);x.blur();});});
+ segs.forEach(function(x){x.addEventListener('click',function(){ZONES.setLayout(x.dataset.layout,false,true);x.blur();});});
  window.addEventListener('zonelayout',function(){
   paintLayout();
   /* A new arrangement changes the planet's visual hierarchy; ease back to the
@@ -6183,8 +6183,13 @@ html[data-theme="noir"] #flightStick .stk-btn{border-color:#ffffff77;background:
 </style>
 
 <style id="field-guide-style">
-#fieldGuide{--fg-accent:#7de6f4;position:fixed;z-index:79;left:clamp(16px,3vw,42px);bottom:clamp(18px,4vh,42px);width:min(440px,calc(100vw - 32px));max-height:min(58vh,560px);overflow:auto;box-sizing:border-box;padding:19px 21px 15px;border:1px solid color-mix(in srgb,var(--fg-accent) 46%,rgba(255,255,255,.18));border-radius:18px;background:linear-gradient(145deg,rgba(12,22,39,.88),rgba(13,16,34,.78) 58%,rgba(25,13,34,.78));-webkit-backdrop-filter:blur(22px) saturate(1.35);backdrop-filter:blur(22px) saturate(1.35);box-shadow:0 18px 58px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.11),0 0 28px color-mix(in srgb,var(--fg-accent) 12%,transparent);color:#f4f6fb;font-family:Inter,ui-sans-serif,system-ui,sans-serif;opacity:1;transform:translateY(0);transition:opacity .28s ease,transform .34s cubic-bezier(.2,.8,.2,1);pointer-events:auto;scrollbar-width:thin;scrollbar-color:rgba(180,220,255,.35) transparent}
-#fieldGuide.fg-hidden{opacity:0;transform:translateY(12px);pointer-events:none;visibility:hidden}
+#fieldGuide{--fg-accent:#7de6f4;position:fixed;z-index:79;left:clamp(16px,3vw,42px);bottom:clamp(18px,4vh,42px);width:min(440px,calc(100vw - 32px));max-height:min(58vh,560px);overflow:auto;box-sizing:border-box;padding:19px 21px 15px;border:1px solid color-mix(in srgb,var(--fg-accent) 46%,rgba(255,255,255,.18));border-radius:18px;background:linear-gradient(145deg,rgba(12,22,39,.88),rgba(13,16,34,.78) 58%,rgba(25,13,34,.78));-webkit-backdrop-filter:blur(22px) saturate(1.35);backdrop-filter:blur(22px) saturate(1.35);box-shadow:0 18px 58px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.11),0 0 28px color-mix(in srgb,var(--fg-accent) 12%,transparent);color:#f4f6fb;font-family:Inter,ui-sans-serif,system-ui,sans-serif;opacity:1;transform:translate3d(var(--fg-dx,0px),var(--fg-dy,0px),0);transition:opacity .28s ease,transform .34s cubic-bezier(.2,.8,.2,1);pointer-events:auto;scrollbar-width:thin;scrollbar-color:rgba(180,220,255,.35) transparent}
+#fieldGuide .fg-top{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+#fieldGuide .fg-grip{flex:none;margin-right:2px;color:#c6ddf4a8;font-size:15px;line-height:1}
+#fieldGuide .fg-mark{flex:1 1 auto;min-width:0}
+#fieldGuide.drag-live{transition:none!important;will-change:transform}
+#fieldGuide.drag-live .fg-top{cursor:grabbing}
+#fieldGuide.fg-hidden{opacity:0;transform:translate3d(var(--fg-dx,0px),calc(var(--fg-dy,0px) + 12px),0);pointer-events:none;visibility:hidden}
 #fieldGuide .fg-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
 #fieldGuide .fg-mark{font:700 9px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.19em;color:#b9c7d9}
 #fieldGuide .fg-mark i{color:var(--fg-accent);font-style:normal}
@@ -6193,9 +6198,10 @@ html[data-theme="noir"] #flightStick .stk-btn{border-color:#ffffff77;background:
 #fieldGuide .fg-kicker{margin-bottom:8px;color:var(--fg-accent);font:700 9px/1.4 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.18em;text-transform:uppercase}
 #fieldGuide h2{margin:0 0 11px;font-size:clamp(23px,2.5vw,32px);line-height:1.04;letter-spacing:-.045em;font-weight:560;color:#fff}
 #fieldGuide .fg-body{margin:0;color:#d6e0ec;font-size:13px;line-height:1.62;font-weight:400}
-#fieldGuide .fg-embed{margin-top:14px;width:100%;height:clamp(190px,34vh,390px);border:1px solid rgba(255,255,255,.16);border-radius:10px;overflow:hidden;background:#05080d}
+#fieldGuide .fg-embed{--fg-s:.31;position:relative;box-sizing:border-box;margin-top:14px;width:100%;aspect-ratio:16/10;border:1px solid rgba(255,255,255,.16);border-radius:10px;overflow:hidden;background:#05080d}
 #fieldGuide .fg-embed[hidden]{display:none}
-#fieldGuide .fg-embed iframe{display:block;width:100%;height:100%;border:0;background:#080b10}
+/* The page inside lays out at a 1280x800 desktop viewport, then the whole thing is scaled down to the card's width. */
+#fieldGuide .fg-embed iframe{display:block;position:absolute;left:0;top:0;width:1280px;height:800px;max-width:none;border:0;background:#080b10;transform:scale(var(--fg-s));transform-origin:0 0}
 #fieldGuide .fg-items{display:grid;gap:9px;margin-top:15px}
 #fieldGuide .fg-item{padding:10px 12px;border-left:2px solid color-mix(in srgb,var(--fg-accent) 78%,transparent);border-radius:0 9px 9px 0;background:rgba(255,255,255,.045)}
 #fieldGuide .fg-item strong{display:block;margin-bottom:3px;color:#f2f7ff;font-size:11px;letter-spacing:.015em;font-weight:650}
@@ -6231,5 +6237,55 @@ html[data-theme="noir"] #fieldGuide{background:rgba(8,8,10,.88);border-color:rgb
  hide();
 })();
 </script>
+
+<script id="field-guide-widget">
+/* Content card as a movable widget: drag by its header (transform-only, clamped to the viewport, remembered per breakpoint,
+   double-click the header to reset). Also keeps the embedded site scaled to the card width. */
+(function(){
+ var el=document.getElementById('fieldGuide'),h=document.getElementById('fgHandle'),embed=document.getElementById('fgEmbed');if(!el||!h)return;
+ var DESK_W=1280;
+ function fit(){var w=embed.clientWidth;if(w>0)embed.style.setProperty('--fg-s',(w/DESK_W).toFixed(5));}
+ if(window.ResizeObserver)new ResizeObserver(fit).observe(embed);addEventListener('resize',fit);fit();
+ var mq=window.matchMedia('(max-width:767px),(max-height:520px)'),dx=0,dy=0,ox=0,oy=0,sx=0,sy=0,pid=-1,raf=0,x0=0,x1=0,y0=0,y1=0,M=6;
+ function key(){return 'mars.widget.fieldguide.'+(mq.matches?'s':'d');}
+ function save(){try{if(dx||dy)localStorage.setItem(key(),dx+','+dy);else localStorage.removeItem(key());}catch(_e){}}
+ function load(){dx=dy=0;try{var v=(localStorage.getItem(key())||'').split(',');if(v.length===2){dx=+v[0]||0;dy=+v[1]||0;}}catch(_e){}}
+ function paint(){raf=0;el.style.setProperty('--fg-dx',dx+'px');el.style.setProperty('--fg-dy',dy+'px');}
+ function sched(){if(!raf)raf=requestAnimationFrame(paint);}
+ function bounds(){var r=el.getBoundingClientRect(),dy0=dy;
+  /* the hidden state nudges the card 12px down; measure the resting position */
+  if(el.classList.contains('fg-hidden'))r={left:r.left,right:r.right,top:r.top-12,bottom:r.bottom-12};
+  x0=dx-(r.left-M);x1=dx+(innerWidth-M-r.right);y0=dy-(r.top-M);y1=dy+(innerHeight-M-r.bottom);if(x1<x0)x1=x0;if(y1<y0)y1=y0;}
+ function clampNow(){if(!dx&&!dy)return;bounds();var nx=Math.max(x0,Math.min(x1,dx)),ny=Math.max(y0,Math.min(y1,dy));if(nx!==dx||ny!==dy){dx=nx;dy=ny;sched();}}
+ h.addEventListener('pointerdown',function(e){
+  if(pid!==-1||(e.pointerType==='mouse'&&e.button!==0)||(e.target.closest&&e.target.closest('button')))return;
+  pid=e.pointerId;sx=e.clientX;sy=e.clientY;ox=dx;oy=dy;bounds();
+  el.classList.add('drag-live');try{h.setPointerCapture(pid);}catch(_e){}e.preventDefault();e.stopPropagation();});
+ h.addEventListener('pointermove',function(e){if(e.pointerId!==pid)return;dx=Math.max(x0,Math.min(x1,ox+e.clientX-sx));dy=Math.max(y0,Math.min(y1,oy+e.clientY-sy));sched();});
+ function end(e){if(e.pointerId!==pid)return;pid=-1;el.classList.remove('drag-live');try{h.releasePointerCapture(e.pointerId);}catch(_e){}save();}
+ h.addEventListener('pointerup',end);h.addEventListener('pointercancel',end);h.addEventListener('lostpointercapture',function(e){if(e.pointerId===pid)end(e);});
+ h.addEventListener('dblclick',function(e){if(e.target.closest&&e.target.closest('button'))return;dx=dy=0;paint();save();});
+ addEventListener('resize',clampNow);
+ if(window.ResizeObserver)new ResizeObserver(clampNow).observe(el);
+ var onMq=function(){load();paint();clampNow();};
+ if(mq.addEventListener)mq.addEventListener('change',onMq);else if(mq.addListener)mq.addListener(onMq);
+ load();paint();clampNow();
+})();
+</script>
+<style id="radius-4px">
+/* ===== Every piece of UI chrome: 4px corners. The extra :not(#_r) terms only raise specificity so this wins over the earlier
+   per-widget radii (including the !important ones). Indicator dots/LEDs, the joystick rings and the cursor reticles stay round on purpose. ===== */
+*:not(#_r):not(#_r):not(#_r):is(
+ button,input,select,textarea,summary,
+ #vid,#vid *,#vid .vmin,
+ #hudGrip,#hudFlip,#fuel,#fuel i,
+ #mobileCluster,#mobileCluster *:not(#flightStick):not(.ring),
+ #topRight,#topRight *,
+ #zonePanel,#zonePanel *:not(.zp-led):not(.zp-dot):not(.zp-chev),
+ #fieldGuide,#fieldGuide *,
+ #flightStick .stk-btn,#keyPad .kp-key,
+ #dbg,#dbg *,.lil-gui,.lil-gui *,#load
+){border-radius:4px!important}
+</style>
 
 </body></html>
