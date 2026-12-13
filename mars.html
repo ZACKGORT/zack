@@ -2545,15 +2545,50 @@ function toggleFlight(){
 if(flightBtn)flightBtn.addEventListener('click',toggleFlight);
 var mobileMeteor=document.getElementById('mobileMeteor');
 /* Inertial spacewalk stick: input applies acceleration; releasing it leaves the astronaut drifting. */
+/* ---- MOBILE CHASE MODE: camera trails behind his velocity/heading; the stick drives the DESKTOP flight model (up = analog forward cruise, left/right = arc turn, down = reverse).
+   ?chase=0 restores the old screen-relative stick for A/B comparison. Off automatically in globe-wide / outer-orbit views, in travel, and while he is held. ---- */
+var FLICK={s:[],pend:0,cd:0};
+var CHASE={en:!/[?&]chase=0\b/.test(location.search),on:false,drag:false,idle:9,fov:45,H:new THREE.Vector3(),a:new THREE.Vector3(),b:new THREE.Vector3(),c:new THREE.Vector3(),d:new THREE.Vector3(),hv:false};
+flightInput.thr=1;flightInput.bthr=1;
+var FLIPB={t:0,dur:1.05,dir:-1,s:0,ax:new THREE.Vector3(),q:new THREE.Quaternion(),last:0,at:0};
+var FOC={lock:false,t:0,h:new THREE.Vector3(),u:new THREE.Vector3(),q:new THREE.Quaternion(),q2:new THREE.Quaternion()};
+function chaseGate(){return !!(CHASE.en&&MQ_MOBILE.matches&&astro&&A.mode==='fly'&&!A.held&&!landReq&&!outerOrbit&&!globeWide()&&!NAV.on&&!MD.on);}
+controls.addEventListener('start',function(){FOC.lock=false;CHASE.drag=true;CHASE.idle=0;});controls.addEventListener('end',function(){CHASE.drag=false;CHASE.idle=0;});
 var flightStick=document.getElementById('flightStick'),stickPointer=-1,stickDX=0,stickDY=0;
 var flightKeys=Object.create(null),flightKeyX=0,flightKeyY=0,padDX=0,padDY=0;
-function refreshFlightInput(){var kx=flightKeyX,ky=flightKeyY,x=stickDX+kx+(padDX||0),y=stickDY+ky+(padDY||0),len=Math.hypot(x,y);if(len>1){x/=len;y/=len;}flightInput.x=x;flightInput.y=y;flightInput.forward=(flightKeys.w||flightKeys.t)?1:0;flightInput.backward=(flightKeys.s||flightKeys.g)?1:0;flightInput.lower=(flightKeys.x||flightKeys.b)?1:0;flightInput.pitch=((flightKeys.z||flightKeys.v)?1:0)-((flightKeys.c||flightKeys.n)?1:0);flightInput.arc=((flightKeys.d||flightKeys.h)?1:0)-((flightKeys.a||flightKeys.f)?1:0);flightInput.active=len>.075||flightInput.forward!==0||flightInput.backward!==0||flightInput.lower!==0;flightInput.fine=!!flightKeyFine&&Math.abs(stickDX)+Math.abs(stickDY)+Math.abs(padDX||0)+Math.abs(padDY||0)<.01;}
-function setFlightStick(e){var r=flightStick.getBoundingClientRect(),dx=(e.clientX-(r.left+r.width/2))/(r.width*.43),dy=(r.top+r.height/2-e.clientY)/(r.height*.43);var len=Math.hypot(dx,dy);if(len>1){dx/=len;dy/=len;}stickDX=dx;stickDY=dy;flightStick.style.setProperty('--jdx',(dx*22)+'px');flightStick.style.setProperty('--jdy',(-dy*22)+'px');flightStick.style.setProperty('--jx',(1+Math.abs(dx)*.16).toFixed(3));flightStick.style.setProperty('--jy',(1+Math.abs(dy)*.16).toFixed(3));flightStick.classList.toggle('active',len>.06);refreshFlightInput();}
-function resetFlightStick(){stickPointer=-1;stickDX=stickDY=0;flightStick.classList.remove('active');flightStick.style.setProperty('--jdx','0px');flightStick.style.setProperty('--jdy','0px');flightStick.style.setProperty('--jx','1');flightStick.style.setProperty('--jy','1');refreshFlightInput();}
+function refreshFlightInput(){var kx=flightKeyX,ky=flightKeyY,x=stickDX+kx+(padDX||0),y=stickDY+ky+(padDY||0),len=Math.hypot(x,y);if(len>1){x/=len;y/=len;}flightInput.x=x;flightInput.y=y;flightInput.forward=(flightKeys.w||flightKeys.t)?1:0;flightInput.backward=(flightKeys.s||flightKeys.g)?1:0;flightInput.lower=(flightKeys.x||flightKeys.b)?1:0;flightInput.pitch=((flightKeys.z||flightKeys.v)?1:0)-((flightKeys.c||flightKeys.n)?1:0);flightInput.arc=((flightKeys.d||flightKeys.h)?1:0)-((flightKeys.a||flightKeys.f)?1:0);flightInput.active=len>.075||flightInput.forward!==0||flightInput.backward!==0||flightInput.lower!==0;flightInput.fine=!!flightKeyFine&&Math.abs(stickDX)+Math.abs(stickDY)+Math.abs(padDX||0)+Math.abs(padDY||0)<.01;
+ flightInput.thr=1;flightInput.bthr=1;
+ if(CHASE.on&&(stickDX||stickDY)){   /* chase mode: analog stick -> desktop controls (forward cruise / arc turn / reverse) */
+  var sl=Math.min(1,Math.hypot(stickDX,stickDY)),m=sl>.1?(sl-.1)/.9:0,ux=sl?stickDX/sl:0,uy=sl?stickDY/sl:0,fw=Math.max(0,uy)*m,bk=Math.max(0,-uy)*m,st=ux*m;
+  flightInput.x=0;flightInput.y=0;
+  flightInput.thr=Math.pow(fw,1.15);flightInput.forward=fw>.08?1:0;
+  flightInput.bthr=bk;flightInput.backward=bk>.3?1:0;
+  flightInput.arc=Math.abs(st)>.08?Math.sign(st)*Math.pow(Math.abs(st),1.25):0;   /* + = right, same sign as D / H */
+  flightInput.active=flightInput.forward!==0||flightInput.backward!==0||flightInput.lower!==0;flightInput.fine=false;
+ }}
+function setFlightStick(e){var r=flightStick.getBoundingClientRect(),dx=(e.clientX-(r.left+r.width/2))/(r.width*.43),dy=(r.top+r.height/2-e.clientY)/(r.height*.43);var len=Math.hypot(dx,dy);if(len>1){dx/=len;dy/=len;}
+ if(CHASE.on){var tn=performance.now(),S=FLICK.s;S.push([tn,dy]);while(S.length&&tn-S[0][0]>160)S.shift();   /* flick: a fast, large vertical swing of the stick */
+  if(tn>FLICK.cd&&S.length>1){var d0=dy-S[0][1];if(d0>.6&&dy>.65){FLICK.pend=1;FLICK.cd=tn+900;S.length=0;}else if(d0<-.6&&dy<-.65){FLICK.pend=-1;FLICK.cd=tn+900;S.length=0;}}}if(Math.abs(dy)>.3){FLIPB.last=dy;FLIPB.at=performance.now();}stickDX=dx;stickDY=dy;flightStick.style.setProperty('--jdx',(dx*22)+'px');flightStick.style.setProperty('--jdy',(-dy*22)+'px');flightStick.style.setProperty('--jx',(1+Math.abs(dx)*.16).toFixed(3));flightStick.style.setProperty('--jy',(1+Math.abs(dy)*.16).toFixed(3));flightStick.classList.toggle('active',len>.06);refreshFlightInput();}
+function resetFlightStick(){FLICK.s.length=0;stickPointer=-1;stickDX=stickDY=0;flightStick.classList.remove('active');flightStick.style.setProperty('--jdx','0px');flightStick.style.setProperty('--jdy','0px');flightStick.style.setProperty('--jx','1');flightStick.style.setProperty('--jy','1');refreshFlightInput();}
 flightStick.addEventListener('pointerdown',function(e){if(A.mode!=='fly'||A.held)return;e.preventDefault();e.stopPropagation();stickPointer=e.pointerId;flightStick.setPointerCapture(e.pointerId);setFlightStick(e);});
 flightStick.addEventListener('pointermove',function(e){if(e.pointerId!==stickPointer)return;e.preventDefault();e.stopPropagation();setFlightStick(e);});
 flightStick.addEventListener('pointerup',function(e){if(e.pointerId===stickPointer){e.preventDefault();e.stopPropagation();resetFlightStick();}});
 flightStick.addEventListener('pointercancel',resetFlightStick);
+(function(){
+ function mk(id,icon,label,aria,fn){var b=document.createElement('button');b.type='button';b.id=id;b.className='stk-btn';b.setAttribute('aria-label',aria);b.innerHTML='<b>'+icon+'</b>'+label;
+  ['pointerdown','pointermove','pointerup'].forEach(function(t){b.addEventListener(t,function(e){e.stopPropagation();if(t==='pointerdown'){e.preventDefault();fn();}});});
+  b.addEventListener('click',function(e){if(e.detail===0)fn();});flightStick.appendChild(b);}
+ function ready(){return !!(astro&&A.mode==='fly'&&!A.held&&!landReq);}
+ mk('stkFocus','⌖','Focus','Focus camera behind astronaut, facing up',function(){
+  if(!ready())return;FOC.lock=true;FOC.t=.9;CHASE.idle=9;W.set(0,0,0);});
+ mk('stkFlip','↻','Flip','Full flip',function(){
+  if(!ready()||FLIPB.t>0)return;
+  var dy=Math.abs(stickDY)>.25?stickDY:(performance.now()-FLIPB.at<450?FLIPB.last:0);
+  FLIPB.dir=dy>0?1:-1;FLIPB.t=FLIPB.dur;FLIPB.s=0;   /* stick up = front flip; down or idle = backflip */
+  FLIPB.ax.set(1,0,0).applyQuaternion(Q).normalize();W.set(0,0,0);
+  PALM.t=PALM.dur;try{AUDIO.thruster(.8);}catch(_e){}try{navigator.vibrate&&navigator.vibrate(18);}catch(_e){}});
+ flightStick.removeAttribute('aria-hidden');
+})();
 var flightStickOn=null;
 function syncFlightStick(){var on=!!(astro&&A.mode==='fly'&&!A.held&&!landReq);if(on!==flightStickOn){flightStickOn=on;flightStick.classList.toggle('visible',on);flightStick.style.opacity=on?'1':'0';flightStick.style.pointerEvents=on?'auto':'none';}if(!on&&stickPointer!==-1)resetFlightStick();}
 
@@ -2950,7 +2985,7 @@ function ironStep(dt){
   IM.f.copy(BODY_F).applyQuaternion(Q);IM.f.addScaledVector(IM.n,-IM.f.dot(IM.n)).normalize();
   /* Flips: the pose controller below re-uprights the displayed body (and eases out over seconds), which swallowed backflips / front-flips.
      While a pitch key is down, he is still spinning, or he is tipped over, it lets go almost instantly so the real rotation shows. */
-  IM.fl=flightInput.pitch?.5:Math.max(0,(IM.fl||0)-dt);
+  IM.fl=(flightInput.pitch||FLIPB.t>0)?.5:Math.max(0,(IM.fl||0)-dt);
   IM.u.set(0,1,0).applyQuaternion(Q);var flipping=IM.fl>0||W.length()>.9||Math.acos(THREE.MathUtils.clamp(IM.u.dot(IM.n),-1,1))>.75;
   if(sp>.01&&!flipping&&!landReq&&!MD.on&&!flightInput.pitch&&!flightInput.backward&&!(LP.tti<touchT+LEAD+.4)&&Pc.distanceTo(C)-D0>.8){
     var c=IM.f.dot(IM.v)/sp;
@@ -3038,7 +3073,7 @@ function coastStart(){
  var sp=COAST.t.length();
  if(sp<COAST.minStart){COAST.on=false;return;}   /* too slow to be worth an orbit: gravity just settles him */
  V.copy(COAST.t);COAST.v0=sp;COAST.h0=CRUISE.r;   /* released speed and altitude: held through the laps */
- var ref=MQ_MOBILE.matches?8:CRUISE.vmax,k=Math.min(1,sp/ref);
+ var ref=MQ_MOBILE.matches&&!CHASE.on?8:CRUISE.vmax,k=Math.min(1,sp/ref);
  COAST.lim=2*Math.PI*COAST.maxLaps*k*k;           /* swept-angle budget in radians: maxLaps full laps at full speed, k^2 of that when slower */
  COAST.a=sp*sp/(2*COAST.lim*Math.max(CRUISE.r,1)); /* constant deceleration that spends exactly that budget */
  COAST.th=0;COAST.on=true;
@@ -3128,15 +3163,15 @@ function flightGuard(dt){
   return;
  }
  /* Keep the gentle head-up equilibrium torque, but never steer the astronaut toward home. */
- if(!flightInput.pitch){
+ if(!flightInput.pitch&&!(FLIPB.t>0)){
   var up=guardA.set(0,1,0).applyQuaternion(Q),dot=THREE.MathUtils.clamp(up.dot(n),-1,1),ang=Math.acos(dot);
   var ax=guardH.crossVectors(up,n),sn=ax.length();
   if(sn<1e-3)ax.set(1,0,0).applyQuaternion(Q);else ax.divideScalar(sn);
-  var k=(mobileFlight?FEET_K:GUARD.upright)*(spinHold>0?(mobileFlight?.8:.35):1)*(flightInput.forward?(mobileFlight?.9:.55):1),mag=k*(ang>1.57?Math.max(Math.sin(ang),mobileFlight?.9:.3):Math.sin(ang));
+  var k=((mobileFlight&&!CHASE.on)?FEET_K:GUARD.upright)*(spinHold>0?((mobileFlight&&!CHASE.on)?.8:.35):1)*(flightInput.forward?((mobileFlight&&!CHASE.on)?.9:.55):1),mag=k*(ang>1.57?Math.max(Math.sin(ang),(mobileFlight&&!CHASE.on)?.9:.3):Math.sin(ang));
   W.addScaledVector(ax,mag*dt);
-  W.addScaledVector(ax,-W.dot(ax)*(mobileFlight?FEET_DAMP:GUARD.uprightDamp)*dt);
+  W.addScaledVector(ax,-W.dot(ax)*((mobileFlight&&!CHASE.on)?FEET_DAMP:GUARD.uprightDamp)*dt);
  }
- if(MQ_MOBILE.matches&&!flightInput.pitch){   /* mobile: turn about the local vertical until he faces away from the camera (+ any touch yaw) */
+ if(MQ_MOBILE.matches&&!CHASE.on&&!flightInput.pitch){   /* mobile: turn about the local vertical until he faces away from the camera (+ any touch yaw) */
   HD.f.copy(BODY_F).applyQuaternion(Q);HD.f.addScaledVector(n,-HD.f.dot(n));
   camera.getWorldDirection(HD.t);HD.t.addScaledVector(n,-HD.t.dot(n));
   if(HD.t.lengthSq()<.0625){HD.t.setFromMatrixColumn(camera.matrixWorld,1);HD.t.addScaledVector(n,-HD.t.dot(n));}   /* looking straight down: screen-up is "away" */
@@ -3153,17 +3188,37 @@ function flightGuard(dt){
   var vr=V.dot(n),fc=THREE.MathUtils.smoothstep(h,GUARD.ceilHard-9,GUARD.ceilHard-4);
   if(vr>0&&fc>0)V.addScaledVector(n,-vr*(fc>=1?1:Math.min(1,8*dt*fc)));
   var ox=Pc.x-ZONES.home.x,oz=Pc.z-ZONES.home.z,od=Math.hypot(ox,oz),fp=THREE.MathUtils.smoothstep(od,outerLimit-12,outerLimit-6);
-  if(fp>0&&od>1e-4){var vo=(V.x*ox+V.z*oz)/od;if(vo>0){var kk=vo*(fp>=1?1:Math.min(1,8*dt*fp));V.x-=ox/od*kk;V.z-=oz/od*kk;}}
-  if(MQ_MOBILE.matches&&V.length()>8)V.multiplyScalar(1-Math.min(.5,3*dt)*(1-8/V.length()));   /* ease down to a max cruise speed */
+  if(fp>0&&od>1e-4&&!(CHASE.on&&landscapeMode==='globe')){var vo=(V.x*ox+V.z*oz)/od;if(vo>0){var kk=vo*(fp>=1?1:Math.min(1,8*dt*fp));V.x-=ox/od*kk;V.z-=oz/od*kk;}}
+  if(MQ_MOBILE.matches&&!CHASE.on&&V.length()>8)V.multiplyScalar(1-Math.min(.5,3*dt)*(1-8/V.length()));   /* ease down to a max cruise speed */
  }
 }
 /* mobile: dragging a finger sideways on empty screen yaws him in the air (no grabbing) */
 (function(){var id=-1,lx=0;
- el.addEventListener('pointerdown',function(e){if(!MQ_MOBILE.matches||e.pointerType!=='touch'||id!==-1)return;if(!astro||A.mode!=='fly'||A.held||landReq||globeWide()||meteorAiming)return;id=e.pointerId;lx=e.clientX;},true);
+ el.addEventListener('pointerdown',function(e){if(!MQ_MOBILE.matches||CHASE.on||e.pointerType!=='touch'||id!==-1)return;if(!astro||A.mode!=='fly'||A.held||landReq||globeWide()||meteorAiming)return;id=e.pointerId;lx=e.clientX;},true);
  el.addEventListener('pointermove',function(e){if(e.pointerId!==id)return;var dx=e.clientX-lx;lx=e.clientX;HD.off-=dx*.012;HD.off=((HD.off+Math.PI)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)-Math.PI;HD.idle=0;});
  function end(e){if(e.pointerId===id)id=-1;}
  el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);
 })();
+function chaseCam(dt,dir){
+ var on=CHASE.on,fT=45,n=CHASE.a.copy(Pc).sub(C).normalize(),sp=0;
+ if(on){
+  var vt2=CHASE.b.copy(V).addScaledVector(n,-V.dot(n));sp=vt2.length();
+  var hd=CHASE.c;if(sp>1.2)hd.copy(vt2).divideScalar(sp);else{hd.copy(BODY_F).applyQuaternion(Q);hd.addScaledVector(n,-hd.dot(n));if(hd.lengthSq()<1e-4)hd.copy(CHASE.H);else hd.normalize();}
+  if(FOC.lock){if(!(FLIPB.t>0)){hd.copy(BODY_F).applyQuaternion(Q);hd.addScaledVector(n,-hd.dot(n));if(hd.lengthSq()<1e-4)hd.copy(CHASE.H);else hd.normalize();}else hd.copy(CHASE.H);}
+  if(!CHASE.hv||CHASE.H.lengthSq()<1e-4){CHASE.H.copy(hd);CHASE.hv=true;}
+  else{CHASE.H.lerp(hd,1-Math.exp(-dt*(sp>1.2?9:3)));CHASE.H.addScaledVector(n,-CHASE.H.dot(n));if(CHASE.H.lengthSq()<1e-4)CHASE.H.copy(hd);CHASE.H.normalize();}
+  if(CHASE.drag)CHASE.idle=0;else CHASE.idle+=dt;
+  var live=!!(flightInput.active||flightInput.arc),pull=CHASE.drag?0:((live||FOC.lock)?1:THREE.MathUtils.smoothstep(CHASE.idle,.9,2.2)),k=1-Math.exp(-dt*(live?(sp>1.2?7:3.5):(sp>1.2?3:1.4))),dh=CHASE.d.copy(dir).addScaledVector(n,-dir.dot(n));
+  if(dh.lengthSq()<1e-4)dh.copy(CHASE.H).negate();else dh.normalize();
+  var want=CHASE.b.copy(CHASE.H).negate(),ang=Math.atan2(n.dot(CHASE.c.crossVectors(dh,want)),dh.dot(want))*k*pull;
+  dir.applyAxisAngle(n,ang);
+  var e0=Math.asin(THREE.MathUtils.clamp(dir.dot(n),-1,1)),e1=e0+((.3+Math.min(.12,sp*.012))-e0)*k*pull*.7;   /* ~17-24 deg above the horizon, a touch higher when fast */
+  dh.copy(dir).addScaledVector(n,-dir.dot(n));if(dh.lengthSq()>1e-6){dh.normalize();dir.copy(dh).multiplyScalar(Math.cos(e1)).addScaledVector(n,Math.sin(e1));}
+  fT=45+Math.min(14,Math.max(0,sp-2)*1.4);   /* speed kick: the FOV opens up as he accelerates */
+ }else{CHASE.hv=false;if(A.mode!=='fly')FOC.lock=false;}
+ CHASE.fov+=(fT-CHASE.fov)*(1-Math.exp(-dt*3));
+ if(Math.abs(camera.fov-CHASE.fov)>.05){camera.fov=CHASE.fov;camera.updateProjectionMatrix();}
+}
 function physics(dt){
  A.hs=A.held?Math.min(1,A.hs+dt/0.35):0;
  var n=Math.ceil(dt*120),h=dt/n,contact=false;aP.set(0,0,0);aW.set(0,0,0);
@@ -4466,7 +4521,16 @@ if(!astro)return;
  if(MD.on&&A.mode!=='fly')mdSet(false);
  if(A.mode==='stand'){A.lw=0;A.blend=Math.max(0,A.blend-dt*3);Pc.copy(Y).applyQuaternion(Q).add(astro.position);}
  else if(A.mode==='fly'&&!SINGULARITY.busy){if(BURN.t>0&&!A.held){var _bn=tmp2.copy(Pc).sub(C).normalize();V.addScaledVector(_bn,BURN.a*dt);BURN.t-=dt;}
-  var _cr=!A.held&&!landReq&&!NAV.on&&!!(flightInput.forward||flightInput.backward||flightInput.arc||flightKeyFine||(MQ_MOBILE.matches&&outerOrbit&&flightInput.active&&!flightInput.lower));
+  CHASE.on=chaseGate();refreshFlightInput();
+  if(FLICK.pend){if(CHASE.on&&!A.held&&!landReq){flightRight.set(1,0,0).applyQuaternion(Q).normalize();W.addScaledVector(flightRight,FLICK.pend*3.4);W.clampLength(0,3.5);spinHold=1.7;try{AUDIO.thruster(.6);}catch(_e){}try{navigator.vibrate&&navigator.vibrate(18);}catch(_e){}}FLICK.pend=0;}
+  if(FLIPB.t>0){
+   if(A.held||landReq||NAV.on)FLIPB.t=0;
+   else{FLIPB.t=Math.max(0,FLIPB.t-dt);var fp_=1-FLIPB.t/FLIPB.dur,fs_=fp_*fp_*(3-2*fp_);
+    Q.premultiply(FLIPB.q.setFromAxisAngle(FLIPB.ax,(fs_-FLIPB.s)*Math.PI*2*FLIPB.dir)).normalize();FLIPB.s=fs_;W.set(0,0,0);spinHold=.5;}
+  }else if(FOC.t>0&&!A.held&&!landReq){   /* focus: stand him back up so his facing reads as screen-up */
+   FOC.t-=dt;FOC.u.set(0,1,0).applyQuaternion(Q);
+   FOC.q.setFromUnitVectors(FOC.u,FOC.h.copy(Pc).sub(C).normalize());FOC.q2.identity().slerp(FOC.q,Math.min(1,dt*6));Q.premultiply(FOC.q2).normalize();W.set(0,0,0);}
+  var _cr=!A.held&&!landReq&&!NAV.on&&!!(flightInput.forward||flightInput.backward||flightInput.arc||flightKeyFine||(MQ_MOBILE.matches&&!CHASE.on&&outerOrbit&&flightInput.active&&!flightInput.lower));
   if(_cr&&!CRUISE.on)CRUISE.r=THREE.MathUtils.clamp(Pc.distanceTo(C),D0+.8,D0+GUARD.ceilHard-3);   /* hold the altitude he had when thrust began */
   CRUISE.on=coastGate(_cr)||_cr;
   if(CRUISE.on&&flightInput.lower)CRUISE.r=Math.max(D0+.8,CRUISE.r-4.2*dt);   /* X / B still bleeds altitude while cruising */
@@ -4477,10 +4541,10 @@ if(!astro)return;
    if(flightInput.forward){
     if(!directFlightHeadingActive){directFlightHeading.copy(flightFwdV).normalize();directFlightHeadingActive=true;}
     cruiseHeading();   /* body-relative heading, tangent-projected; camera orbit is deliberately excluded */
-    flightDrive.copy(directFlightHeading);V.addScaledVector(flightDrive,dt*5.4);   /* W/T: along the surface, heading captured at key-down */
+    flightDrive.copy(directFlightHeading);V.addScaledVector(flightDrive,dt*5.4*flightInput.thr);   /* W/T: along the surface, heading captured at key-down */
     spinHold=Math.max(spinHold,.12);
    }
-    var mobJ=MQ_MOBILE.matches,lift=mobJ?Math.hypot(flightInput.x,flightInput.y):Math.max(0,flightInput.y),side=mobJ?0:Math.abs(flightInput.x);V.addScaledVector(flightDrive,dt*(flightInput.fine?.4:1)*(2.0+lift*5.8+side*2.2));   /* fine diagonals = 40% thrust */
+    var mobJ=MQ_MOBILE.matches,lift=mobJ?Math.hypot(flightInput.x,flightInput.y):Math.max(0,flightInput.y),side=mobJ?0:Math.abs(flightInput.x);V.addScaledVector(flightDrive,dt*(flightInput.fine?.4:1)*(2.0+lift*5.8+side*2.2)*(CHASE.on&&flightInput.forward?flightInput.thr:1));   /* fine diagonals = 40% thrust */
    /* diagonals (A+W, D+W, F+T, H+T): the nozzles also torque him. Up+left rolls him counter-clockwise on screen, up+right clockwise. */
    var diag=Math.min(Math.abs(flightInput.x),Math.max(0,flightInput.y));
    if(!landReq&&!mobJ&&!flightInput.fine&&diag>.05){W.addScaledVector(flightFwdV,(flightInput.x<0?-1:1)*Math.min(1,diag*1.45)*4.2*dt);spinHold=.3;}   /* bank into the turn, about his own forward axis */
@@ -4489,7 +4553,7 @@ if(!astro)return;
   if(flightInput.backward&&!A.held&&!landReq){
    if(!directFlightHeadingActive){bodyAxes(Q);directFlightHeading.copy(flightFwdV).normalize();directFlightHeadingActive=true;}
    cruiseHeading();
-   V.addScaledVector(directFlightHeading,-dt*5.4);
+   V.addScaledVector(directFlightHeading,-dt*5.4*flightInput.bthr);
   }
   if(!flightInput.forward&&!flightInput.backward)directFlightHeadingActive=false;
   if(flightInput.lower&&!A.held&&!landReq){arcU.copy(Pc).sub(C).normalize();V.addScaledVector(arcU,-dt*4.2);}
@@ -4578,13 +4642,14 @@ if(!astro)return;
  var mobTilt=MQ_MOBILE.matches?1:0;
  var estD=lowPos.lengthSq()>1?lowPos.distanceTo(controls.target):zTan;dd=dd+(estD-dd)*lowBlend;   // low cam: distance follows the zoom
  var dir=nl.copy(camera.position).sub(controls.target).normalize();
+ chaseCam(dt,dir);
  if(GR.home>0){GR.home-=dt;dir.lerp(GR.a.set(0,MQ_MOBILE.matches?.7:.36,1).normalize(),Math.min(1,dt*5)).normalize();}
  /* Mid / High: keep the camera higher above the horizon (elevation floor ~48 deg at Mid, ~68 deg at High); dragging can still go higher. */
  var minEl=((zoomV<.34?.34:.34+(.9-.34)*Math.min(1,(zoomV-.34)/.33))+(mobTilt?MOB_EL:0))*(1-lowBlend);
  if(minEl>.01){elR.copy(Pc).sub(C).normalize();var eS=Math.max(-1,Math.min(1,dir.dot(elR)));
   if(Math.asin(eS)<minEl){elT.copy(dir).addScaledVector(elR,-eS);if(elT.lengthSq()<1e-6)elT.crossVectors(elR,Y);if(elT.lengthSq()<1e-6)elT.set(1,0,0);elT.normalize();
    elT.multiplyScalar(Math.cos(minEl)).addScaledVector(elR,Math.sin(minEl));dir.lerp(elT,.12).normalize();}}
- controls.target.lerp(follow,0.14);camDist+=(dd-camDist)*0.06;
+ var _cl=CHASE.on&&(flightInput.active||flightInput.arc);controls.target.lerp(follow,_cl?.38:.14);camDist+=((CHASE.on?dd*(FOC.lock?.44:.52):dd)-camDist)*(_cl?.12:.06);
  camera.position.copy(controls.target).addScaledVector(dir,camDist);
  // hard clamp: never let the camera go inside the moon
  var camR=camera.position.distanceTo(C),minCamR=MR+1.8+(0.5-1.8)*lowBlend;
@@ -4608,7 +4673,7 @@ if(!astro)return;
   var lowR=MR+zH+lowH*0.05*(1-zoomV);
   lowPos.copy(C).addScaledVector(rv,lowR).addScaledVector(vg,zTan);
   if(landscapeMode!=='globe')lowPos.sub(C).setLength(lowR).add(C);
-  camera.position.lerp(lowPos,lowBlend*0.16);}
+  camera.position.lerp(lowPos,lowBlend*(CHASE.on&&(flightInput.active||flightInput.arc)?.34:.16));}
  // Globe view: the rig above is the Ground / Mid / High camera. Orbit cross-fades to the whole-globe trackball and back.
  if(landscapeMode==='globe'){
   controls.enabled=false;
@@ -5442,4 +5507,17 @@ html[data-theme="neon"] #topRight .tr-grip{color:#a6ecf7}
  load();paint();clampNow();
 })();
 </script>
+<style id="stick-buttons">
+.stk-btn{display:none}
+@media (max-width:767px),(max-height:520px){
+#mobileCluster .hud-face{height:46px!important}
+#flightStick .stk-btn{display:flex;position:absolute;top:50%;margin-top:-26px;width:52px;height:52px;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0;border-radius:50%;border:1px solid rgba(178,224,255,.55);background:rgba(5,10,20,.8);color:#e8f4ff;font:600 8px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;text-transform:uppercase;touch-action:none;-webkit-tap-highlight-color:transparent}
+#flightStick .stk-btn b{font:400 19px/1 ui-monospace,Menlo,Consolas,monospace}
+#flightStick .stk-btn:active{background:rgba(60,110,150,.75);transform:scale(.94)}
+#stkFocus{right:calc(100% + 10px)}
+#stkFlip{left:calc(100% + 10px)}
+}
+@media (max-height:520px) and (orientation:landscape){#flightStick{left:calc(80px + env(safe-area-inset-left,0px))!important}}
+html[data-theme="noir"] #flightStick .stk-btn{border-color:#ffffff77;background:#000c;color:#fff}
+</style>
 </body></html>
