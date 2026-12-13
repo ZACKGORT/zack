@@ -2948,7 +2948,11 @@ function ironStep(dt){
   if(sp>1&&dt>0){IM.u.copy(IM.v).divideScalar(sp);if(IM.h.lengthSq()>.5)rate=Math.atan2(IM.n.dot(IM.x.crossVectors(IM.h,IM.u)),IM.h.dot(IM.u))/dt;IM.h.copy(IM.u);}else IM.h.set(0,0,0);
   IM.turn+=(THREE.MathUtils.clamp(rate,-2,2)-IM.turn)*Math.min(1,4*dt);
   IM.f.copy(BODY_F).applyQuaternion(Q);IM.f.addScaledVector(IM.n,-IM.f.dot(IM.n)).normalize();
-  if(sp>.01&&!landReq&&!MD.on&&!flightInput.pitch&&!flightInput.backward&&!(LP.tti<touchT+LEAD+.4)&&Pc.distanceTo(C)-D0>.8){
+  /* Flips: the pose controller below re-uprights the displayed body (and eases out over seconds), which swallowed backflips / front-flips.
+     While a pitch key is down, he is still spinning, or he is tipped over, it lets go almost instantly so the real rotation shows. */
+  IM.fl=flightInput.pitch?.5:Math.max(0,(IM.fl||0)-dt);
+  IM.u.set(0,1,0).applyQuaternion(Q);var flipping=IM.fl>0||W.length()>.9||Math.acos(THREE.MathUtils.clamp(IM.u.dot(IM.n),-1,1))>.75;
+  if(sp>.01&&!flipping&&!landReq&&!MD.on&&!flightInput.pitch&&!flightInput.backward&&!(LP.tti<touchT+LEAD+.4)&&Pc.distanceTo(C)-D0>.8){
     var c=IM.f.dot(IM.v)/sp;
     if(c>-.35){
       face=THREE.MathUtils.smoothstep(sp,.6,3.5);                      /* turns to face the way he is drifting */
@@ -2957,8 +2961,8 @@ function ironStep(dt){
     }
   }
   /* Ease into the complete Iron Man silhouette over several seconds rather than snapping into a flight pose. Let the return be a little quicker, while facing alignment and yaw follow the same deliberate transition. */
-  IM.s+=(want-IM.s)*Math.min(1,dt*(want>IM.s?IRON.poseIn:IRON.poseOut));
-  IM.face+=(face-IM.face)*Math.min(1,dt*IRON.faceEase);
+  IM.s+=(want-IM.s)*Math.min(1,dt*(want>IM.s?IRON.poseIn:(flipping?9:IRON.poseOut)));
+  IM.face+=(face-IM.face)*Math.min(1,dt*(flipping?9:IRON.faceEase));
   IM.yaw+=Math.atan2(Math.sin(yawT-IM.yaw),Math.cos(yawT-IM.yaw))*Math.min(1,dt*IRON.yawEase);
   IM.on=IM.s>.002||IM.face>.002;
   if(!IM.on)return;
@@ -3014,7 +3018,10 @@ var CRUISE={on:false,r:0,vmax:11,n:new THREE.Vector3(),t:new THREE.Vector3()};
    two full laps at full cruise speed, quadratically fewer when slower (laps = 2 * (v / vref)^2). Speed is clamped to the envelope of what
    is left of that budget, so extra input can never stretch it. Thrust again resumes cruise (and re-arms the coast on release);
    Land, grabbing him, travel and the orbital ragdoll cancel it. At the end gravity takes over with almost no sideways speed and he settles. ---- */
-var COAST={on:false,thr:false,th:0,lim:0,a:0,maxLaps:2,vEnd:.7,minStart:1.5,   /* maxLaps: laps at full cruise speed; vEnd: speed at which gravity takes over; minStart: slowest release that still coasts */
+/* ---- ORBITAL CLIMB (globe, zero-G): holding forward thrust lets his altitude rise slowly, never past hMax (well inside the flight ceiling, so he stays
+   in the planet's pull); the climb tapers off as it nears the cap and only runs while he is actually moving. ---- */
+var ORB={hMax:10,climb:.55};
+var COAST={on:false,thr:false,th:0,lim:0,a:0,v0:0,h0:0,hold:.6,hLand:2.5,maxLaps:3,vEnd:.7,minStart:1.5,   /* maxLaps: laps at full cruise speed; vEnd: speed at which gravity takes over; minStart: slowest release that still coasts */
  n:new THREE.Vector3(),m:new THREE.Vector3(),t:new THREE.Vector3()};
 function coastGate(thr){   /* called every flying frame with "is thrust held"; returns true while the coast owns the motion */
  var ok=landscapeMode==='globe'&&A.mode==='fly'&&!A.held&&!landReq&&!NAV.on&&!MD.on&&!SINGULARITY.busy&&!SINGULARITY.active;
@@ -3030,7 +3037,7 @@ function coastStart(){
  COAST.t.copy(V).addScaledVector(n,-V.dot(n));   /* tangential part only: it is an orbit, not a climb */
  var sp=COAST.t.length();
  if(sp<COAST.minStart){COAST.on=false;return;}   /* too slow to be worth an orbit: gravity just settles him */
- V.copy(COAST.t);
+ V.copy(COAST.t);COAST.v0=sp;COAST.h0=CRUISE.r;   /* released speed and altitude: held through the laps */
  var ref=MQ_MOBILE.matches?8:CRUISE.vmax,k=Math.min(1,sp/ref);
  COAST.lim=2*Math.PI*COAST.maxLaps*k*k;           /* swept-angle budget in radians: maxLaps full laps at full speed, k^2 of that when slower */
  COAST.a=sp*sp/(2*COAST.lim*Math.max(CRUISE.r,1)); /* constant deceleration that spends exactly that budget */
@@ -3042,9 +3049,12 @@ function coastTrack(){   /* after physics(): count the angle swept, hold speed u
  if(d<1e-6)return;
  n.divideScalar(d);
  COAST.th+=Math.acos(THREE.MathUtils.clamp(n.dot(COAST.n),-1,1));COAST.n.copy(n);
- var left=COAST.lim-COAST.th,vEnv=left>0?Math.sqrt(2*COAST.a*Math.max(CRUISE.r,1)*left):0;
- if(vEnv<COAST.vEnd){COAST.on=false;LP.skip=0;return;}   /* CRUISE drops next frame: gravity resumes at ~0 tangential speed */
- if(V.lengthSq()>vEnv*vEnv)V.setLength(vEnv);
+ var fr=COAST.th/COAST.lim;
+ if(fr>=1){COAST.on=false;LP.skip=0;return;}   /* CRUISE drops next frame: gravity takes over at low speed and low altitude and lands him */
+ /* Laps: full released speed and the same heading (no drag). Last stretch: gravity wins slowly, the orbit decays (altitude spirals in, speed eases off). */
+ var dk=THREE.MathUtils.smoothstep(fr,COAST.hold,1),vT=COAST.v0+(Math.min(COAST.vEnd,COAST.v0)-COAST.v0)*dk;
+ if(V.lengthSq()>vT*vT)V.setLength(vT);
+ var rLow=Math.min(COAST.h0,D0+COAST.hLand);CRUISE.r=COAST.h0+(rLow-COAST.h0)*dk;
 }
 function cruiseTangent(v,fallback){
  CRUISE.n.copy(Pc).sub(C).normalize();
@@ -3959,7 +3969,7 @@ function navArrival(n,fallback,out){
 function navStart(){
  if(!navGetTarget())return;
  try{AUDIO.unlock();}catch(_e){}
- if(MQ_MOBILE.matches&&zoomT<.99){try{window.__setZoom(1);}catch(_e){zoomT=1;}}   /* mobile: travel to a target in the orbital view */
+ NAV.gz=true;NAV.zo=false;try{window.__setZoom(0);}catch(_e){zoomT=0;}   /* travelling to a target: the low Ground camera, for drama; it eases back out to Mid on arrival */
  ORIENT.on=false;
  if(MD.on)mdSet(false);
  clearGroundRightPress();hopRelease();
@@ -4029,6 +4039,7 @@ function navStep(dt){
  NAV.boost=THREE.MathUtils.smoothstep(u,0,.05)*(1-THREE.MathUtils.smoothstep(u,.74,.93));
  if(NAV.boost>.25)PALM.t=PALM.dur-.3;   /* holds the palm jets at full burn and the arms in boost posture */
  W.set(0,0,0);sa.multiplyScalar(.9);sw.multiplyScalar(.9);A.wd=0;
+ if(u>.86&&NAV.gz&&!NAV.zo){NAV.zo=true;if(zoomT<.2){try{window.__setZoom(.34);}catch(_e){zoomT=.34;}}}   /* arriving: pull back out to Mid */
  var tti=(1-u)*NAV.dur,k=THREE.MathUtils.clamp(1-(tti-touchT)/LEAD,0,1);
  A.lw=Math.min(k*k*(3-2*k),A.lw+dt*PREP_RATE);A.ct=THREE.MathUtils.clamp(touchT-tti,0,touchT);
  if(u>=1){
@@ -4459,6 +4470,7 @@ if(!astro)return;
   if(_cr&&!CRUISE.on)CRUISE.r=THREE.MathUtils.clamp(Pc.distanceTo(C),D0+.8,D0+GUARD.ceilHard-3);   /* hold the altitude he had when thrust began */
   CRUISE.on=coastGate(_cr)||_cr;
   if(CRUISE.on&&flightInput.lower)CRUISE.r=Math.max(D0+.8,CRUISE.r-4.2*dt);   /* X / B still bleeds altitude while cruising */
+  if(CRUISE.on&&_cr&&!COAST.on&&landscapeMode==='globe'&&!flightInput.lower&&!flightInput.backward)CRUISE.r=Math.min(D0+ORB.hMax,CRUISE.r+ORB.climb*dt*Math.min(1,V.length()/3)*(1-THREE.MathUtils.smoothstep(CRUISE.r-D0,ORB.hMax-2,ORB.hMax)));   /* forward thrust: altitude rises gradually, capped inside the planet's pull */
   if(!A.held&&flightInput.active){bodyDrive(Q);
    if(CRUISE.on&&!flightInput.forward){if(!cruiseTangent(flightDrive,null))flightDrive.set(0,0,0);}   /* stick: ground-plane only */
    // Feet provide the strongest lift, palms provide secondary authority.
@@ -4553,6 +4565,7 @@ if(!astro)return;
  nl.copy(Pc).sub(C).normalize();
  var follow=tmp2.copy(Pc).addScaledVector(nl,0.55);
  var offL=Math.max(0,Pc.y-homeT.y),dd=9;
+ if(NAV.gz&&!NAV.on){NAV.gz=false;if(zoomT<.2){try{window.__setZoom(.34);}catch(_e){zoomT=.34;}}}
  zoomV+=(zoomT-zoomV)*Math.min(1,dt*3.2);
  /* Camera style follows zoom: Ground = low cam, Orbit = top cam, Mid / High = neither (free orbit camera). */
  lowBlend=1-THREE.MathUtils.smoothstep(zoomV,0,0.34);
@@ -4867,8 +4880,8 @@ var RECORD=(function(){
  window.__setLandscapeMode=setLandscapeMode;
  /* scroll / trackpad: continuous zoom, ground -> satellite (scroll down = out) */
  el.addEventListener('wheel',function(e){e.preventDefault();var d=e.deltaMode===1?e.deltaY*16:e.deltaY;if(globeWide()){if(d<0&&GV.distT<=GV.MIN+.5)setZoom(.67);else GV.zoomBy(Math.exp(Math.max(-120,Math.min(120,d))*0.0016));return;}setZoom(zoomT+Math.max(-120,Math.min(120,d))*0.0011);},{passive:false});
- /* button (mobile-friendly): step through the presets, wrapping from satellite back to ground */
- (function(){var b=document.getElementById('mobileZoom');if(b)b.addEventListener('click',function(){var n=0;for(var i=0;i<ZPRE.length;i++){if(ZPRE[i]>zoomT+0.03){n=i;break;}if(i===ZPRE.length-1)n=0;}setZoom(ZPRE[n]);});})();
+ /* button (mobile-friendly): step through Mid / High / Orbit (Ground is reserved for target travel) */
+ (function(){var b=document.getElementById('mobileZoom');if(b)b.addEventListener('click',function(){var n=1;for(var i=1;i<ZPRE.length;i++){if(ZPRE[i]>zoomT+0.03){n=i;break;}if(i===ZPRE.length-1)n=1;}setZoom(ZPRE[n]);});})();
  /* top view: drag (mouse or touch) tilts the camera around him; it stays where you leave it, resets when you switch cameras */
  (function(){var id=-1,lx=0,ly=0;
   el.addEventListener('pointerdown',function(e){if(landscapeMode==='globe'||!outerOrbit||e.button===2||A.held||id!==-1)return;id=e.pointerId;lx=e.clientX;ly=e.clientY;});
