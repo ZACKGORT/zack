@@ -505,15 +505,18 @@ composer.addPass(new THREE.RenderPass(scene,camera));
 var bloom=new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),0.55,0.6,0.8);
 composer.addPass(bloom);
 var fx=new THREE.ShaderPass({
-uniforms:{tDiffuse:{value:null},time:{value:0},uMono:{value:0},uContrast:{value:0},uBlack:{value:0},uVig:{value:new THREE.Vector2(.95,.25)},uVigPow:{value:1}},
+uniforms:{tDiffuse:{value:null},time:{value:0},uMono:{value:0},uContrast:{value:0},uBlack:{value:0},uVig:{value:new THREE.Vector2(.95,.25)},uVigPow:{value:1},uKeep:{value:0},uHue:{value:0}},
 vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-fragmentShader:'uniform sampler2D tDiffuse;uniform float time;uniform float uMono,uContrast,uBlack,uVigPow;uniform vec2 uVig;varying vec2 vUv;'+
+fragmentShader:'uniform sampler2D tDiffuse;uniform float time;uniform float uMono,uContrast,uBlack,uVigPow,uKeep,uHue;uniform vec2 uVig;varying vec2 vUv;'+
 'float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}'+
 'void main(){vec2 d=vUv-.5;float r2=dot(d,d);vec2 o=d*r2*0.045;'+
 'vec3 c=vec3(texture2D(tDiffuse,vUv+o).r,texture2D(tDiffuse,vUv).g,texture2D(tDiffuse,vUv-o).b);'+
 'float mxc=max(c.r,max(c.g,c.b)),sat0=(mxc-min(c.r,min(c.g,c.b)))/max(mxc,1e-4),gr0=c.g/max(c.r,1e-4);'+
 'float gm=smoothstep(.5,.7,sat0)*smoothstep(.3,.42,gr0)*(1.-smoothstep(.8,.95,gr0))*step(c.b,c.g)*smoothstep(.12,.35,mxc);'+
-'c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),uMono*(1.-gm));'+
+'vec3 dc=pow(max(c,0.),vec3(1./2.2));float hx=max(dc.r,max(dc.g,dc.b)),hc=hx-min(dc.r,min(dc.g,dc.b));'+
+'float hu=hc<1e-4?0.:(hx==dc.r?(dc.g-dc.b)/hc:(hx==dc.g?2.+(dc.b-dc.r)/hc:4.+(dc.r-dc.g)/hc))/6.;'+
+'float keep=uKeep*smoothstep(.12,.3,hc/max(hx,1e-4))*(1.-smoothstep(.11,.17,abs(fract(hu-uHue+.5)-.5)));'+
+'c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),uMono*(1.-max(gm,keep)));'+
 'c*=pow(smoothstep(uVig.x,uVig.y,length(d)*1.25),uVigPow);'+
 'c=pow(c,vec3(1./2.2));'+
 'c=max(c-uBlack,0.)/(1.-uBlack);c=mix(c,c*c*(3.-2.*c),uContrast);'+
@@ -1183,6 +1186,20 @@ var ZONES=(function(){
  if(qb)setTimeout(function(){if(byId[qb])branchTo(byId[qb]);},400);
 
  var exitT=0,cur=HOME,shown=HOME,fade=1,t=0,goal=new THREE.Vector3(),col=new THREE.Color(),started=false,ambient=null;
+ /* NOIR SPOT COLOUR: the target he is on (its root, every nested branch and string) keeps its hue; all other zones are neutral. */
+ function greyMix(m,w){if(!m||!m.color)return;var u=m.userData;
+  [['color','c0'],['emissive','e0']].forEach(function(k){var c=m[k[0]];if(!c)return;var o=u[k[1]]||(u[k[1]]=c.clone()),l=o.r*.2126+o.g*.7152+o.b*.0722;c.setRGB(l+(o.r-l)*w,l+(o.g-l)*w,l+(o.b-l)*w);});}
+ var keepHSL={};
+ function noirColor(dt){
+  var noir=document.documentElement.getAttribute('data-theme')==='noir',on=noir&&cur!==HOME,k=Math.min(1,dt*2.5),fam=cur.root||cur;
+  if(on){col.setHex(fam.flag).getHSL(keepHSL);fx.uniforms.uHue.value=keepHSL.h;}
+  fx.uniforms.uKeep.value+=((on?1:0)-fx.uniforms.uKeep.value)*k;
+  ALL.concat(TEXTS.filter(function(z){return z.dying;})).forEach(function(z){
+   var want=!noir||(on&&(z.root||z)===fam)?1:0;z.cw=z.cw==null?want:(noir?z.cw+(want-z.cw)*k:1);
+   if(z.group)z.group.traverse(function(o){if(o.material)[].concat(o.material).forEach(function(m){greyMix(m,z.cw);});});
+   if(z.str){greyMix(z.str.mat,z.cw);greyMix(z.str.bm,z.cw);}
+  });
+ }
  function emit(z){window.dispatchEvent(new CustomEvent('zonechange',{detail:{id:z.id,zone:z}}));}
  function standingOnHome(){if(!astro)return false;if(landscapeMode==='globe'){var pn=_globeV.copy(Pc).sub(GLOBE.center).normalize();flatToGlobeNormal(HOME.x,HOME.z,_globeN);return Math.acos(THREE.MathUtils.clamp(pn.dot(_globeN),-1,1))*GLOBE.radius<HOME.R+.5;}return Math.hypot(Pc.x-HOME.x,Pc.z-HOME.z)<HOME.R+.5;}
  function enter(z){cur=z;emit(z);
@@ -1214,7 +1231,7 @@ var ZONES=(function(){
    return Math.hypot(x-HOME.x,z-HOME.z)<HOME.R?HOME:null;
   },
   step:function(dt){
-   t+=dt;
+   t+=dt;noirColor(dt);
    cloths.forEach(function(c){var a=c.geo.attributes.position,col=c.geo.attributes.color;for(var i=0;i<a.count;i++){var x=c.base[i*3],ph=x*4.2-t*3.4+c.ph;a.setZ(i,Math.sin(ph)*.13*x);if(col){var s=Math.cos(ph)*.546*x+Math.sin(ph)*.13,sd=.55+.45*Math.min(1,Math.abs((s*.35+.9)/Math.sqrt(1+s*s)));col.setXYZ(i,sd,sd,sd);}}a.needsUpdate=true;if(c.geo.attributes.color)c.geo.attributes.color.needsUpdate=true;});
    /* glide each target to its layout slot (shortest turn for rotation) */
    var ease=1-Math.exp(-dt*2.2),gone=null;
