@@ -184,6 +184,7 @@ html[data-theme="neon"] #keyPad{--kp-edge:rgba(108,232,255,.48);--kp-fg:#e8fbff;
  <div class="fg-kicker" id="fgKicker"></div>
  <h2 id="fgTitle"></h2>
  <p class="fg-body" id="fgBody"></p>
+ <div class="fg-embed" id="fgEmbed" hidden></div>
  <div class="fg-items" id="fgItems"></div>
  <div class="fg-foot"><span id="fgSource"></span><span id="fgPath"></span></div>
 </section>
@@ -899,10 +900,11 @@ var ZONES=(function(){
  /* SOUTH POLE: the bookend flag target. Fixed, never part of a layout. Flat (0, PI*R) is the south pole on the globe
     and the far end of the surface map. */
  var SOUTH={id:'south',label:'SOUTH POLE',index:TARGETS.length+1,x:0,z:Math.PI*ZMAP.r,_yaw:0,R:R,flag:0x8ff0ff,spots:[0x8ff0ff,0x3a7bff,0xffffff],spotI:1.2,projI:2,bg:0x02080e,amb:0x0a1420,
-  content:{kicker:'end',title:'South Pole',body:'The far bookend of the lunar environment.',items:[]}};
+  content:{kicker:'end · zack.cx',title:'I think. I write. I make by design.',body:'',iframe:'https://zack.cx/ux',items:[]},depth:0,parent:HOME,root:null,kids:[],expanded:false,sc:1,isText:true,num:'S',grow:1,letters:[],emptyTime:0,dying:false};
+ SOUTH.root=SOUTH;
  var ALL=[HOME].concat(TARGETS,[SOUTH]),byId={};ALL.forEach(function(z){byId[z.id]=z;});
  /* every text zone (roots + branches) lives in TEXTS; TARGETS stays the roots only, and is what the layouts arrange */
- var TEXTS=TARGETS.slice();
+ var TEXTS=TARGETS.slice();TEXTS.push(SOUTH);
  TARGETS.forEach(function(z,i){z.depth=0;z.parent=HOME;z.root=z;z.kids=[];z.expanded=false;z.sc=1;z.isText=true;z.num=String(i+1);z.grow=1;});
 
  /* Home flag cloth: local seamless weave (no CDN), tiled square on the 1.6 x 1 plane. */
@@ -939,6 +941,10 @@ var ZONES=(function(){
    frame.add(pivot);letters.push(pivot);cursor+=g.width+spacing;
   });
   root.userData.neonWord=true;root.userData.letters=letters;
+  /* Reserve the real typographic footprint for spatial layout. The pad radius alone
+     is not enough: long words can collide even when their circular pads are clear. */
+  root.userData.layoutHalfWidth=total*.5;
+  root.userData.layoutHalfHeight=1.45;
   return root;
  }
  /* Flat landing decals: outer ring, inner ring, centre dot. Each has its own height offset and draw order (no coplanar flicker).
@@ -990,6 +996,11 @@ var ZONES=(function(){
   var g=new THREE.Group();g.name='South pole flag zone';scene.add(g);SOUTH.group=g;
   SOUTH.mats=decals(g,SOUTH.flag,1,SOUTH.R);
   applyZoneSurfaceTransform(SOUTH);
+  /* South-pole typographic UV projector: the phrase is projected optically onto the ground, not placed as a decal. */
+  var cv=document.createElement('canvas');cv.width=1024;cv.height=512;var cx=cv.getContext('2d');cx.clearRect(0,0,1024,512);cx.textAlign='center';cx.textBaseline='middle';cx.fillStyle='#ffffff';cx.shadowColor='#d9f8ff';cx.shadowBlur=22;cx.font='600 76px Arial, sans-serif';cx.fillText('i think.',512,132);cx.fillText('i write.',512,256);cx.fillText('i make by design.',512,380);
+  var phraseMap=new THREE.CanvasTexture(cv);phraseMap.encoding=THREE.sRGBEncoding;phraseMap.minFilter=phraseMap.magFilter=THREE.LinearFilter;
+  var phraseLight=new THREE.SpotLight(0xffffff,5,90,Math.PI/5,.72,1.5);phraseLight.position.set(SOUTH.x,24,SOUTH.z);phraseLight.target.position.set(SOUTH.x,0,SOUTH.z);phraseLight.map=phraseMap;phraseLight.castShadow=true;phraseLight.shadow.mapSize.set(1024,1024);phraseLight.shadow.bias=-.0006;phraseLight.shadow.normalBias=.025;phraseLight.visible=landscapeMode==='surface';scene.add(phraseLight,phraseLight.target);
+  window.__southPolePhraseLight=phraseLight;
  })();
 
  /* ---- TEXT TARGETS: one word + pad each; the group is moved by the layout ---- */
@@ -1000,6 +1011,7 @@ var ZONES=(function(){
    var w=makePhysicalWord(z.label,z.flag,i);g.add(w);z.wordGroup=w;w.userData.standingScale=.46;
    z.letters=w.userData.letters;g.userData.letters=z.letters;neonLabels.push(g);z.letters.forEach(function(l){l.userData.zone=z;l.userData.sc=1;});
    if(landscapeMode==='globe')applyZoneGlobeTransform(z,z._yaw||0);
+   if(typeof layoutTree==='function')layoutTree();
   };
   if(labelFontReady)build();else pendingLabelBuild.push(build);
  });
@@ -1030,7 +1042,7 @@ var ZONES=(function(){
   }
  };
  var layout='circular';
- var anchor=null;   /* the root target the whole arrangement is centred on (null = HOME's canonical layout) */
+ var anchor=null,anchorNode=null;   /* root used to arrange the field, plus the exact occupied node that must remain fixed */
  /* ================= BRANCHING TARGETS =================
     Landing on a target zone propagates a glowing string out of its pad and grows KIDS smaller zones at the far end of it.
     The children are arranged by the SAME preset as the roots (random / linear / circular), centred on the zone they hang from,
@@ -1049,6 +1061,33 @@ var ZONES=(function(){
 
  /* ---- child slots: where the KIDS of `node` go, in the active layout, centred on the node ---- */
  function slotsFor(node){
+  /* Surface View is a plane, so branch sequencing must be solved in its native
+     X/Z coordinates. Do not project child slots onto the globe and then flatten
+     them: that projection compresses/warps the fan near the map centre. */
+  if(landscapeMode!=='globe'){
+   var pp=node.pt||node, gp=node.parent||HOME, qp=gp.pt||gp,
+    dx=pp.x-qp.x,dz=pp.z-qp.z,len=Math.hypot(dx,dz);
+   if(len<1e-5){dx=0;dz=1;len=1;}
+   dx/=len;dz/=len;
+   var sideX=-dz,sideZ=dx;
+   if(node.side==null)node.side=(node.parent&&node.parent.side!=null)?node.parent.side:(sideX>=0?1:-1);
+   sideX*=node.side;sideZ*=node.side;
+   var feet=node.kids.map(function(k){return layoutFootprint(k);});
+   var parentFoot=layoutFootprint(node),maxPair=0;
+   for(var si=0;si<feet.length-1;si++)maxPair=Math.max(maxPair,feet[si]+feet[si+1]);
+   var halfFan=70*Math.PI/180,step=2*halfFan/(KIDS-1);
+   var D=Math.max(node.R+Math.max.apply(Math,feet)+GAP+1,
+     maxPair/(2*Math.sin(step*.5))+GAP,
+     parentFoot+Math.max.apply(Math,feet)+GAP);
+   var planar=[];
+   for(var ci=0;ci<KIDS;ci++){
+    var th=-halfFan+step*ci,ux=dx*Math.cos(th)+sideX*Math.sin(th),
+     uz=dz*Math.cos(th)+sideZ*Math.sin(th);
+    var px=pp.x+ux*D,pz=pp.z+uz*D;
+    planar.push({x:px,z:pz,ry:Math.atan2(-ux,-uz)});
+   }
+   return planar;
+  }
   var P=node.pt||node,n=flatToGlobeNormal(P.x,P.z,new V3()),gp=node.parent,Q=gp.pt||gp,pn=flatToGlobeNormal(Q.x,Q.z,new V3()),
    u=pn.clone().addScaledVector(n,-pn.dot(n));
   if(u.lengthSq()<1e-8)u.set(0,0,1).addScaledVector(n,-n.z);
@@ -1056,21 +1095,33 @@ var ZONES=(function(){
   var v=new V3().crossVectors(n,u).normalize();
   if(node.side==null)node.side=(node.parent&&node.parent.side!=null)?node.parent.side:(v.x>=0?1:-1);
   v.multiplyScalar(node.side);
-  var Rc=TR*DSC[node.depth+1],D=(node.R+Rc+(node.depth?2.2:3.0))*(1+(Rg/GLOBE.radius-1)*.6),out=[],i;
+  var Rc=TR*DSC[node.depth+1],baseD=(node.R+Rc+(node.depth?2.2:3.0))*(1+(Rg/GLOBE.radius-1)*.6),out=[],i;
+  /* Child sequencing must reserve the rendered WORDS, not merely their landing pads.
+     The previous slot radius was derived from pad radii, so a long child headline
+     could begin almost on top of its parent's headline before the relaxer ran.
+     Size the whole fan from measured parent/child label footprints and the minimum
+     angular separation between siblings. This is deterministic at every depth. */
+  var parentFoot=layoutFootprint(node),childFeet=node.kids.map(function(k){return layoutFootprint(k);}),maxChild=childFeet.reduce(function(a,b){return Math.max(a,b);},0),maxPair=0;
+  for(i=0;i<childFeet.length-1;i++)maxPair=Math.max(maxPair,childFeet[i]+childFeet[i+1]);
+  var fanStep=150/(KIDS-1)*Math.PI/180;
+  var labelD=parentFoot+maxChild+GAP+1.0;
+  var siblingD=maxPair?((maxPair+GAP+1.0)/(2*Math.sin(fanStep*.5))):0;
+  var D=Math.max(baseD,labelD,siblingD);
   function spot(L,th){var d=u.clone().multiplyScalar(Math.cos(th)).addScaledVector(v,Math.sin(th)),a=L/Rg,
    nn=n.clone().multiplyScalar(Math.cos(a)).addScaledVector(d,Math.sin(a)).normalize(),p=globeNormalToFlat(nn,new V3());return {x:p.x,z:p.z,ry:faceYaw(nn,n)};}
   if(layout==='circular'){                                  /* an arc fanning out from the node */
    for(i=0;i<KIDS;i++)out.push(spot(D,(-75+150*i/(KIDS-1))*Math.PI/180));
   }else if(layout==='linear'){                              /* a row running alongside, offset to one side */
-   var sp=2*Rc+1.8;for(i=0;i<KIDS;i++){var off=(i-(KIDS-1)/2)*sp;out.push(spot(Math.hypot(off,D),node.depth?Math.atan2(off,D):Math.atan2(D,off)));}
+   var sp=2*Rc+1.8;for(i=0;i<KIDS-1;i++)sp=Math.max(sp,childFeet[i]+childFeet[i+1]+GAP+1.0);
+   for(i=0;i<KIDS;i++){var off=(i-(KIDS-1)/2)*sp;out.push(spot(Math.hypot(off,D),node.depth?Math.atan2(off,D):Math.atan2(D,off)));}
   }else{                                                    /* best-candidate scatter around the node */
    var r=rng(seed+hashId(node.id||'r')),pl=[],k,th,L,a,b;
-   for(i=0;i<KIDS;i++){var best=null,bd=-1;
-    for(k=0;k<90;k++){th=(r()*2-1)*Math.PI*.88;L=D*(1+r()*.5);a=L*Math.cos(th);b=L*Math.sin(th);
-     var md=1e9;pl.forEach(function(q){md=Math.min(md,Math.hypot(a-q.a,b-q.b));});
-     var cs=spot(L,th),cn=flatToGlobeNormal(cs.x,cs.z,new V3());   /* never scatter a branch onto home or the south pole */
-     [HOME,SOUTH].forEach(function(o){var dd=Math.acos(THREE.MathUtils.clamp(cn.dot(flatToGlobeNormal(o.x,o.z,new V3())),-1,1))*Rg-(o.R+Rc+GAP);if(dd<0)md=Math.min(md,dd);});
-     if(md>bd){bd=md;best={a:a,b:b,L:L,th:th};}}
+   for(i=0;i<KIDS;i++){var best=null,bd=-1,needChild=childFeet[i];
+    for(k=0;k<120;k++){th=(r()*2-1)*Math.PI*.88;L=D*(1+r()*.5);a=L*Math.cos(th);b=L*Math.sin(th);
+     var md=1e9;pl.forEach(function(q){md=Math.min(md,Math.hypot(a-q.a,b-q.b)-(needChild+q.foot+GAP+1.0));});
+     var cs=spot(L,th),cn=flatToGlobeNormal(cs.x,cs.z,new V3());   /* reserve label clearance from HOME and the south pole */
+     [HOME,SOUTH].forEach(function(o){var dd=Math.acos(THREE.MathUtils.clamp(cn.dot(flatToGlobeNormal(o.x,o.z,new V3())),-1,1))*Rg-(o.R+needChild+GAP+1.0);if(dd<0)md=Math.min(md,dd);});
+     if(md>bd){bd=md;best={a:a,b:b,L:L,th:th,foot:needChild};}}
     pl.push(best);out.push(spot(best.L,best.th));}
   }
   return out;
@@ -1078,59 +1129,153 @@ var ZONES=(function(){
  function nodesOf(r,o){if(r.dying)return o;o.push(r);r.kids.forEach(function(k){nodesOf(k,o);});return o;}
  function assign(node){
   if(!node.expanded||!node.kids.length)return;
-  var s=slotsFor(node);
-  node.kids.forEach(function(k,i){if(!k.dying)k.pt={x:s[i].x,z:s[i].z,ry:s[i].ry};assign(k);});
+  /* Child slots are INITIAL positions, not authoritative positions. The global
+     relaxer deliberately displaces nodes to clear real label/pad footprints.
+     Recomputing slots on every layoutTree() call used to erase those solved
+     positions immediately (expand, collapse, landing, and font-load all call
+     layoutTree). Keep an assigned child position until its parent/layout is
+     explicitly reset; subtree translations then remain coherent. */
+  var s=null;
+  node.kids.forEach(function(k,i){
+   if(k.dying)return;
+   if(!k.pt){if(!s)s=slotsFor(node);k.pt={x:s[i].x,z:s[i].z,ry:s[i].ry};}
+   assign(k);
+  });
  }
- /* ---- make room: every root with branches is a cluster of circles; overlapping clusters (and home / south) shove each other apart.
-         The branch you opened is stiff, its neighbours yield. Motion stays inside the active layout (along the row, along the arc, or free). ---- */
- var _on=new V3(),_tg=new V3(),_ax=new V3();
+ function clearNestedSlots(node){
+  (node.kids||[]).forEach(function(k){delete k.pt;clearNestedSlots(k);});
+ }
+ /* ---- GLOBAL SPATIAL CONSTRAINT
+    Resolve collisions between every visible pad, not just between root clusters.
+    The occupied node and its ancestor path are immutable; unrelated branches yield.
+    Moving a layout unit also translates its descendants, preserving connector topology. */
+ var _on=new V3(),_tg=new V3();
+ function containsNode(root,node){for(var n=node;n;n=n.parent)if(n===root)return true;return false;}
+ function containsAnchor(node){return !!(anchorNode&&containsNode(node,anchorNode));}
+ function rootOf(node){var n=node;while(n.parent&&n.parent!==HOME)n=n.parent;return n;}
+ function shiftSubtree(node,dx,dz){
+  function walk(n){if(n.pt){n.pt={x:n.pt.x+dx,z:n.pt.z+dz,ry:n.pt.ry||0};}n.kids.forEach(walk);}
+  walk(node);
+ }
+ function moveSubtreeOnGlobe(node,dir,amount){
+  if(!node||amount<=0||containsAnchor(node))return false;
+  var p=node.pt||node,n=flatToGlobeNormal(p.x,p.z,new V3()),t=dir.clone().addScaledVector(n,-dir.dot(n));
+  if(t.lengthSq()<1e-10)return false;t.normalize();var a=amount/Rg;
+  var nn=n.clone().multiplyScalar(Math.cos(a)).addScaledVector(t,Math.sin(a)).normalize(),q=globeNormalToFlat(nn,new V3());
+  shiftSubtree(node,q.x-p.x,q.z-p.z);return true;
+ }
+ function layoutFootprint(z){
+  /* Use the larger of the pad and the label's conservative bounding circle.
+     Roots reserve their full-size headline even while temporarily compacted on
+     landing; nested labels reserve their authored child scale. */
+  var w=z.wordGroup&&z.wordGroup.userData,
+   scale=z.depth===0?1:(z.sc||DSC[z.depth]||1),
+   hw=w&&w.layoutHalfWidth!=null?w.layoutHalfWidth:Math.max(.9,(String(z.label||'').length||1)*.43),
+   hh=w&&w.layoutHalfHeight!=null?w.layoutHalfHeight:1.45;
+  return Math.max(z.R||0,Math.hypot(hw*scale,hh*scale));
+ }
  function relax(){
-  for(var it=0;it<40;it++){
-   var worst=0,moved=0,sets=TARGETS.map(function(r){return nodesOf(r,[]);});
-   TARGETS.forEach(function(r,ri){
-    if(anchor&&r===anchor)return;   /* the target he stands on never slides out from under him */
-    var acc=new V3(),sr=r.kids.length?.25:1,rp=r.pt,rn=flatToGlobeNormal(rp.x,rp.z,new V3());
-    sets[ri].forEach(function(a){
-     var pa=a.pt||a,na=flatToGlobeNormal(pa.x,pa.z,new V3());
-     function test(b,sb){var pb=b.pt||b,nb=flatToGlobeNormal(pb.x,pb.z,_on),c=THREE.MathUtils.clamp(na.dot(nb),-1,1),d=Math.acos(c)*Rg,need=a.R+b.R+GAP;
-      if(d>=need)return;var o=need-d;_tg.copy(na).addScaledVector(nb,-c);if(_tg.lengthSq()<1e-10)_tg.set(Math.random()-.5,0,Math.random()-.5);_tg.normalize();
-      acc.addScaledVector(_tg,o*(sb===0?1:sr/(sr+sb)));worst=Math.max(worst,o);}
-     test(HOME,0);test(SOUTH,0);
-     sets.forEach(function(s2,rj){if(rj===ri)return;var sb=(anchor&&TARGETS[rj]===anchor)?0:(TARGETS[rj].kids.length?.25:1);s2.forEach(function(b){test(b,sb);});});
-    });
-    if(acc.lengthSq()<1e-8)return;
-    var tr=acc.addScaledVector(rn,-acc.dot(rn));
-    if(anchor){}
-    else if(layout==='linear'){_ax.set(0,-rn.z,rn.y).normalize();tr.copy(_ax).multiplyScalar(tr.dot(_ax));}
-    else if(layout==='circular'){_ax.set(rn.z,0,-rn.x);if(_ax.lengthSq()<1e-8)return;_ax.normalize();tr.copy(_ax).multiplyScalar(tr.dot(_ax));}
-    var len=Math.min(tr.length(),1.2);if(len<.005)return;
-    var dir=tr.normalize(),a2=len/Rg,nn=rn.clone().multiplyScalar(Math.cos(a2)).addScaledVector(dir,Math.sin(a2)).normalize();
-    if(anchor){}
-    else if(layout==='linear'){var ang=THREE.MathUtils.clamp(Math.acos(THREE.MathUtils.clamp(nn.y,-1,1)),(HOME.R+r.R+GAP)/Rg,Math.PI-(SOUTH.R+r.R+GAP)/Rg);nn.set(0,Math.cos(ang),Math.sin(ang));}
-    else if(layout==='circular'){var ph=Math.atan2(nn.z,nn.x);nn.set(Math.sin(ARC_LAT)*Math.cos(ph),Math.cos(ARC_LAT),Math.sin(ARC_LAT)*Math.sin(ph));}
-    var p=globeNormalToFlat(nn,new V3());moved+=Math.abs(p.x-rp.x)+Math.abs(p.z-rp.z);
-    r.pt={x:p.x,z:p.z,ry:faceYaw(nn,anchor?flatToGlobeNormal(anchor.x,anchor.z,new V3()):Y)};assign(r);
-   });
-   if(worst<.05||moved<.01)break;
+  if(landscapeMode!=='globe'){
+   var fixed=[HOME,SOUTH],active=[];
+   TARGETS.forEach(function(r){nodesOf(r,active);});nodesOf(SOUTH,active);
+   active=active.filter(function(n){return n!==SOUTH&&!n.dying&&n.pt;});
+   var all=fixed.concat(active);
+   /* Deterministic planar circle constraints. Each circle encloses the complete
+      word footprint plus its pad; descendants translate as a rigid branch. */
+   for(var pass=0;pass<180;pass++){
+    var worst=0;
+    for(var i=0;i<all.length;i++)for(var j=i+1;j<all.length;j++){
+     var a=all[i],b=all[j];
+     if(a===HOME&&b===SOUTH)continue;
+     var pa=a.pt||a,pb=b.pt||b,dx=pb.x-pa.x,dz=pb.z-pa.z,
+      dist=Math.hypot(dx,dz),need=layoutFootprint(a)+layoutFootprint(b)+GAP,
+      over=need-dist;
+     if(over<=.015)continue;
+     worst=Math.max(worst,over);
+     if(dist<1e-6){dx=((hashId(a.id+'|'+b.id)&1)?1:-1);dz=((hashId(b.id+'|'+a.id)&1)?1:-1);dist=Math.hypot(dx,dz);}
+     dx/=dist;dz/=dist;
+     var moveA=null,moveB=null,amtA=0,amtB=0;
+     var af=(a===HOME||a===SOUTH||containsAnchor(a)),
+      bf=(b===HOME||b===SOUTH||containsAnchor(b));
+     if(af&&bf)continue;
+     if(af){moveB=b;amtB=over+.015;}
+     else if(bf){moveA=a;amtA=over+.015;}
+     else{
+      var ra=rootOf(a),rb=rootOf(b);
+      if(ra!==rb){
+       var ua=ra===SOUTH?a:ra,ub=rb===SOUTH?b:rb,
+        la=containsAnchor(ua),lb=containsAnchor(ub);
+       if(la&&lb)continue;
+       if(la){moveB=ub;amtB=over+.015;}
+       else if(lb){moveA=ua;amtA=over+.015;}
+       else{moveA=ua;moveB=ub;amtA=amtB=(over+.015)*.5;}
+      }else if(containsNode(a,b)){moveB=b;amtB=over+.015;}
+      else if(containsNode(b,a)){moveA=a;amtA=over+.015;}
+      else if(a.depth>b.depth){moveA=a;amtA=over+.015;}
+      else if(b.depth>a.depth){moveB=b;amtB=over+.015;}
+      else{moveA=a;moveB=b;amtA=amtB=(over+.015)*.5;}
+     }
+     if(moveA&&!containsAnchor(moveA))shiftSubtree(moveA,-dx*amtA,-dz*amtA);
+     if(moveB&&!containsAnchor(moveB))shiftSubtree(moveB,dx*amtB,dz*amtB);
+    }
+    if(worst<.04)break;
+   }
+   return true;
   }
- }
- /* linear: after relaxing, re-space the row of roots so they stay in order and never stack (spill toward home if the pole end is full) */
- function spaceLine(){
-  var rs=TARGETS.slice().sort(function(a,b){return a.pt.z-b.pt.z;}),n=rs.length,i,g=function(a,b){return a.R+b.R+GAP;},
-   lo=HOME.R+GAP+rs[0].R,hi=Math.PI*Rg-SOUTH.R-GAP-rs[n-1].R;
-  rs[0].pt.z=Math.max(rs[0].pt.z,lo);
-  for(i=1;i<n;i++)rs[i].pt.z=Math.max(rs[i].pt.z,rs[i-1].pt.z+g(rs[i],rs[i-1]));
-  if(rs[n-1].pt.z>hi){rs[n-1].pt.z=hi;for(i=n-2;i>=0;i--)rs[i].pt.z=Math.min(rs[i].pt.z,rs[i+1].pt.z-g(rs[i],rs[i+1]));}
-  rs.forEach(function(r){r.pt={x:0,z:r.pt.z,ry:Math.PI};});
+  var fixed=[HOME,SOUTH],active=[];
+  TARGETS.forEach(function(r){nodesOf(r,active);});nodesOf(SOUTH,active);
+  active=active.filter(function(n){return n!==SOUTH&&!n.dying&&n.pt;});
+  var all=fixed.concat(active),changed=false;
+  for(var it=0;it<64;it++){
+   var worst=0;
+   for(var i=0;i<all.length;i++)for(var j=i+1;j<all.length;j++){
+    var a=all[i],b=all[j];
+    if(a===HOME&&b===SOUTH)continue;
+    /* Parent/child pairs are connected deliberately; still enforce their pad clearance. */
+    var pa=a.pt||a,pb=b.pt||b,na=flatToGlobeNormal(pa.x,pa.z,new V3()),nb=flatToGlobeNormal(pb.x,pb.z,new V3());
+    var dot=THREE.MathUtils.clamp(na.dot(nb),-1,1),dist=Math.acos(dot)*Rg,
+     need=layoutFootprint(a)+layoutFootprint(b)+GAP,over=need-dist;
+    if(over<=.025)continue;worst=Math.max(worst,over);
+    var tangent=nb.clone().addScaledVector(na,-dot);
+    if(tangent.lengthSq()<1e-10){tangent.set(na.z,0,-na.x);if(tangent.lengthSq()<1e-10)tangent.set(1,0,0);}
+    tangent.normalize();
+    var moveA=null,moveB=null,amountA=0,amountB=0;
+    var aFixed=(a===HOME||a===SOUTH||containsAnchor(a)),bFixed=(b===HOME||b===SOUTH||containsAnchor(b));
+    if(aFixed&&bFixed)continue;
+    if(aFixed){moveB=b;amountB=Math.min(over*.82,1.0);}
+    else if(bFixed){moveA=a;amountA=Math.min(over*.82,1.0);}
+    else{
+     var ra=rootOf(a),rb=rootOf(b),same=ra===rb;
+     if(!same){
+      var ua=ra===SOUTH?a:ra,ub=rb===SOUTH?b:rb;
+      var lockA=containsAnchor(ua),lockB=containsAnchor(ub);
+      if(lockA&&lockB)continue;
+      if(lockA){moveB=ub;amountB=Math.min(over*.82,1.0);}
+      else if(lockB){moveA=ua;amountA=Math.min(over*.82,1.0);}
+      else{moveA=ua;moveB=ub;amountA=amountB=Math.min(over*.41,.6);}
+     }else if(containsNode(a,b)){moveA=b;amountA=Math.min(over*.82,1.0);}
+     else if(containsNode(b,a)){moveB=a;amountB=Math.min(over*.82,1.0);}
+     else if(a.depth>b.depth){moveA=a;amountA=Math.min(over*.82,1.0);}
+     else if(b.depth>a.depth){moveB=b;amountB=Math.min(over*.82,1.0);}
+     else{moveA=a;moveB=b;amountA=amountB=Math.min(over*.41,.6);}
+    }
+    if(moveA&&!containsAnchor(moveA))changed=moveSubtreeOnGlobe(moveA,tangent.clone().negate(),amountA)||changed;
+    if(moveB&&!containsAnchor(moveB))changed=moveSubtreeOnGlobe(moveB,tangent,amountB)||changed;
+   }
+   if(worst<.06)break;
+  }
+  return changed;
  }
  function layoutTree(){
   TARGETS.forEach(assign);
-  if(TARGETS.some(function(r){return r.kids.length&&r.expanded;})){relax();if(layout==='linear'&&!anchor){spaceLine();TARGETS.forEach(assign);}}
+  /* Include the South Pole branch in the same global solve as every other visible node. */
+  assign(SOUTH);
+  relax();
  }
  function rebuildAll(){
   ALL.length=0;ALL.push(HOME);
   TARGETS.forEach(function w(n){ALL.push(n);n.kids.forEach(function(k){if(!k.dying)w(k);});});
-  ALL.push(SOUTH);
+  ALL.push(SOUTH);SOUTH.kids.forEach(function(k){if(!k.dying)ALL.push(k);});
  }
  function emitTree(){window.dispatchEvent(new CustomEvent('zonetree',{detail:{}}));}
 
@@ -1192,18 +1337,20 @@ var ZONES=(function(){
 
  /* ---- growing and retracting ---- */
  function makeNode(par,i){
-  var d=par.depth+1,rt=par.root,hb=HANDBOOK[rt.id],names=d===1?(hb?hb.children:CHILD_NAMES[rt.id]):ROMAN,sc=DSC[d],id=par.id+'.'+(i+1),num=par.num+'.'+(i+1),entry=d===1?(hb&&hb.nodes[String(i+1)]):HANDBOOK_DETAIL[id],label=d===1?names[i]:ROMAN[i],
+  var d=par.depth+1,rt=par.root,hb=HANDBOOK[rt.id],southLinks=['https://zack.cx','https://zack.cx/pro','https://zack.cx/skate','https://wolfie.life'],southNames=['zack.cx','zack.cx/pro','zack.cx/skate','wolfie.life'],names=rt.id==='south'?southNames:(d===1?(hb?hb.children:CHILD_NAMES[rt.id]):ROMAN),sc=DSC[d],id=par.id+'.'+(i+1),num=par.num+'.'+(i+1),entry=rt.id==='south'?{title:southNames[i],body:'',iframe:southLinks[i]}:(d===1?(hb&&hb.nodes[String(i+1)]):HANDBOOK_DETAIL[id]),label=d===1?names[i]:ROMAN[i],
    c={id:id,label:label,flag:variant(par.flag,i),spots:par.spots,spotI:par.spotI*.9,projI:par.projI,bg:par.bg,amb:par.amb,
     depth:d,parent:par,root:rt,kids:[],expanded:false,sc:sc,R:TR*sc,isText:true,grow:0,delay:i*.12,dying:false,letters:[],emptyTime:0,
     x:par.x,z:par.z,_yaw:par._yaw||0,num:num,side:par.side,
     content:entry?Object.assign({kicker:num+' · '+rt.id},entry):{kicker:num+' · '+rt.id,title:label,body:'',items:[]}};
+  if(rt.id==='south'){var a=[[-7,-8],[7,-8],[-7,8],[7,8]][i];c.x=par.x+a[0];c.z=par.z+a[1];c._yaw=0;}
   var g=new THREE.Group();g.name='Target zone '+label;g.scale.setScalar(.001);g.visible=false;scene.add(g);c.group=g;
   c.mats=decals(g,c.flag,.55,c.R);
   var build=function(){
    if(c.dead)return;
-   var w=makePhysicalWord(label,c.flag,-1);w.scale.setScalar(sc);g.add(w);
+   var w=makePhysicalWord(label,c.flag,-1);w.scale.setScalar(sc);g.add(w);c.wordGroup=w;
    c.letters=w.userData.letters;c.letters.forEach(function(l){l.userData.zone=c;l.userData.sc=sc;});
    g.userData.letters=c.letters;neonLabels.push(g);applyTransform(c);
+   if(typeof layoutTree==='function')layoutTree();
   };
   if(labelFontReady)build();else pendingLabelBuild.push(build);
   applyTransform(c);
@@ -1223,12 +1370,29 @@ var ZONES=(function(){
  }
  function expand(node){
   if(typeof node==='string')node=byId[node];
-  if(!node||!node.isText||node.depth>=MAXDEPTH||node.dying)return false;
+  if(!node||!node.isText||node.depth>=MAXDEPTH||node.dying||(node.root&&node.root.id==='south'&&node.depth>=1))return false;
   if(node.expanded)return true;
   node.expanded=true;
   if(node.kids.length)node.kids.forEach(function(k){k.dying=false;});
   else for(var i=0;i<KIDS;i++){var k=makeNode(node,i);node.kids.push(k);TEXTS.push(k);byId[k.id]=k;makeString(k);}
-  rebuildAll();layoutTree();emitTree();
+  rebuildAll();layoutTree();
+  /* New children must be born at their solved destination, not at the parent's
+     coordinates. Previously makeNode() placed every child at par.x/par.z and
+     the render loop made it visible while easing outward. That exposed the
+     secondary label directly on top of its parent (the persistent OWN/HUMANS
+     collision in Surface View). Solve first, then seed each newly-created
+     subtree at its final position before its growth animation begins. */
+  function seedBranch(n){
+   (n.kids||[]).forEach(function(k){
+    if(k.pt){
+     k.x=k.pt.x;k.z=k.pt.z;k._yaw=k.pt.ry||0;
+     applyTransform(k);
+    }
+    seedBranch(k);
+   });
+  }
+  seedBranch(node);
+  emitTree();
   return true;
  }
  function killNode(k){k.kids.forEach(killNode);k.expanded=false;k.dying=true;}
@@ -1252,54 +1416,29 @@ var ZONES=(function(){
   var queued=pendingCollapse.splice(0);
   queued.forEach(function(node){if(node&&!node.dead&&node.expanded)collapse(node);});
  }
- function collapseAll(){TARGETS.forEach(function(r){collapse(r);});}
+ function collapseAll(){TARGETS.concat([SOUTH]).forEach(function(r){collapse(r);});}
  /* landing on a zone keeps the path down to it open, opens the zone itself, and retracts every other branch */
  function branchTo(z){
   var keep=[],n;for(n=z;n&&n!==HOME;n=n.parent)keep.push(n);
-  TARGETS.forEach(function sweep(q){if(q.expanded&&keep.indexOf(q)<0)collapse(q);q.kids.forEach(function(k){sweep(k);});});
+  function sweep(q){if(q.expanded&&keep.indexOf(q)<0)collapse(q);q.kids.forEach(sweep);}
+  TARGETS.forEach(sweep);sweep(SOUTH);
   if(!z.dying&&z.depth<MAXDEPTH)expand(z);
  }
  /* ---- RE-CENTRE: the arrangement follows him. Landing on a target T keeps T where it is and lays the other targets out around T
          (in the active layout's flavour), in the cap of the globe he can actually see, with HOME, the south pole, T's own branches
          and each other as obstacles so nothing overlaps. Landing back on HOME restores the canonical layout. ---- */
  function anchorPlace(T){
-  var n0=flatToGlobeNormal(T.x,T.z,new V3()),hn=flatToGlobeNormal(HOME.x,HOME.z,new V3()),
-   f=hn.clone().addScaledVector(n0,-hn.dot(n0)).negate();            /* forward: away from home (where T's branches fan out) */
-  if(f.lengthSq()<1e-8){f.set(1,0,0).addScaledVector(n0,-n0.x);if(f.lengthSq()<1e-8)f.set(0,0,1);}
-  f.normalize();var rt=new V3().crossVectors(n0,f).normalize(),i,j,k,sf=1+(Rg/GLOBE.radius-1)*.8;
-  function pos(L,th){var a=L/Rg,d=f.clone().multiplyScalar(Math.cos(th)).addScaledVector(rt,Math.sin(th));return n0.clone().multiplyScalar(Math.cos(a)).addScaledVector(d,Math.sin(a)).normalize();}
-  var obs=[{n:hn,R:HOME.R},{n:flatToGlobeNormal(SOUTH.x,SOUTH.z,new V3()),R:SOUTH.R},{n:n0,R:T.R}];
-  slotsFor(T).forEach(function(q){obs.push({n:flatToGlobeNormal(q.x,q.z,new V3()),R:TR*DSC[1]});});
-  var others=TARGETS.filter(function(r){return r!==T;}),m=others.length,P=[],rg=rng(seed+101),MAXD=17*sf;
-  others.forEach(function(r,idx){
-   if(layout==='linear'){var sp=(2*TR+GAP+.8)*sf,lat=(idx%2?1:-1)*(Math.floor(idx/2)+1)*sp;P.push(pos(Math.hypot(lat,3*sf),Math.atan2(lat,-3*sf)));}
-   else if(layout==='random'){
-    var best=null,bs=-1e9;
-    for(k=0;k<140;k++){var c=pos((9.5+rg()*7.5)*sf,(rg()*2-1)*Math.PI),sc=1e9;
-     obs.forEach(function(o){sc=Math.min(sc,Math.acos(THREE.MathUtils.clamp(c.dot(o.n),-1,1))*Rg-(o.R+r.R+GAP));});
-     P.forEach(function(q){sc=Math.min(sc,Math.acos(THREE.MathUtils.clamp(c.dot(q),-1,1))*Rg-(2*r.R+GAP));});
-     if(sc>bs){bs=sc;best=c;}}
-    P.push(best);
-   }else P.push(pos(15*sf,Math.PI+(idx-(m-1)/2)*.62*Math.PI));          /* circular: a fan around him, centred on the home side */
+  /* Preserve the existing collision-free root arrangement when a landing changes
+     the active anchor. The previous re-centering pass generated a fresh fan of
+     root positions without accounting for every already-visible branch, which
+     could place pads on top of one another. Pin the root in place instead; the
+     global relaxer below still makes room for expanded branches and keeps the
+     exact occupied nested node fixed through anchorNode. */
+  TARGETS.forEach(function(r){
+   var p=r.pt||{x:r.x,z:r.z,ry:r._yaw||0};
+   if(r===T)r.pt={x:T.x,z:T.z,ry:T._yaw||0};
+   else r.pt={x:p.x,z:p.z,ry:p.ry||0};
   });
-  for(var it=0;it<90;it++){
-   var moved=0;
-   for(i=0;i<m;i++){
-    var a=P[i],acc=new V3(),R_=others[i].R;
-    function shove(nb,Rb){var c=THREE.MathUtils.clamp(a.dot(nb),-1,1),d=Math.acos(c)*Rg,need=R_+Rb+GAP;if(d>=need)return;
-     var tg=a.clone().addScaledVector(nb,-c);if(tg.lengthSq()<1e-10)tg.copy(rt);tg.normalize();acc.addScaledVector(tg,need-d);}
-    obs.forEach(function(o){shove(o.n,o.R);});
-    for(j=0;j<m;j++)if(j!==i)shove(P[j],others[j].R);
-    var dT=Math.acos(THREE.MathUtils.clamp(a.dot(n0),-1,1))*Rg;
-    if(dT>MAXD){var pull=n0.clone().addScaledVector(a,-a.dot(n0));if(pull.lengthSq()>1e-10)acc.addScaledVector(pull.normalize(),(dT-MAXD)*.6);}   /* stay inside the cap he can see */
-    var len=Math.min(acc.length(),1.2);if(len<.004)continue;
-    var dir=acc.normalize().addScaledVector(a,-acc.dot(a)).normalize(),a2=len/Rg;
-    P[i]=a.clone().multiplyScalar(Math.cos(a2)).addScaledVector(dir,Math.sin(a2)).normalize();moved+=len;
-   }
-   if(moved<.01)break;
-  }
-  others.forEach(function(r,idx){var q=globeNormalToFlat(P[idx],new V3());r.pt={x:q.x,z:q.z,ry:faceYaw(P[idx],n0)};});
-  T.pt={x:T.x,z:T.z,ry:T._yaw||0};
  }
  function place(snap){
   if(anchor)anchorPlace(anchor);
@@ -1311,7 +1450,13 @@ var ZONES=(function(){
  function setLayout(name,snap){
   if(!LAYOUTS[name])return layout;
   if(name==='random')seed=(Math.random()*1e9)|0;   /* pressing Random again re-rolls */
-  if(snap)anchor=null;   /* a snapped layout is the scene reset: back to the home arrangement */
+  if(snap){
+   anchor=null;anchorNode=null;
+   /* A deliberate preset change is the only operation that invalidates the
+      previously solved child slots. Rebuild the hierarchy in the new preset,
+      then let the global solver establish and retain its clearances. */
+   TARGETS.forEach(clearNestedSlots);clearNestedSlots(SOUTH);
+  }
   layout=name;place(!!snap);
   window.dispatchEvent(new CustomEvent('zonelayout',{detail:{layout:layout}}));
   return layout;
@@ -1325,8 +1470,15 @@ var ZONES=(function(){
  function emit(z){window.dispatchEvent(new CustomEvent('zonechange',{detail:{id:z.id,zone:z}}));}
  function standingOnHome(){if(!astro)return false;if(landscapeMode==='globe'){var pn=_globeV.copy(Pc).sub(GLOBE.center).normalize();flatToGlobeNormal(HOME.x,HOME.z,_globeN);return Math.acos(THREE.MathUtils.clamp(pn.dot(_globeN),-1,1))*GLOBE.radius<HOME.R+.5;}return Math.hypot(Pc.x-HOME.x,Pc.z-HOME.z)<HOME.R+.5;}
  function enter(z){cur=z;emit(z);
-  if(z.isText){if(z.root!==anchor){anchor=z.root;place(false);}branchTo(z);window.dispatchEvent(new CustomEvent('zonecam',{detail:{zone:z}}));}   /* landing on a target: the scene re-arranges around where he now stands */
-  else if(z===HOME&&anchor&&standingOnHome()){anchor=null;place(false);}        /* back on the home pad: the home arrangement returns (empty ground between pads does not count) */
+  if(z.isText){
+   /* Pin the exact pad being occupied before any layout/branch recalculation. A nested node must not be
+      treated as merely part of its anchored root cluster: otherwise its parent can reassign its slot
+      during the same landing transition and slide the ground out from under the astronaut. */
+   anchorNode=z;z.pt={x:z.x,z:z.z,ry:z._yaw||0};
+   if(z.root!==anchor){anchor=z.root;place(false);}
+   branchTo(z);window.dispatchEvent(new CustomEvent('zonecam',{detail:{zone:z}}));
+  }
+  else if(z===HOME&&anchor&&standingOnHome()){anchor=null;anchorNode=null;place(false);}        /* back on the home pad: the home arrangement returns (empty ground between pads does not count) */
  }
  function showImage(z){   /* swapped while the projector is dark; every zone projects the procedural light in its own tint */
   shown=z;
@@ -5386,7 +5538,7 @@ var RECORD=(function(){
    Pc.copy(GLOBE.center).addScaledVector(n,GLOBE.radius+1.0+h);
    Q.premultiply(q).normalize();V.applyQuaternion(q);W.applyQuaternion(q);
    MR=GLOBE.radius;R0=GLOBE.radius;MU=G*R0*R0;D0=MR+1.0;C.copy(GLOBE.center);
-   landscapeMode='globe';ZONES.setSpread(1);secretMenu.setViewMode('globe');
+   landscapeMode='globe';ZONES.setSpread(1);secretMenu.setViewMode('globe');if(window.__southPolePhraseLight)window.__southPolePhraseLight.visible=false;
    if(landscapeMoon)landscapeMoon.visible=true;if(floor)floor.visible=false;
    topTx=topTy=0;if(boot)setZoom(1);GR.w=globeWide()?1:0;GV.reset(true);
   }else{
@@ -5398,7 +5550,7 @@ var RECORD=(function(){
    inv.copy(q).invert();Pc.set(_globeAxis.x*ZSPREAD,1.0+h,_globeAxis.z*ZSPREAD);ZONES.setSpread(ZSPREAD);
    Q.premultiply(inv).normalize();V.applyQuaternion(inv);W.applyQuaternion(inv);
    MR=10000;R0=15.289;MU=G*R0*R0;D0=MR+1.0;C.set(0,-MR,0);
-   landscapeMode='surface';secretMenu.setViewMode('surface');if(landscapeMoon)landscapeMoon.visible=false;if(floor)floor.visible=true;if(window.__globeCursorOff)window.__globeCursorOff();
+   landscapeMode='surface';secretMenu.setViewMode('surface');if(window.__southPolePhraseLight)window.__southPolePhraseLight.visible=true;if(landscapeMoon)landscapeMoon.visible=false;if(floor)floor.visible=true;if(window.__globeCursorOff)window.__globeCursorOff();
    if(wasWide)setZoom(surfaceZoomBeforeGlobe);
   }
   /* A latched thrust heading belongs to the coordinate frame in which it was
@@ -6041,6 +6193,9 @@ html[data-theme="noir"] #flightStick .stk-btn{border-color:#ffffff77;background:
 #fieldGuide .fg-kicker{margin-bottom:8px;color:var(--fg-accent);font:700 9px/1.4 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.18em;text-transform:uppercase}
 #fieldGuide h2{margin:0 0 11px;font-size:clamp(23px,2.5vw,32px);line-height:1.04;letter-spacing:-.045em;font-weight:560;color:#fff}
 #fieldGuide .fg-body{margin:0;color:#d6e0ec;font-size:13px;line-height:1.62;font-weight:400}
+#fieldGuide .fg-embed{margin-top:14px;width:100%;height:clamp(190px,34vh,390px);border:1px solid rgba(255,255,255,.16);border-radius:10px;overflow:hidden;background:#05080d}
+#fieldGuide .fg-embed[hidden]{display:none}
+#fieldGuide .fg-embed iframe{display:block;width:100%;height:100%;border:0;background:#080b10}
 #fieldGuide .fg-items{display:grid;gap:9px;margin-top:15px}
 #fieldGuide .fg-item{padding:10px 12px;border-left:2px solid color-mix(in srgb,var(--fg-accent) 78%,transparent);border-radius:0 9px 9px 0;background:rgba(255,255,255,.045)}
 #fieldGuide .fg-item strong{display:block;margin-bottom:3px;color:#f2f7ff;font-size:11px;letter-spacing:.015em;font-weight:650}
@@ -6059,6 +6214,7 @@ html[data-theme="noir"] #fieldGuide{background:rgba(8,8,10,.88);border-color:rgb
  function accent(z){var h=('000000'+(z&&z.flag||0x7de6f4).toString(16)).slice(-6);card.style.setProperty('--fg-accent','#'+h);}
  function render(z){if(!z||!z.content)return;var c=z.content;accent(z);
   $('fgKicker').textContent=c.kicker||z.num||'FIELD GUIDE';$('fgTitle').textContent=c.title||z.label||'Explore';$('fgBody').textContent=c.body||'';
+  var embed=$('fgEmbed');embed.innerHTML='';embed.hidden=!c.iframe;$('fgBody').hidden=!!c.iframe;if(c.iframe){var frame=document.createElement('iframe');frame.src=c.iframe;frame.title=c.title||'Zack.cx';frame.loading='lazy';frame.referrerPolicy='strict-origin-when-cross-origin';frame.setAttribute('sandbox','allow-scripts allow-forms allow-same-origin allow-popups');embed.appendChild(frame);}
   $('fgItems').innerHTML=(c.items||[]).map(function(it){if(typeof it==='string')return '<div class="fg-item"><span>'+esc(it)+'</span></div>';return '<div class="fg-item"><strong>'+esc(it.label||'')+'</strong><span>'+esc(it.text||'')+'</span></div>';}).join('');
   $('fgSource').textContent=c.source?'SOURCE · '+c.source:'BIG SPACESHIP · THE MANUAL';
   var parts=[],n=z;while(n&&n.id!=='home'){parts.unshift(n.label);n=n.parent;} $('fgPath').textContent=parts.join(' / ')||'WELCOME';
