@@ -175,6 +175,7 @@ html[data-theme="neon"] #keyPad{--kp-edge:rgba(108,232,255,.48);--kp-fg:#e8fbff;
    <button class="zb" type="button" data-layout="linear" aria-pressed="false" aria-label="Linear arrangement" title="One sequential row"><svg viewBox="0 0 30 16" aria-hidden="true"><circle cx="4" cy="8" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="20" cy="8" r="2"/><circle cx="28" cy="8" r="2"/></svg><span>Linear</span></button>
    <button class="zb" type="button" data-layout="circular" aria-pressed="false" aria-label="Arc arrangement" title="Semi-circle arc"><svg viewBox="0 0 30 16" aria-hidden="true"><circle cx="3" cy="14" r="2"/><circle cx="8" cy="5" r="2"/><circle cx="22" cy="5" r="2"/><circle cx="27" cy="14" r="2"/></svg><span>Arc</span></button>
   </div>
+  <button id="zpCollapse" class="zp-collapse" type="button" hidden title="Retract the branches grown from the zones you landed on">Collapse branches</button>
   <ol id="zhList" class="zp-list" aria-label="Jump to zone"></ol>
  </div>
 </aside>
@@ -492,6 +493,11 @@ var zoomT=0.34,zoomV=0.34,topTx=0,topTy=0,topEx=new THREE.Vector3(),topEy=new TH
 var landscapeMoon=null,landscapeMode="surface",surfaceZoomBeforeGlobe=0.34,landscapeCenter=new THREE.Vector3(0,-15.152,0),landscapeCameraDir=new THREE.Vector3(0,.42,.907),landscapeCameraPos=new THREE.Vector3(),landscapeAxisX=new THREE.Vector3(1,0,0);
 /* zoom 0..1: ground -> satellite. Low cam knots = [height above regolith, tangent distance]; top cam knots = distance above him. */
 var ZK_LOW=[[.5,6.4],[4,11],[14,16],[34,4]],ZK_TOP=[11,16,24,38],ZK_N=[9,34,46,54],ZPRE=[0,.34,.67,1],ZNAME=['Ground','Mid','High','Orbit'];
+/* Camera elevation floors (rad above the local horizon). Ground is untouched; Mid / High now look steeply down so far more of the planet surface is in frame. */
+var EL_MID=1.15,EL_HIGH=1.35,EL_MAX=1.42;
+function camElevFloor(zv){return Math.min(EL_MAX,zv<.34?EL_MID:EL_MID+(EL_HIGH-EL_MID)*Math.min(1,(zv-.34)/.33));}
+/* The joystick / Focus / Flip cluster + chase camera now run on every screen size, not only on touch. */
+var MQ_STICK={matches:true};
 var controls=new THREE.OrbitControls(camera,renderer.domElement);
 // post-processing: bloom + PSX-style grade (chromatic aberration, vignette, grain, dither, gamma)
 var composer=new THREE.EffectComposer(renderer);
@@ -734,6 +740,7 @@ var secretMenu=(function(){
      'circular' a semi-circle arc in front of home, in order, every word facing home
    Zones glide between layouts. Every zone is plain data, with a `content` slot for whatever surfaces there later:
      ZONES.setContent('ember',{kicker:'01',title:'Ember',body:'…',items:['a',{label:'b',href:'https://…'}]})
+   BRANCHING: landing on a target grows 4 smaller targets on strings from it (see BRANCHING TARGETS below).
    API: ZONES.list (home first) · ZONES.targets · ZONES.layout · ZONES.setLayout(name) · ZONES.get(id) · ZONES.at(x,z)
    Events on window: 'zonechange' (detail:{id,zone}), 'zonelayout' (detail:{layout}), 'zonecontent' (detail:{id}).
    Every zone projects the PROCEDURAL light, tinted to its colour. */
@@ -745,7 +752,7 @@ function globeFrame(n,out){return out.setFromUnitVectors(Y,n);}
 /* Stable tangent frame near the south pole: the pole's own frame, tilted the short way to n. */
 function southFrame(n,out){var s=new THREE.Vector3(0,-1,0);return out.setFromUnitVectors(s,n).multiply(new THREE.Quaternion().setFromUnitVectors(Y,s));}
 function curveZoneDecal(mesh,on){if(mesh.userData.curved===on)return;mesh.userData.curved=on;var geo=mesh.geometry,a=geo.attributes.position,base=geo.userData.flatPositions,R=GLOBE.radius,offset=.008,h=mesh.userData.surfaceHeight||0;for(var i=0;i<a.count;i++){var ix=i*3,x=base[ix],z=base[ix+2];if(on){var d=Math.hypot(x,z),theta=d/R,k=d>1e-7?Math.sin(theta)/d:1/R,rad=R+h;a.setXYZ(i,rad*k*x,rad*Math.cos(theta)-(R+offset),rad*k*z);}else a.setXYZ(i,x,0,z);}a.needsUpdate=true;geo.computeVertexNormals();mesh.position.y=on?0:h;}
-function applyZoneGlobeTransform(z,yaw){flatToGlobeNormal(z.x,z.z,_globeN);globeFrame(_globeN,_globeQ);_globeYawQ.setFromAxisAngle(Y,yaw||0);z.group.position.copy(GLOBE.center).addScaledVector(_globeN,GLOBE.radius+.008);z.group.quaternion.copy(_globeQ).multiply(_globeYawQ);z.group.traverse(function(o){if(o.userData&&o.userData.zoneDecal)curveZoneDecal(o,true);});(z.letters||[]).forEach(function(letter){var u=letter.userData,frame=u.surfaceFrame;if(!frame)return;var x=u.surfaceX||0,theta=x/GLOBE.radius,n=new THREE.Vector3(Math.sin(theta),Math.cos(theta),0);frame.position.set((GLOBE.radius+.008)*Math.sin(theta),(GLOBE.radius+.008)*Math.cos(theta)-(GLOBE.radius+.008),0);frame.quaternion.setFromUnitVectors(Y,n);});}
+function applyZoneGlobeTransform(z,yaw){flatToGlobeNormal(z.x,z.z,_globeN);globeFrame(_globeN,_globeQ);_globeYawQ.setFromAxisAngle(Y,yaw||0);z.group.position.copy(GLOBE.center).addScaledVector(_globeN,GLOBE.radius+.008);z.group.quaternion.copy(_globeQ).multiply(_globeYawQ);z.group.traverse(function(o){if(o.userData&&o.userData.zoneDecal)curveZoneDecal(o,true);});(z.letters||[]).forEach(function(letter){var u=letter.userData,frame=u.surfaceFrame;if(!frame)return;var sc=z.sc||1,x=(u.surfaceX||0)*sc,theta=x/GLOBE.radius,n=new THREE.Vector3(Math.sin(theta),Math.cos(theta),0);frame.position.set((GLOBE.radius+.008)*Math.sin(theta)/sc,((GLOBE.radius+.008)*Math.cos(theta)-(GLOBE.radius+.008))/sc,0);frame.quaternion.setFromUnitVectors(Y,n);});}
 function applyZoneSurfaceTransform(z){z.group.position.set(z.x,0,z.z);z.group.rotation.set(0,z._yaw||0,0);z.group.traverse(function(o){if(o.userData&&o.userData.zoneDecal)curveZoneDecal(o,false);});(z.letters||[]).forEach(function(letter){var u=letter.userData,frame=u.surfaceFrame;if(!frame)return;frame.position.set(u.surfaceX||0,0,0);frame.quaternion.identity();});}
 var ZONES=(function(){
  var R=3.6,TR=3.4,cloths=[];
@@ -766,6 +773,9 @@ var ZONES=(function(){
  var SOUTH={id:'south',label:'SOUTH POLE',index:TARGETS.length+1,x:0,z:Math.PI*GLOBE.radius,_yaw:0,R:R,flag:0x8ff0ff,spots:[0x8ff0ff,0x3a7bff,0xffffff],spotI:1.2,projI:2,bg:0x02080e,amb:0x0a1420,
   content:{kicker:'end',title:'South Pole',body:'The far bookend. Content slot — to be determined.',items:[]}};
  var ALL=[HOME].concat(TARGETS,[SOUTH]),byId={};ALL.forEach(function(z){byId[z.id]=z;});
+ /* every text zone (roots + branches) lives in TEXTS; TARGETS stays the roots only, and is what the layouts arrange */
+ var TEXTS=TARGETS.slice();
+ TARGETS.forEach(function(z,i){z.depth=0;z.parent=HOME;z.root=z;z.kids=[];z.expanded=false;z.sc=1;z.isText=true;z.num=String(i+1);z.grow=1;});
 
  /* Home flag cloth: local seamless weave (no CDN), tiled square on the 1.6 x 1 plane. */
  var flagLoader=new THREE.TextureLoader();flagLoader.setCrossOrigin('anonymous');
@@ -818,8 +828,8 @@ var ZONES=(function(){
   if(!point)return;radius=radius||5;energy=Math.max(.2,energy||1);
   neonLabels.forEach(function(root){root.userData.letters.forEach(function(letter){
    var frame=letter.parent,hitLocal=frame.worldToLocal(point.clone()),wp=letter.getWorldPosition(_zoneLabelWorld),letterLocal=frame.worldToLocal(wp.clone()),dx=letterLocal.x-hitLocal.x,dz=letterLocal.z-hitLocal.z,d=Math.hypot(dx,dz);
-   if(d>radius)return;
-   var fall=Math.pow(1-d/radius,1.15),u=letter.userData;
+   var dw=d*(letter.userData.sc||1);if(dw>radius)return;
+   var fall=Math.pow(1-dw/radius,1.15),u=letter.userData;
    var nx=d>.001?dx/d:(Math.random()-.5)*2,nz=d>.001?dz/d:(Math.random()-.5)*2;
    var kick=energy*fall*(1.25+Math.random()*.9);
    u.vx+=nx*kick+(Math.random()-.5)*kick*.9;
@@ -829,7 +839,7 @@ var ZONES=(function(){
    u.wy+=(Math.random()-.5)*kick*2.2;
    u.wz+=(Math.random()-.5)*kick*2.8;
    u.cool=Math.max(u.cool,.9);
-   var zone=TARGETS[u.zoneIndex];if(zone)zone.emptyTime=0;
+   var zone=u.zone||TARGETS[u.zoneIndex];if(zone)zone.emptyTime=0;
   });});
  }
  var _zoneLabelWorld=new THREE.Vector3();
@@ -860,7 +870,7 @@ var ZONES=(function(){
   z.mats=decals(g,z.flag,.55,TR);
   var build=function(){
    var w=makePhysicalWord(z.label,z.flag,i);g.add(w);
-   z.letters=w.userData.letters;g.userData.letters=z.letters;neonLabels.push(g);
+   z.letters=w.userData.letters;g.userData.letters=z.letters;neonLabels.push(g);z.letters.forEach(function(l){l.userData.zone=z;l.userData.sc=1;});
    if(landscapeMode==='globe')applyZoneGlobeTransform(z,z._yaw||0);
   };
   if(labelFontReady)build();else pendingLabelBuild.push(build);
@@ -892,33 +902,296 @@ var ZONES=(function(){
   }
  };
  var layout='circular';
- function place(snap){
-  var out=LAYOUTS[layout](TARGETS.length);
-  TARGETS.forEach(function(z,i){
-   z.pt=out[i];
-   if(snap){z.x=out[i].x;z.z=out[i].z;z._yaw=out[i].ry;if(landscapeMode==='globe')applyZoneGlobeTransform(z,z._yaw);else applyZoneSurfaceTransform(z);}
+ var anchor=null;   /* the root target the whole arrangement is centred on (null = HOME's canonical layout) */
+ /* ================= BRANCHING TARGETS =================
+    Landing on a target zone propagates a glowing string out of its pad and grows KIDS smaller zones at the far end of it.
+    The children are arranged by the SAME preset as the roots (random / linear / circular), centred on the zone they hang from,
+    and they behave exactly like their parent: own pad, own word, own light, topple physics, jump link, content slot.
+    Children can branch again, down to MAXDEPTH. Neighbouring branches are relaxed out of the way so nothing overlaps.
+    Only the branch you are standing in stays open; landing elsewhere retracts the rest.
+    API: ZONES.expand(id) · ZONES.collapse(id) · ZONES.collapseAll() · ZONES.texts · ZONES.maxDepth   Event: 'zonetree'.   URL: ?branch=ember. expand() opens that branch and retracts the others (one branch open at a time). */
+ var MAXDEPTH=2,KIDS=4,DSC=[1,.55,.34],Rg=GLOBE.radius,GAP=1.8,V3=THREE.Vector3,SN=28,
+  CHILD_NAMES={ember:['SPARK','FLARE','CINDER','ASH'],emerald:['JADE','FERN','MOSS','CLOVER'],sapphire:['AZURE','TIDE','COBALT','FROST'],ruby:['SCARLET','GARNET','CORAL','ROSE']},
+  ROMAN=['I','II','III','IV'];
+ function applyTransform(z){if(landscapeMode==='globe')applyZoneGlobeTransform(z,z._yaw||0);else applyZoneSurfaceTransform(z);}
+ function hashId(s){var h=2166136261;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h|0;}
+ function variant(hex,i){var c=new THREE.Color(hex),h={};c.getHSL(h);c.setHSL((h.h+(i-1.5)*.03+1)%1,h.s,THREE.MathUtils.clamp(h.l+(i%2?.06:-.04),.34,.76));return c.getHex();}
+ /* yaw that turns a pad at normal nn to face the point tn on the globe (same maths the root layouts use to face home) */
+ function faceYaw(nn,tn){var t=tn.clone().addScaledVector(nn,-tn.dot(nn));if(t.lengthSq()<1e-10)return 0;t.normalize();t.applyQuaternion(globeFrame(nn,new THREE.Quaternion()).invert());return Math.atan2(t.x,t.z);}
+
+ /* ---- child slots: where the KIDS of `node` go, in the active layout, centred on the node ---- */
+ function slotsFor(node){
+  var P=node.pt||node,n=flatToGlobeNormal(P.x,P.z,new V3()),gp=node.parent,Q=gp.pt||gp,pn=flatToGlobeNormal(Q.x,Q.z,new V3()),
+   u=pn.clone().addScaledVector(n,-pn.dot(n));
+  if(u.lengthSq()<1e-8)u.set(0,0,1).addScaledVector(n,-n.z);
+  u.normalize().negate();                                   /* outward: away from whatever this node hangs from */
+  var v=new V3().crossVectors(n,u).normalize();
+  if(node.side==null)node.side=(node.parent&&node.parent.side!=null)?node.parent.side:(v.x>=0?1:-1);
+  v.multiplyScalar(node.side);
+  var Rc=TR*DSC[node.depth+1],D=node.R+Rc+(node.depth?2.2:3.0),out=[],i;
+  function spot(L,th){var d=u.clone().multiplyScalar(Math.cos(th)).addScaledVector(v,Math.sin(th)),a=L/Rg,
+   nn=n.clone().multiplyScalar(Math.cos(a)).addScaledVector(d,Math.sin(a)).normalize(),p=globeNormalToFlat(nn,new V3());return {x:p.x,z:p.z,ry:faceYaw(nn,n)};}
+  if(layout==='circular'){                                  /* an arc fanning out from the node */
+   for(i=0;i<KIDS;i++)out.push(spot(D,(-75+150*i/(KIDS-1))*Math.PI/180));
+  }else if(layout==='linear'){                              /* a row running alongside, offset to one side */
+   var sp=2*Rc+1.8;for(i=0;i<KIDS;i++){var off=(i-(KIDS-1)/2)*sp;out.push(spot(Math.hypot(off,D),node.depth?Math.atan2(off,D):Math.atan2(D,off)));}
+  }else{                                                    /* best-candidate scatter around the node */
+   var r=rng(seed+hashId(node.id||'r')),pl=[],k,th,L,a,b;
+   for(i=0;i<KIDS;i++){var best=null,bd=-1;
+    for(k=0;k<90;k++){th=(r()*2-1)*Math.PI*.88;L=D*(.8+r()*.65);a=L*Math.cos(th);b=L*Math.sin(th);
+     var md=1e9;pl.forEach(function(q){md=Math.min(md,Math.hypot(a-q.a,b-q.b));});
+     if(md>bd){bd=md;best={a:a,b:b,L:L,th:th};}}
+    pl.push(best);out.push(spot(best.L,best.th));}
+  }
+  return out;
+ }
+ function nodesOf(r,o){if(r.dying)return o;o.push(r);r.kids.forEach(function(k){nodesOf(k,o);});return o;}
+ function assign(node){
+  if(!node.expanded||!node.kids.length)return;
+  var s=slotsFor(node);
+  node.kids.forEach(function(k,i){if(!k.dying)k.pt={x:s[i].x,z:s[i].z,ry:s[i].ry};assign(k);});
+ }
+ /* ---- make room: every root with branches is a cluster of circles; overlapping clusters (and home / south) shove each other apart.
+         The branch you opened is stiff, its neighbours yield. Motion stays inside the active layout (along the row, along the arc, or free). ---- */
+ var _on=new V3(),_tg=new V3(),_ax=new V3();
+ function relax(){
+  for(var it=0;it<40;it++){
+   var worst=0,moved=0,sets=TARGETS.map(function(r){return nodesOf(r,[]);});
+   TARGETS.forEach(function(r,ri){
+    if(anchor&&r===anchor)return;   /* the target he stands on never slides out from under him */
+    var acc=new V3(),sr=r.kids.length?.25:1,rp=r.pt,rn=flatToGlobeNormal(rp.x,rp.z,new V3());
+    sets[ri].forEach(function(a){
+     var pa=a.pt||a,na=flatToGlobeNormal(pa.x,pa.z,new V3());
+     function test(b,sb){var pb=b.pt||b,nb=flatToGlobeNormal(pb.x,pb.z,_on),c=THREE.MathUtils.clamp(na.dot(nb),-1,1),d=Math.acos(c)*Rg,need=a.R+b.R+GAP;
+      if(d>=need)return;var o=need-d;_tg.copy(na).addScaledVector(nb,-c);if(_tg.lengthSq()<1e-10)_tg.set(Math.random()-.5,0,Math.random()-.5);_tg.normalize();
+      acc.addScaledVector(_tg,o*(sb===0?1:sr/(sr+sb)));worst=Math.max(worst,o);}
+     test(HOME,0);test(SOUTH,0);
+     sets.forEach(function(s2,rj){if(rj===ri)return;var sb=(anchor&&TARGETS[rj]===anchor)?0:(TARGETS[rj].kids.length?.25:1);s2.forEach(function(b){test(b,sb);});});
+    });
+    if(acc.lengthSq()<1e-8)return;
+    var tr=acc.addScaledVector(rn,-acc.dot(rn));
+    if(anchor){}
+    else if(layout==='linear'){_ax.set(0,-rn.z,rn.y).normalize();tr.copy(_ax).multiplyScalar(tr.dot(_ax));}
+    else if(layout==='circular'){_ax.set(rn.z,0,-rn.x);if(_ax.lengthSq()<1e-8)return;_ax.normalize();tr.copy(_ax).multiplyScalar(tr.dot(_ax));}
+    var len=Math.min(tr.length(),1.2);if(len<.005)return;
+    var dir=tr.normalize(),a2=len/Rg,nn=rn.clone().multiplyScalar(Math.cos(a2)).addScaledVector(dir,Math.sin(a2)).normalize();
+    if(anchor){}
+    else if(layout==='linear'){var ang=THREE.MathUtils.clamp(Math.acos(THREE.MathUtils.clamp(nn.y,-1,1)),(HOME.R+r.R+GAP)/Rg,Math.PI-(SOUTH.R+r.R+GAP)/Rg);nn.set(0,Math.cos(ang),Math.sin(ang));}
+    else if(layout==='circular'){var ph=Math.atan2(nn.z,nn.x);nn.set(Math.sin(ARC_LAT)*Math.cos(ph),Math.cos(ARC_LAT),Math.sin(ARC_LAT)*Math.sin(ph));}
+    var p=globeNormalToFlat(nn,new V3());moved+=Math.abs(p.x-rp.x)+Math.abs(p.z-rp.z);
+    r.pt={x:p.x,z:p.z,ry:faceYaw(nn,anchor?flatToGlobeNormal(anchor.x,anchor.z,new V3()):Y)};assign(r);
+   });
+   if(worst<.05||moved<.01)break;
+  }
+ }
+ /* linear: after relaxing, re-space the row of roots so they stay in order and never stack (spill toward home if the pole end is full) */
+ function spaceLine(){
+  var rs=TARGETS.slice().sort(function(a,b){return a.pt.z-b.pt.z;}),n=rs.length,i,g=function(a,b){return a.R+b.R+GAP;},
+   lo=HOME.R+GAP+rs[0].R,hi=Math.PI*Rg-SOUTH.R-GAP-rs[n-1].R;
+  rs[0].pt.z=Math.max(rs[0].pt.z,lo);
+  for(i=1;i<n;i++)rs[i].pt.z=Math.max(rs[i].pt.z,rs[i-1].pt.z+g(rs[i],rs[i-1]));
+  if(rs[n-1].pt.z>hi){rs[n-1].pt.z=hi;for(i=n-2;i>=0;i--)rs[i].pt.z=Math.min(rs[i].pt.z,rs[i+1].pt.z-g(rs[i],rs[i+1]));}
+  rs.forEach(function(r){r.pt={x:0,z:r.pt.z,ry:Math.PI};});
+ }
+ function layoutTree(){
+  TARGETS.forEach(assign);
+  if(TARGETS.some(function(r){return r.kids.length&&r.expanded;})){relax();if(layout==='linear'&&!anchor){spaceLine();TARGETS.forEach(assign);}}
+ }
+ function rebuildAll(){
+  ALL.length=0;ALL.push(HOME);
+  TARGETS.forEach(function w(n){ALL.push(n);n.kids.forEach(function(k){if(!k.dying)w(k);});});
+  ALL.push(SOUTH);
+ }
+ function emitTree(){window.dispatchEvent(new CustomEvent('zonetree',{detail:{}}));}
+
+ /* ---- the strings: a glowing ribbon hugging the ground (or the globe) from a pad's rim to each child's rim, with beads running along it ---- */
+ function makeString(k){
+  var geo=new THREE.BufferGeometry(),pos=new Float32Array(SN*6),idx=[],i;
+  geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  for(i=0;i<SN-1;i++){var a=i*2;idx.push(a,a+1,a+2,a+1,a+3,a+2);}
+  geo.setIndex(idx);
+  var col=new THREE.Color(k.parent.flag).lerp(new THREE.Color(k.flag),.5).multiplyScalar(1.7),
+   mat=new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:.9,depthWrite:false,side:THREE.DoubleSide,toneMapped:false,fog:false}),
+   mesh=new THREE.Mesh(geo,mat);mesh.frustumCulled=false;mesh.renderOrder=23;mesh.visible=false;scene.add(mesh);
+  var bm=new THREE.MeshBasicMaterial({color:new THREE.Color(0xffffff).lerp(col,.35),toneMapped:false,fog:false,transparent:true,opacity:.95}),beads=[];
+  for(i=0;i<2;i++){var b=new THREE.Mesh(new THREE.SphereGeometry(.15,10,8),bm);b.frustumCulled=false;b.visible=false;scene.add(b);beads.push(b);}
+  k.str={mesh:mesh,geo:geo,pos:pos,mat:mat,bm:bm,beads:beads,pts:new Float32Array(SN*3),nrm:new Float32Array(SN*3),ph:Math.random()*6.28};
+ }
+ var _s0=new V3(),_s1=new V3(),_sn=new V3(),_st=new V3(),_ss=new V3();
+ function updateString(k){
+  var s=k.str,p=k.parent,f=THREE.MathUtils.clamp(k.grow/.6,0,1),gl=landscapeMode==='globe',i,pts=s.pts,nr=s.nrm,vis=false,hw=.07;
+  f=f*f*(3-2*f);
+  if(f>.005){
+   var s0=p.R*.92,s1;
+   if(gl){
+    flatToGlobeNormal(p.x,p.z,_s0);flatToGlobeNormal(k.x,k.z,_s1);
+    var T=Math.acos(THREE.MathUtils.clamp(_s0.dot(_s1),-1,1));s1=T*Rg-k.R*.92;
+    if(T>1e-4&&s1>s0+.1){vis=true;var se=s0+(s1-s0)*f,sT=Math.sin(T);
+     for(i=0;i<SN;i++){var sd=s0+(se-s0)*i/(SN-1),ph=sd/Rg;
+      _sn.copy(_s0).multiplyScalar(Math.sin(T-ph)/sT).addScaledVector(_s1,Math.sin(ph)/sT).normalize();
+      pts[i*3]=GLOBE.center.x+_sn.x*(Rg+.14);pts[i*3+1]=GLOBE.center.y+_sn.y*(Rg+.14);pts[i*3+2]=GLOBE.center.z+_sn.z*(Rg+.14);
+      nr[i*3]=_sn.x;nr[i*3+1]=_sn.y;nr[i*3+2]=_sn.z;}}
+   }else{
+    var dx=k.x-p.x,dz=k.z-p.z,L=Math.hypot(dx,dz);s1=L-k.R*.92;
+    if(L>1e-4&&s1>s0+.1){vis=true;var se2=s0+(s1-s0)*f,ux=dx/L,uz=dz/L;
+     for(i=0;i<SN;i++){var sd2=s0+(se2-s0)*i/(SN-1);pts[i*3]=p.x+ux*sd2;pts[i*3+1]=.13;pts[i*3+2]=p.z+uz*sd2;nr[i*3]=0;nr[i*3+1]=1;nr[i*3+2]=0;}}
+   }
+  }
+  s.mesh.visible=vis;s.beads[0].visible=s.beads[1].visible=vis;
+  if(!vis)return;
+  var pos=s.pos;
+  for(i=0;i<SN;i++){
+   var a=Math.max(0,i-1)*3,b=Math.min(SN-1,i+1)*3;
+   _st.set(pts[b]-pts[a],pts[b+1]-pts[a+1],pts[b+2]-pts[a+2]);_sn.set(nr[i*3],nr[i*3+1],nr[i*3+2]);
+   _ss.crossVectors(_sn,_st);var sl=_ss.length();if(sl<1e-9)_ss.set(hw,0,0);else _ss.multiplyScalar(hw/sl);
+   pos[i*6]=pts[i*3]-_ss.x;pos[i*6+1]=pts[i*3+1]-_ss.y;pos[i*6+2]=pts[i*3+2]-_ss.z;
+   pos[i*6+3]=pts[i*3]+_ss.x;pos[i*6+4]=pts[i*3+1]+_ss.y;pos[i*6+5]=pts[i*3+2]+_ss.z;
+  }
+  s.geo.attributes.position.needsUpdate=true;
+  s.mat.opacity=.78+.2*Math.sin(t*3+s.ph);
+  for(var j=0;j<2;j++){
+   var u=((t*.3+s.ph*.16+j*.5)%1)*(SN-1),i0=Math.floor(u),fr=u-i0,i1=Math.min(SN-1,i0+1),q=s.beads[j];
+   q.position.set(pts[i0*3]*(1-fr)+pts[i1*3]*fr+nr[i0*3]*.1,pts[i0*3+1]*(1-fr)+pts[i1*3+1]*fr+nr[i0*3+1]*.1,pts[i0*3+2]*(1-fr)+pts[i1*3+2]*fr+nr[i0*3+2]*.1);
+   q.scale.setScalar(.8+.5*Math.sin(Math.PI*((u/(SN-1)))));
+  }
+ }
+ function disposeString(k){
+  var s=k.str;if(!s)return;scene.remove(s.mesh);s.geo.dispose();s.mat.dispose();
+  s.beads.forEach(function(b){scene.remove(b);b.geometry.dispose();});s.bm.dispose();k.str=null;
+ }
+
+ /* ---- growing and retracting ---- */
+ function makeNode(par,i){
+  var d=par.depth+1,rt=par.root,names=d===1?CHILD_NAMES[rt.id]:ROMAN,sc=DSC[d],id=par.id+'.'+(i+1),num=par.num+'.'+(i+1),label=names[i],
+   c={id:id,label:label,flag:variant(par.flag,i),spots:par.spots,spotI:par.spotI*.9,projI:par.projI,bg:par.bg,amb:par.amb,
+    depth:d,parent:par,root:rt,kids:[],expanded:false,sc:sc,R:TR*sc,isText:true,grow:0,delay:i*.12,dying:false,letters:[],emptyTime:0,
+    x:par.x,z:par.z,_yaw:par._yaw||0,num:num,side:par.side,
+    content:{kicker:num+' · '+rt.id,title:label.charAt(0)+label.slice(1).toLowerCase(),body:'Content slot — to be determined.',items:[]}};
+  var g=new THREE.Group();g.name='Target zone '+label;g.scale.setScalar(.001);g.visible=false;scene.add(g);c.group=g;
+  c.mats=decals(g,c.flag,.55,c.R);
+  var build=function(){
+   if(c.dead)return;
+   var w=makePhysicalWord(label,c.flag,-1);w.scale.setScalar(sc);g.add(w);
+   c.letters=w.userData.letters;c.letters.forEach(function(l){l.userData.zone=c;l.userData.sc=sc;});
+   g.userData.letters=c.letters;neonLabels.push(g);applyTransform(c);
+  };
+  if(labelFontReady)build();else pendingLabelBuild.push(build);
+  applyTransform(c);
+  return c;
+ }
+ function disposeNode(z){
+  if(z.dead)return;
+  z.kids.slice().forEach(disposeNode);z.dead=true;
+  scene.remove(z.group);
+  z.group.traverse(function(o){if(o.geometry)o.geometry.dispose();if(o.material){(Array.isArray(o.material)?o.material:[o.material]).forEach(function(m){m.dispose();});}});
+  var i=neonLabels.indexOf(z.group);if(i>=0)neonLabels.splice(i,1);
+  i=TEXTS.indexOf(z);if(i>=0)TEXTS.splice(i,1);
+  if(z.parent&&z.parent.kids){i=z.parent.kids.indexOf(z);if(i>=0)z.parent.kids.splice(i,1);}
+  delete byId[z.id];disposeString(z);
+  if(cur===z){cur=z.parent;emit(cur);}
+  if(shown===z)shown=z.parent;
+ }
+ function expand(node){
+  if(typeof node==='string')node=byId[node];
+  if(!node||!node.isText||node.depth>=MAXDEPTH||node.dying)return false;
+  if(node.expanded)return true;
+  node.expanded=true;
+  if(node.kids.length)node.kids.forEach(function(k){k.dying=false;});
+  else for(var i=0;i<KIDS;i++){var k=makeNode(node,i);node.kids.push(k);TEXTS.push(k);byId[k.id]=k;makeString(k);}
+  rebuildAll();layoutTree();emitTree();
+  return true;
+ }
+ function killNode(k){k.kids.forEach(killNode);k.expanded=false;k.dying=true;}
+ function collapse(node){
+  if(typeof node==='string')node=byId[node];
+  if(!node||!node.expanded)return false;
+  node.expanded=false;node.kids.forEach(killNode);
+  rebuildAll();layoutTree();emitTree();
+  return true;
+ }
+ function collapseAll(){TARGETS.forEach(function(r){collapse(r);});}
+ /* landing on a zone keeps the path down to it open, opens the zone itself, and retracts every other branch */
+ function branchTo(z){
+  var keep=[],n;for(n=z;n&&n!==HOME;n=n.parent)keep.push(n);
+  TARGETS.forEach(function sweep(q){if(q.expanded&&keep.indexOf(q)<0)collapse(q);q.kids.forEach(function(k){sweep(k);});});
+  if(!z.dying&&z.depth<MAXDEPTH)expand(z);
+ }
+ /* ---- RE-CENTRE: the arrangement follows him. Landing on a target T keeps T where it is and lays the other targets out around T
+         (in the active layout's flavour), in the cap of the globe he can actually see, with HOME, the south pole, T's own branches
+         and each other as obstacles so nothing overlaps. Landing back on HOME restores the canonical layout. ---- */
+ function anchorPlace(T){
+  var n0=flatToGlobeNormal(T.x,T.z,new V3()),hn=flatToGlobeNormal(HOME.x,HOME.z,new V3()),
+   f=hn.clone().addScaledVector(n0,-hn.dot(n0)).negate();            /* forward: away from home (where T's branches fan out) */
+  if(f.lengthSq()<1e-8){f.set(1,0,0).addScaledVector(n0,-n0.x);if(f.lengthSq()<1e-8)f.set(0,0,1);}
+  f.normalize();var rt=new V3().crossVectors(n0,f).normalize(),i,j,k;
+  function pos(L,th){var a=L/Rg,d=f.clone().multiplyScalar(Math.cos(th)).addScaledVector(rt,Math.sin(th));return n0.clone().multiplyScalar(Math.cos(a)).addScaledVector(d,Math.sin(a)).normalize();}
+  var obs=[{n:hn,R:HOME.R},{n:flatToGlobeNormal(SOUTH.x,SOUTH.z,new V3()),R:SOUTH.R},{n:n0,R:T.R}];
+  slotsFor(T).forEach(function(q){obs.push({n:flatToGlobeNormal(q.x,q.z,new V3()),R:TR*DSC[1]});});
+  var others=TARGETS.filter(function(r){return r!==T;}),m=others.length,P=[],rg=rng(seed+101),MAXD=17;
+  others.forEach(function(r,idx){
+   if(layout==='linear'){var sp=2*TR+GAP+.8,lat=(idx%2?1:-1)*(Math.floor(idx/2)+1)*sp;P.push(pos(Math.hypot(lat,3),Math.atan2(lat,-3)));}
+   else if(layout==='random'){
+    var best=null,bs=-1e9;
+    for(k=0;k<140;k++){var c=pos(9.5+rg()*7.5,(rg()*2-1)*Math.PI),sc=1e9;
+     obs.forEach(function(o){sc=Math.min(sc,Math.acos(THREE.MathUtils.clamp(c.dot(o.n),-1,1))*Rg-(o.R+r.R+GAP));});
+     P.forEach(function(q){sc=Math.min(sc,Math.acos(THREE.MathUtils.clamp(c.dot(q),-1,1))*Rg-(2*r.R+GAP));});
+     if(sc>bs){bs=sc;best=c;}}
+    P.push(best);
+   }else P.push(pos(15,Math.PI+(idx-(m-1)/2)*.62*Math.PI));          /* circular: a fan around him, centred on the home side */
   });
+  for(var it=0;it<90;it++){
+   var moved=0;
+   for(i=0;i<m;i++){
+    var a=P[i],acc=new V3(),R_=others[i].R;
+    function shove(nb,Rb){var c=THREE.MathUtils.clamp(a.dot(nb),-1,1),d=Math.acos(c)*Rg,need=R_+Rb+GAP;if(d>=need)return;
+     var tg=a.clone().addScaledVector(nb,-c);if(tg.lengthSq()<1e-10)tg.copy(rt);tg.normalize();acc.addScaledVector(tg,need-d);}
+    obs.forEach(function(o){shove(o.n,o.R);});
+    for(j=0;j<m;j++)if(j!==i)shove(P[j],others[j].R);
+    var dT=Math.acos(THREE.MathUtils.clamp(a.dot(n0),-1,1))*Rg;
+    if(dT>MAXD){var pull=n0.clone().addScaledVector(a,-a.dot(n0));if(pull.lengthSq()>1e-10)acc.addScaledVector(pull.normalize(),(dT-MAXD)*.6);}   /* stay inside the cap he can see */
+    var len=Math.min(acc.length(),1.2);if(len<.004)continue;
+    var dir=acc.normalize().addScaledVector(a,-acc.dot(a)).normalize(),a2=len/Rg;
+    P[i]=a.clone().multiplyScalar(Math.cos(a2)).addScaledVector(dir,Math.sin(a2)).normalize();moved+=len;
+   }
+   if(moved<.01)break;
+  }
+  others.forEach(function(r,idx){var q=globeNormalToFlat(P[idx],new V3());r.pt={x:q.x,z:q.z,ry:faceYaw(P[idx],n0)};});
+  T.pt={x:T.x,z:T.z,ry:T._yaw||0};
+ }
+ function place(snap){
+  if(anchor)anchorPlace(anchor);
+  else{var out=LAYOUTS[layout](TARGETS.length);
+  TARGETS.forEach(function(z,i){z.pt=out[i];});}
+  layoutTree();
+  if(snap)TEXTS.forEach(function(z){var p=z.pt;if(!p)return;z.x=p.x;z.z=p.z;z._yaw=p.ry;applyTransform(z);});
  }
  function setLayout(name,snap){
   if(!LAYOUTS[name])return layout;
   if(name==='random')seed=(Math.random()*1e9)|0;   /* pressing Random again re-rolls */
+  if(snap)anchor=null;   /* a snapped layout is the scene reset: back to the home arrangement */
   layout=name;place(!!snap);
   window.dispatchEvent(new CustomEvent('zonelayout',{detail:{layout:layout}}));
   return layout;
  }
  var q0=(new URLSearchParams(location.search)).get('layout');
  layout=LAYOUTS[q0]?q0:'circular';place(true);
+ var qb=(new URLSearchParams(location.search)).get('branch');
+ if(qb)setTimeout(function(){if(byId[qb])branchTo(byId[qb]);},400);
 
  var cur=HOME,shown=HOME,fade=1,t=0,goal=new THREE.Vector3(),col=new THREE.Color(),started=false,ambient=null;
  function emit(z){window.dispatchEvent(new CustomEvent('zonechange',{detail:{id:z.id,zone:z}}));}
- function enter(z){cur=z;emit(z);}
+ function standingOnHome(){if(!astro)return false;if(landscapeMode==='globe'){var pn=_globeV.copy(Pc).sub(GLOBE.center).normalize();flatToGlobeNormal(HOME.x,HOME.z,_globeN);return Math.acos(THREE.MathUtils.clamp(pn.dot(_globeN),-1,1))*GLOBE.radius<HOME.R+.5;}return Math.hypot(Pc.x-HOME.x,Pc.z-HOME.z)<HOME.R+.5;}
+ function enter(z){cur=z;emit(z);
+  if(z.isText){if(z.root!==anchor){anchor=z.root;place(false);}branchTo(z);}   /* landing on a target: the scene re-arranges around where he now stands */
+  else if(z===HOME&&anchor&&standingOnHome()){anchor=null;place(false);}        /* back on the home pad: the home arrangement returns (empty ground between pads does not count) */
+ }
  function showImage(z){   /* swapped while the projector is dark; every zone projects the procedural light in its own tint */
   shown=z;
   secretMenu.set({projector:z.projI>0,intensity:z.projI,type:'procedural',color:0xffffff});
   secretMenu.tint(z.flag);
  }
  return {
-  home:HOME,targets:TARGETS,list:ALL,R:R,impact:labelImpact,
+  home:HOME,targets:TARGETS,texts:TEXTS,list:ALL,R:R,impact:labelImpact,expand:function(id){var z=typeof id==='string'?byId[id]:id;if(!z||!z.isText)return false;branchTo(z);return !!z.expanded;},collapse:collapse,collapseAll:collapseAll,maxDepth:MAXDEPTH,
   layouts:Object.keys(LAYOUTS),setLayout:setLayout,get layout(){return layout;},
   get:function(id){return byId[id]||null;},
   get active(){return cur;},get id(){return cur.id;},
@@ -932,15 +1205,23 @@ var ZONES=(function(){
    t+=dt;
    cloths.forEach(function(c){var a=c.geo.attributes.position,col=c.geo.attributes.color;for(var i=0;i<a.count;i++){var x=c.base[i*3],ph=x*4.2-t*3.4+c.ph;a.setZ(i,Math.sin(ph)*.13*x);if(col){var s=Math.cos(ph)*.546*x+Math.sin(ph)*.13,sd=.55+.45*Math.min(1,Math.abs((s*.35+.9)/Math.sqrt(1+s*s)));col.setXYZ(i,sd,sd,sd);}}a.needsUpdate=true;if(c.geo.attributes.color)c.geo.attributes.color.needsUpdate=true;});
    /* glide each target to its layout slot (shortest turn for rotation) */
-   var ease=1-Math.exp(-dt*2.2);
-   TARGETS.forEach(function(z){
-    var p=z.pt;if(!p)return;
+   var ease=1-Math.exp(-dt*2.2),gone=null;
+   TEXTS.forEach(function(z){
+    if(z.depth>0){   /* branches grow out of (and retract into) their parent */
+     if(z.dying)z.grow-=dt/.7;else if(z.delay>0)z.delay-=dt;else z.grow=Math.min(1,z.grow+dt/1.1);
+     var gs=THREE.MathUtils.clamp((z.grow-.4)/.6,0,1);gs=gs*gs*(3-2*gs);
+     z.group.scale.setScalar(Math.max(gs,.001));z.group.visible=gs>.01;
+     if(z.dying&&z.grow<=0)(gone||(gone=[])).push(z);
+    }
+    var p=z.dying?{x:z.parent.x,z:z.parent.z,ry:z._yaw||0}:z.pt;if(!p)return;
     z.x+=(p.x-z.x)*ease;z.z+=(p.z-z.z)*ease;
     var d=((p.ry-(z._yaw||0)+Math.PI)%(Math.PI*2)+Math.PI*2)%(Math.PI*2)-Math.PI;z._yaw=(z._yaw||0)+d*ease;
     if(landscapeMode==='globe')applyZoneGlobeTransform(z,z._yaw);else applyZoneSurfaceTransform(z);
    });
+   if(gone){gone.forEach(disposeNode);rebuildAll();emitTree();}
+   TEXTS.forEach(function(z){if(z.str)updateString(z);});
    /* Low-gravity topple physics: each glyph has its own pivot and retains its fallen pose. */
-   TARGETS.forEach(function(zone){
+   TEXTS.forEach(function(zone){
     var occupied=false;if(astro){if(landscapeMode==='globe'){var on=_globeV.copy(Pc).sub(GLOBE.center).normalize();flatToGlobeNormal(zone.x,zone.z,_globeN);occupied=Math.acos(THREE.MathUtils.clamp(on.dot(_globeN),-1,1))*GLOBE.radius<zone.R+1.1;}else occupied=Math.hypot(Pc.x-zone.x,Pc.z-zone.z)<zone.R+1.1;}
     zone.emptyTime=occupied?0:(zone.emptyTime||0)+dt;
     var restore=zone.emptyTime>5.5?Math.min(1,(zone.emptyTime-5.5)/3.4):0;
@@ -964,7 +1245,7 @@ var ZONES=(function(){
    });
    if(astro&&A.mode!=='fly'){
     /* A touchdown or a walk-through physically clips nearby letters and tips them over. */
-    TARGETS.forEach(function(zone){zone.letters.forEach(function(letter){var u=letter.userData;if(u.cool>0||Math.abs(u.rx)>.9)return;
+    TEXTS.forEach(function(zone){zone.letters.forEach(function(letter){var u=letter.userData;if(u.cool>0||Math.abs(u.rx)>.9)return;
      var frame=letter.parent,wp=letter.getWorldPosition(_zoneLabelWorld),pLocal=frame.worldToLocal(Pc.clone()),wLocal=frame.worldToLocal(wp.clone()),dx=wLocal.x-pLocal.x,dz=wLocal.z-pLocal.z,d=Math.hypot(dx,dz);
      if(d<.82){var sg=dx===0?(Math.random()<.5?-1:1):Math.sign(dx);
       u.vx+=sg*(1.5+Math.min(2,V.length()*.25));u.vz+=(dz===0?1:Math.sign(dz))*.55;u.cool=1.1;
@@ -2414,7 +2695,7 @@ function initPhysics(m){
  /* Mid is the default zoom. Place the camera on the southward tangent so it looks across
     the astronaut toward the north pole; the north flag therefore reads as a horizon marker. */
  zoomT=zoomV=0.34;
- var cameraBearing=new THREE.Vector3(0,MQ_MOBILE.matches?.7:.36,1).normalize();
+ var cameraBearing=new THREE.Vector3(0,Math.tan(EL_MID),1).normalize();
  controls.target.copy(homeT);
  camera.position.copy(homeT).addScaledVector(cameraBearing,camDist);
  camera.far=5000;camera.updateProjectionMatrix();controls.update();
@@ -2552,7 +2833,7 @@ var CHASE={en:!/[?&]chase=0\b/.test(location.search),on:false,drag:false,idle:9,
 flightInput.thr=1;flightInput.bthr=1;
 var FLIPB={t:0,dur:1.05,dir:-1,s:0,ax:new THREE.Vector3(),q:new THREE.Quaternion(),last:0,at:0};
 var FOC={lock:false,t:0,h:new THREE.Vector3(),u:new THREE.Vector3(),q:new THREE.Quaternion(),q2:new THREE.Quaternion()};
-function chaseGate(){return !!(CHASE.en&&MQ_MOBILE.matches&&astro&&A.mode==='fly'&&!A.held&&!landReq&&!outerOrbit&&!globeWide()&&!NAV.on&&!MD.on);}
+function chaseGate(){return !!(CHASE.en&&MQ_STICK.matches&&astro&&A.mode==='fly'&&!A.held&&!landReq&&!outerOrbit&&!globeWide()&&!NAV.on&&!MD.on);}
 controls.addEventListener('start',function(){FOC.lock=false;CHASE.drag=true;CHASE.idle=0;});controls.addEventListener('end',function(){CHASE.drag=false;CHASE.idle=0;});
 var flightStick=document.getElementById('flightStick'),stickPointer=-1,stickDX=0,stickDY=0;
 var flightKeys=Object.create(null),flightKeyX=0,flightKeyY=0,padDX=0,padDY=0;
@@ -3073,7 +3354,7 @@ function coastStart(){
  var sp=COAST.t.length();
  if(sp<COAST.minStart){COAST.on=false;return;}   /* too slow to be worth an orbit: gravity just settles him */
  V.copy(COAST.t);COAST.v0=sp;COAST.h0=CRUISE.r;   /* released speed and altitude: held through the laps */
- var ref=MQ_MOBILE.matches&&!CHASE.on?8:CRUISE.vmax,k=Math.min(1,sp/ref);
+ var ref=MQ_STICK.matches&&!CHASE.on?8:CRUISE.vmax,k=Math.min(1,sp/ref);
  COAST.lim=2*Math.PI*COAST.maxLaps*k*k;           /* swept-angle budget in radians: maxLaps full laps at full speed, k^2 of that when slower */
  COAST.a=sp*sp/(2*COAST.lim*Math.max(CRUISE.r,1)); /* constant deceleration that spends exactly that budget */
  COAST.th=0;COAST.on=true;
@@ -3137,7 +3418,7 @@ function bodyAxes(q){
 }
 function bodyDrive(q){   /* stick / arrows: x = strafe right, y = forward (negative = back), all in his own frame */
  bodyAxes(q);
- if(MQ_MOBILE.matches){   /* mobile: the stick is relative to the screen (right / up as you see them), not to the astronaut */
+ if(MQ_STICK.matches){   /* the stick is relative to the screen (right / up as you see them), not to the astronaut */
   camera.updateMatrixWorld();HD.r.setFromMatrixColumn(camera.matrixWorld,0).normalize();HD.u.setFromMatrixColumn(camera.matrixWorld,1).normalize();
   return flightDrive.copy(HD.r).multiplyScalar(flightInput.x).addScaledVector(HD.u,flightInput.y).normalize();}
  return flightDrive.copy(flightRight).multiplyScalar(flightInput.x).addScaledVector(flightFwdV,flightInput.y).normalize();
@@ -3149,7 +3430,7 @@ function bodyDrive(q){   /* stick / arrows: x = strafe right, y = forward (negat
 /* Mobile zero-G: his boots carry the apparent mass, so the body acts like a weighted pendulum hanging from the lunar surface.
    FEET_K = pendulum stiffness (was 5.8); FEET_DAMP ~ critical damping for it, so he swings upright and stays there instead of wobbling. */
 var FEET_K=10,FEET_DAMP=5.2,
-    GUARD={ceilHard:22,areaMin:30,upright:1.5,uprightDamp:.45},guardN=new THREE.Vector3(),guardA=new THREE.Vector3(),guardH=new THREE.Vector3(),guardQ=new THREE.Quaternion(),mobileFlight=window.matchMedia('(max-width:767px),(max-height:520px)').matches;
+    GUARD={ceilHard:22,areaMin:30,upright:1.5,uprightDamp:.45},guardN=new THREE.Vector3(),guardA=new THREE.Vector3(),guardH=new THREE.Vector3(),guardQ=new THREE.Quaternion(),mobileFlight=true;
 function flightGuard(dt){
  if(!astro||A.mode!=='fly'||A.held||landReq||NAV.on||SINGULARITY.active)return;
  var n=guardN.copy(Pc).sub(C).normalize(),h=Pc.distanceTo(C)-D0;
@@ -3171,7 +3452,7 @@ function flightGuard(dt){
   W.addScaledVector(ax,mag*dt);
   W.addScaledVector(ax,-W.dot(ax)*((mobileFlight&&!CHASE.on)?FEET_DAMP:GUARD.uprightDamp)*dt);
  }
- if(MQ_MOBILE.matches&&!CHASE.on&&!flightInput.pitch){   /* mobile: turn about the local vertical until he faces away from the camera (+ any touch yaw) */
+ if(MQ_STICK.matches&&!CHASE.on&&!flightInput.pitch){   /* turn about the local vertical until he faces away from the camera (+ any touch yaw) */
   HD.f.copy(BODY_F).applyQuaternion(Q);HD.f.addScaledVector(n,-HD.f.dot(n));
   camera.getWorldDirection(HD.t);HD.t.addScaledVector(n,-HD.t.dot(n));
   if(HD.t.lengthSq()<.0625){HD.t.setFromMatrixColumn(camera.matrixWorld,1);HD.t.addScaledVector(n,-HD.t.dot(n));}   /* looking straight down: screen-up is "away" */
@@ -3183,13 +3464,13 @@ function flightGuard(dt){
    W.addScaledVector(n,(5*herr-3.2*W.dot(n))*dt);
   }
  }
- if(MQ_MOBILE.matches||(CRUISE.on&&landscapeMode!=='globe')){   /* mobile: the screen-relative stick can push him straight up / outward, and he keeps coasting after release.
+ if(MQ_STICK.matches||(CRUISE.on&&landscapeMode!=='globe')){   /* mobile: the screen-relative stick can push him straight up / outward, and he keeps coasting after release.
     Soft walls inside the hard limits stop that from tripping the portal return (which looked like a snap to somewhere else). */
   var vr=V.dot(n),fc=THREE.MathUtils.smoothstep(h,GUARD.ceilHard-9,GUARD.ceilHard-4);
   if(vr>0&&fc>0)V.addScaledVector(n,-vr*(fc>=1?1:Math.min(1,8*dt*fc)));
   var ox=Pc.x-ZONES.home.x,oz=Pc.z-ZONES.home.z,od=Math.hypot(ox,oz),fp=THREE.MathUtils.smoothstep(od,outerLimit-12,outerLimit-6);
   if(fp>0&&od>1e-4&&!(CHASE.on&&landscapeMode==='globe')){var vo=(V.x*ox+V.z*oz)/od;if(vo>0){var kk=vo*(fp>=1?1:Math.min(1,8*dt*fp));V.x-=ox/od*kk;V.z-=oz/od*kk;}}
-  if(MQ_MOBILE.matches&&!CHASE.on&&V.length()>8)V.multiplyScalar(1-Math.min(.5,3*dt)*(1-8/V.length()));   /* ease down to a max cruise speed */
+  if(MQ_STICK.matches&&!CHASE.on&&V.length()>8)V.multiplyScalar(1-Math.min(.5,3*dt)*(1-8/V.length()));   /* ease down to a max cruise speed */
  }
 }
 /* mobile: dragging a finger sideways on empty screen yaws him in the air (no grabbing) */
@@ -3212,7 +3493,7 @@ function chaseCam(dt,dir){
   if(dh.lengthSq()<1e-4)dh.copy(CHASE.H).negate();else dh.normalize();
   var want=CHASE.b.copy(CHASE.H).negate(),ang=Math.atan2(n.dot(CHASE.c.crossVectors(dh,want)),dh.dot(want))*k*pull;
   dir.applyAxisAngle(n,ang);
-  var e0=Math.asin(THREE.MathUtils.clamp(dir.dot(n),-1,1)),e1=e0+((.3+Math.min(.12,sp*.012))-e0)*k*pull*.7;   /* ~17-24 deg above the horizon, a touch higher when fast */
+  var e0=Math.asin(THREE.MathUtils.clamp(dir.dot(n),-1,1)),e1=e0+((Math.max(.3+Math.min(.12,sp*.012),camElevFloor(zoomV)*(1-lowBlend)))-e0)*k*pull*.7;   /* ~17-24 deg above the horizon, a touch higher when fast */
   dh.copy(dir).addScaledVector(n,-dir.dot(n));if(dh.lengthSq()>1e-6){dh.normalize();dir.copy(dh).multiplyScalar(Math.cos(e1)).addScaledVector(n,Math.sin(e1));}
   fT=45+Math.min(14,Math.max(0,sp-2)*1.4);   /* speed kick: the FOV opens up as he accelerates */
  }else{CHASE.hv=false;if(A.mode!=='fly')FOC.lock=false;}
@@ -4153,11 +4434,11 @@ function zoneAt(e){
  setRay(e);
  /* Clicking a neon letter itself counts as clicking its zone (letters are tall and often sit off the ground-plane hit). */
  try{
-  var LT=[];ZONES.targets.forEach(function(z){if(z.letters)z.letters.forEach(function(l){LT.push(l);});});
+  var LT=[];ZONES.texts.forEach(function(z){if(z.letters&&!z.dying&&z.group&&z.group.visible)z.letters.forEach(function(l){LT.push(l);});});
   if(LT.length){
    var hs=ray.intersectObjects(LT,true).filter(function(h){return h.object&&h.object.isMesh;});
    if(hs.length){var o=hs[0].object;while(o&&!(o.userData&&o.userData.neonLetter))o=o.parent;
-    var lz=o&&ZONES.targets[o.userData.zoneIndex];if(lz)return lz;}
+    var lz=o&&(o.userData.zone||ZONES.targets[o.userData.zoneIndex]);if(lz)return lz;}
   }
  }catch(_e){}
  /* same ground sphere + magnet as the reticle, so a click lands on the zone the reticle was locked to (works in globe view too) */
@@ -4220,14 +4501,24 @@ el.addEventListener('pointerup',function(e){
  /* Esc from inside the panel closes it on small screens (otherwise Esc stays the scene's portal-home key) */
  root.addEventListener('keydown',function(e){if(e.key==='Escape'&&isSmall()&&!isClosed()){e.stopPropagation();setClosed(true);try{title.focus();}catch(_e){}}});
 
- /* ---- jump list: one link per zone, home first, south pole last ---- */
- ZONES.list.forEach(function(z,i){
-  var li=document.createElement('li'),b=document.createElement('button');
-  b.type='button';b.dataset.id=z.id;b.style.setProperty('--c',hex(z.flag));b.setAttribute('aria-label','Fly to '+z.label);b.title='Fly to '+z.label;
-  b.innerHTML='<i class="zp-led"></i><span class="zp-n">'+i+'</span><span class="zp-name">'+esc(z.label)+'</span>';
-  b.addEventListener('click',function(){jumpToZone(z);b.blur();if(isSmall())setClosed(true);});
-  li.appendChild(b);list.appendChild(li);
- });
+ /* ---- jump list: one link per zone (branches indented under what they hang from), home first, south pole last ---- */
+ var collapseBtn=document.getElementById('zpCollapse');
+ function buildList(){
+  list.innerHTML='';
+  ZONES.list.forEach(function(z,i){
+   var li=document.createElement('li'),b=document.createElement('button');
+   li.className='zp-d'+(z.depth||0);
+   b.type='button';b.dataset.id=z.id;b.style.setProperty('--c',hex(z.flag));b.setAttribute('aria-label','Fly to '+z.label);b.title='Fly to '+z.label;
+   b.innerHTML='<i class="zp-led"></i><span class="zp-n">'+esc(z.num||z.index||i)+'</span><span class="zp-name">'+esc(z.label)+'</span>';
+   b.addEventListener('click',function(){jumpToZone(z);b.blur();if(isSmall())setClosed(true);});
+   li.appendChild(b);list.appendChild(li);
+  });
+  if(collapseBtn)collapseBtn.hidden=!ZONES.texts.some(function(z){return z.depth>0&&!z.dying;});
+  paintActive();sched();
+ }
+ if(collapseBtn)collapseBtn.addEventListener('click',function(){ZONES.collapseAll();collapseBtn.blur();});
+ window.addEventListener('zonetree',buildList);
+ buildList();
  function paintLayout(){segs.forEach(function(x){x.setAttribute('aria-pressed',x.dataset.layout===ZONES.layout?'true':'false');});}
  function paintActive(){var z=ZONES.active;if(!z)return;root.style.setProperty('--zc',hex(z.flag));now.textContent=z.label;
   list.querySelectorAll('button').forEach(function(b){var on=b.dataset.id===z.id;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');});}
@@ -4530,12 +4821,11 @@ if(!astro)return;
   }else if(FOC.t>0&&!A.held&&!landReq){   /* focus: stand him back up so his facing reads as screen-up */
    FOC.t-=dt;FOC.u.set(0,1,0).applyQuaternion(Q);
    FOC.q.setFromUnitVectors(FOC.u,FOC.h.copy(Pc).sub(C).normalize());FOC.q2.identity().slerp(FOC.q,Math.min(1,dt*6));Q.premultiply(FOC.q2).normalize();W.set(0,0,0);}
-  var desktopStick=!MQ_MOBILE.matches&&(Math.abs(stickDX)+Math.abs(stickDY)>.075);
-   /* Desktop joystick is an astronaut-relative surface controller: engage the same curved, altitude-held cruise envelope as direct forward flight. Mobile retains its independent screen-relative / zero-G behaviour. */
-   var _cr=!A.held&&!landReq&&!NAV.on&&!!(flightInput.forward||flightInput.backward||flightInput.arc||flightKeyFine||desktopStick||(MQ_MOBILE.matches&&!CHASE.on&&outerOrbit&&flightInput.active&&!flightInput.lower));
-  if(_cr&&!CRUISE.on)CRUISE.r=THREE.MathUtils.clamp(Pc.distanceTo(C),D0+.8,D0+GUARD.ceilHard-3);   /* hold the altitude he had when thrust began */
+  var _cr=!A.held&&!landReq&&!NAV.on&&!!(flightInput.forward||flightInput.backward||flightInput.arc||flightKeyFine||(MQ_STICK.matches&&!CHASE.on&&outerOrbit&&flightInput.active&&!flightInput.lower)||(stickPointer!==-1&&flightInput.active&&!flightInput.lower));
+  if(_cr&&!CRUISE.on)CRUISE.r=THREE.MathUtils.clamp(Pc.distanceTo(C),D0+.8,D0+(stickPointer!==-1?ORB.hMax:GUARD.ceilHard-3));   /* hold the altitude he had when thrust began */
   CRUISE.on=coastGate(_cr)||_cr;
-  if(CRUISE.on&&flightInput.lower)CRUISE.r=Math.max(D0+.8,CRUISE.r-4.2*dt);   /* X / B still bleeds altitude while cruising */
+  if(CRUISE.on&&flightInput.lower)CRUISE.r=Math.max(D0+.8,CRUISE.r-4.2*dt);
+  if(CRUISE.on&&stickPointer!==-1&&CRUISE.r>D0+ORB.hMax)CRUISE.r=Math.max(D0+ORB.hMax,CRUISE.r-5*dt);   /* joystick flight settles into low surface orbit, never deep space */   /* X / B still bleeds altitude while cruising */
   if(CRUISE.on&&_cr&&!COAST.on&&landscapeMode==='globe'&&!flightInput.lower&&!flightInput.backward)CRUISE.r=Math.min(D0+ORB.hMax,CRUISE.r+ORB.climb*dt*Math.min(1,V.length()/3)*(1-THREE.MathUtils.smoothstep(CRUISE.r-D0,ORB.hMax-2,ORB.hMax)));   /* forward thrust: altitude rises gradually, capped inside the planet's pull */
   if(!A.held&&flightInput.active){bodyDrive(Q);
    if(CRUISE.on&&!flightInput.forward){if(!cruiseTangent(flightDrive,null))flightDrive.set(0,0,0);}   /* stick: ground-plane only */
@@ -4546,7 +4836,7 @@ if(!astro)return;
     flightDrive.copy(directFlightHeading);V.addScaledVector(flightDrive,dt*5.4*flightInput.thr);   /* W/T: along the surface, heading captured at key-down */
     spinHold=Math.max(spinHold,.12);
    }
-    var mobJ=MQ_MOBILE.matches,lift=mobJ?Math.hypot(flightInput.x,flightInput.y):Math.max(0,flightInput.y),side=mobJ?0:Math.abs(flightInput.x);V.addScaledVector(flightDrive,dt*(flightInput.fine?.4:1)*(2.0+lift*5.8+side*2.2)*(CHASE.on&&flightInput.forward?flightInput.thr:1));   /* fine diagonals = 40% thrust */
+    var mobJ=MQ_STICK.matches,lift=mobJ?Math.hypot(flightInput.x,flightInput.y):Math.max(0,flightInput.y),side=mobJ?0:Math.abs(flightInput.x);V.addScaledVector(flightDrive,dt*(flightInput.fine?.4:1)*(2.0+lift*5.8+side*2.2)*(CHASE.on&&flightInput.forward?flightInput.thr:1));   /* fine diagonals = 40% thrust */
    /* diagonals (A+W, D+W, F+T, H+T): the nozzles also torque him. Up+left rolls him counter-clockwise on screen, up+right clockwise. */
    var diag=Math.min(Math.abs(flightInput.x),Math.max(0,flightInput.y));
    if(!landReq&&!mobJ&&!flightInput.fine&&diag>.05){W.addScaledVector(flightFwdV,(flightInput.x<0?-1:1)*Math.min(1,diag*1.45)*4.2*dt);spinHold=.3;}   /* bank into the turn, about his own forward axis */
@@ -4645,9 +4935,9 @@ if(!astro)return;
  var estD=lowPos.lengthSq()>1?lowPos.distanceTo(controls.target):zTan;dd=dd+(estD-dd)*lowBlend;   // low cam: distance follows the zoom
  var dir=nl.copy(camera.position).sub(controls.target).normalize();
  chaseCam(dt,dir);
- if(GR.home>0){GR.home-=dt;dir.lerp(GR.a.set(0,MQ_MOBILE.matches?.7:.36,1).normalize(),Math.min(1,dt*5)).normalize();}
+ if(GR.home>0){GR.home-=dt;dir.lerp(GR.a.set(0,Math.tan(EL_MID),1).normalize(),Math.min(1,dt*5)).normalize();}
  /* Mid / High: keep the camera higher above the horizon (elevation floor ~48 deg at Mid, ~68 deg at High); dragging can still go higher. */
- var minEl=((zoomV<.34?.34:.34+(.9-.34)*Math.min(1,(zoomV-.34)/.33))+(mobTilt?MOB_EL:0))*(1-lowBlend);
+ var minEl=Math.min(EL_MAX,camElevFloor(zoomV)+(mobTilt?.05:0))*(1-lowBlend);
  if(minEl>.01){elR.copy(Pc).sub(C).normalize();var eS=Math.max(-1,Math.min(1,dir.dot(elR)));
   if(Math.asin(eS)<minEl){elT.copy(dir).addScaledVector(elR,-eS);if(elT.lengthSq()<1e-6)elT.crossVectors(elR,Y);if(elT.lengthSq()<1e-6)elT.set(1,0,0);elT.normalize();
    elT.multiplyScalar(Math.cos(minEl)).addScaledVector(elR,Math.sin(minEl));dir.lerp(elT,.12).normalize();}}
@@ -5398,6 +5688,12 @@ html[data-theme="neon"] #spinCorner{background:rgba(8,12,30,.82);border-color:rg
 #zonePanel .zp-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #zonePanel .zp-list button:hover{background:rgba(255,255,255,.05)}
 #zonePanel .zp-list button:active{background:rgba(60,83,115,.55);transform:scale(.985)}
+#zonePanel .zp-collapse{flex:none;height:30px;border:1px solid rgba(190,218,255,.2);border-radius:9px;background:rgba(19,29,46,.6);color:#c6ddf4;font-size:9px;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+#zonePanel .zp-collapse[hidden]{display:none}
+#zonePanel .zp-collapse:hover{border-color:rgba(190,218,255,.5);color:#fff}
+#zonePanel .zp-d1{padding-left:14px}#zonePanel .zp-d2{padding-left:26px}
+#zonePanel .zp-d1 button,#zonePanel .zp-d2 button{min-height:32px;font-size:11px}
+#zonePanel .zp-d1 .zp-led{width:10px;height:10px}#zonePanel .zp-d2 .zp-led{width:8px;height:8px}
 #zonePanel .zp-list button.on{border-color:color-mix(in srgb,var(--c) 70%,transparent);background:color-mix(in srgb,var(--c) 18%,rgba(19,29,46,.74));color:#fff}
 
 /* ---- touch / small screens: its own pill, left of the auto-rotate corner button; opens downward into the full panel ---- */
@@ -5522,35 +5818,21 @@ html[data-theme="neon"] #topRight .tr-grip{color:#a6ecf7}
 @media (max-height:520px) and (orientation:landscape){#flightStick{left:calc(80px + env(safe-area-inset-left,0px))!important}}
 html[data-theme="noir"] #flightStick .stk-btn{border-color:#ffffff77;background:#000c;color:#fff}
 </style>
-
-<style id="desktop-flight-stick">
-/* Desktop gets the same flight-stick composition as mobile: centred concentric joystick,
-   Focus control on the left, Flip control on the right. It appears only while airborne. */
-@media (min-width:768px) and (min-height:521px) and (pointer:fine){
- #flightStick{
-  position:fixed!important;z-index:79!important;left:50%!important;right:auto!important;
-  top:auto!important;bottom:calc(132px + env(safe-area-inset-bottom,0px))!important;
-  transform:translateX(-50%)!important;width:132px!important;height:132px!important;
-  margin:0;display:none;pointer-events:none;
- }
- #flightStick.visible{display:block!important;pointer-events:auto!important}
- #flightStick:before,#flightStick:after{display:none}
- #flightStick .ring-outer{width:128px;height:128px}
- #flightStick .ring-middle{width:86px;height:86px}
- #flightStick .ring-inner{width:40px;height:40px}
- #flightStick .stk-btn{
-  display:flex;position:absolute;top:50%;margin-top:-26px;width:52px;height:52px;
-  flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0;
-  border-radius:50%;border:1px solid rgba(178,224,255,.55);
-  background:rgba(5,10,20,.8);color:#e8f4ff;
-  font:600 8px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;
-  text-transform:uppercase;touch-action:none;-webkit-tap-highlight-color:transparent;
- }
- #flightStick .stk-btn b{font:400 19px/1 ui-monospace,Menlo,Consolas,monospace}
- #flightStick .stk-btn:active{background:rgba(60,110,150,.75);transform:scale(.94)}
- #stkFocus{right:calc(100% + 10px)}
- #stkFlip{left:calc(100% + 10px)}
+<style id="stick-desktop">
+/* Desktop: same joystick / Focus / Flip arrangement as touch, bottom-left (Focus left of the stick, Flip right). */
+@media (min-width:768px) and (min-height:521px){
+#flightStick.visible{display:block!important;pointer-events:auto!important}
+#flightStick{position:fixed!important;z-index:79!important;left:calc(104px + env(safe-area-inset-left,0px))!important;right:auto!important;top:auto!important;bottom:calc(28px + env(safe-area-inset-bottom,0px))!important;transform:none!important;width:132px!important;height:132px!important;margin:0}
+#flightStick:before,#flightStick:after{display:none}
+#flightStick .ring-outer{width:128px;height:128px}
+#flightStick .ring-middle{width:86px;height:86px}
+#flightStick .ring-inner{width:40px;height:40px}
+#flightStick .stk-btn{display:flex;position:absolute;top:50%;margin-top:-26px;width:52px;height:52px;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0;border-radius:50%;border:1px solid rgba(178,224,255,.55);background:rgba(5,10,20,.8);color:#e8f4ff;font:600 8px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;text-transform:uppercase;touch-action:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#flightStick .stk-btn b{font:400 19px/1 ui-monospace,Menlo,Consolas,monospace}
+#flightStick .stk-btn:hover{border-color:rgba(178,224,255,.9)}
+#flightStick .stk-btn:active{background:rgba(60,110,150,.75);transform:scale(.94)}
+#stkFocus{right:calc(100% + 10px)}
+#stkFlip{left:calc(100% + 10px)}
 }
 </style>
-
 </body></html>
