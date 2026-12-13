@@ -491,7 +491,7 @@ var lowBlend=1,lowPos=new THREE.Vector3(),outerOrbit=false,outerOrbitBlend=0,out
 var zoomT=0.34,zoomV=0.34,topTx=0,topTy=0,topEx=new THREE.Vector3(),topEy=new THREE.Vector3(),topDir=new THREE.Vector3(),XV=new THREE.Vector3(1,0,0),elR=new THREE.Vector3(),elT=new THREE.Vector3();
 var landscapeMoon=null,landscapeMode="surface",surfaceZoomBeforeGlobe=0.34,landscapeCenter=new THREE.Vector3(0,-15.152,0),landscapeCameraDir=new THREE.Vector3(0,.42,.907),landscapeCameraPos=new THREE.Vector3(),landscapeAxisX=new THREE.Vector3(1,0,0);
 /* zoom 0..1: ground -> satellite. Low cam knots = [height above regolith, tangent distance]; top cam knots = distance above him. */
-var ZK_LOW=[[.5,6.4],[4,11],[14,16],[34,4]],ZK_TOP=[11,16,24,38],ZK_N=[9,34,46,54],ZPRE=[0,.34,.67,1],ZNAME=['Ground','Mid','High','Orbit'];
+var ZK_LOW=[[.5,6.4],[4,11],[14,16],[34,4]],ZK_TOP=[11,16,24,38],ZK_N=[9,34,46,54],ZPRE=[.34,.67,1],ZNAME=['Mid','High','Orbit'];
 var controls=new THREE.OrbitControls(camera,renderer.domElement);
 // post-processing: bloom + PSX-style grade (chromatic aberration, vignette, grain, dither, gamma)
 var composer=new THREE.EffectComposer(renderer);
@@ -3959,7 +3959,8 @@ function navArrival(n,fallback,out){
 function navStart(){
  if(!navGetTarget())return;
  try{AUDIO.unlock();}catch(_e){}
- if(MQ_MOBILE.matches&&zoomT<.99){try{window.__setZoom(1);}catch(_e){zoomT=1;}}   /* mobile: travel to a target in the orbital view */
+ /* Ground camera is an automatic travel shot, not a selectable preset. The existing zoom easing swings down from the user's current view. */
+ setZoom(0);
  ORIENT.on=false;
  if(MD.on)mdSet(false);
  clearGroundRightPress();hopRelease();
@@ -4032,6 +4033,8 @@ function navStep(dt){
  var tti=(1-u)*NAV.dur,k=THREE.MathUtils.clamp(1-(tti-touchT)/LEAD,0,1);
  A.lw=Math.min(k*k*(3-2*k),A.lw+dt*PREP_RATE);A.ct=THREE.MathUtils.clamp(touchT-tti,0,touchT);
  if(u>=1){
+  /* Guided travel ends in the standard Mid view, regardless of the camera preset used before departure. */
+  setZoom(.34);
   NAV.on=false;IM.has=false;IM.s=IM.face=IM.yaw=IM.turn=0;IM.on=false;nl.copy(NAV.n1);Pc.copy(C).addScaledVector(nl,D0).add(NAV.offset);V.copy(NAV.offsetV);
   try{AUDIO.land();}catch(_e){}
   if(FX_ON)FX.impact(1.4,0,nl);
