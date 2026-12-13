@@ -191,7 +191,7 @@ apply();})();
 </script>
 <div id="edgePads" aria-hidden="true"><i class="ep" data-x="0" data-y="1"></i><i class="ep" data-x="0" data-y="-1"></i><i class="ep" data-x="-1" data-y="0"></i><i class="ep" data-x="1" data-y="0"></i><i class="ep" data-x="-1" data-y="1"></i><i class="ep" data-x="1" data-y="1"></i><i class="ep" data-x="-1" data-y="-1"></i><i class="ep" data-x="1" data-y="-1"></i></div>
 <div id="flightStick" aria-hidden="true"><i class="ring ring-outer"></i><i class="ring ring-middle"></i><i class="ring ring-inner"></i></div>
-<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space tap: bunny hop · Space hold: boost until fuel runs out · in flight, hold Space to accelerate toward the ground (brief lockout after launch) · Launch / Land button · right-click on ground: quick tap bunny hop · hold to launch · steer in space with the concentric inertial stick · pack thrusters (both hands mirror): X·B lower · Z·V front-flip · C·N backflip · S·G backward · W·T forward · A·F arc left · D·H arc right · arrows drive · C toggles outer orbit · M meteor · X Matt Damon · Enter tap: face cursor target · hold Enter: bunnyhop/spacewalk to target · Shift+Enter record</div>
+<div id="hud">Zack.cx — interactive lunar scene<br>grab and throw the astronaut · Space tap: bunny hop · Space hold: boost until fuel runs out · in flight, hold Space to accelerate toward the ground (brief lockout after launch) · Launch / Land button · right-click on ground: quick tap bunny hop · hold to launch · steer in space with the concentric inertial stick · boot + palm thrusters (both hands mirror): X·B lower · Z·V front-flip · C·N backflip · S·G backward · W·T forward · A·F arc left · D·H arc right · arrows drive · C toggles outer orbit · M meteor · X Matt Damon · Enter tap: face cursor target · hold Enter: bunnyhop/spacewalk to target · Shift+Enter record</div>
 <style>
 #flightStick{position:fixed;z-index:24;left:20px;bottom:calc(22px + env(safe-area-inset-bottom,0px));width:156px;height:112px;border:1px solid #9ddcff55;border-radius:50%;background:radial-gradient(ellipse at center,#16304a55 0%,#07101d66 72%,#02060c88 100%);box-shadow:inset 0 0 22px #7acfff18,0 8px 28px #0008;display:none;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 #flightStick.active{display:block}#flightStick:before,#flightStick:after{content:"";position:absolute;pointer-events:none;background:#9ddcff20}
@@ -1075,7 +1075,7 @@ var THEME=(function(){
 // decode + load
 var bin=atob(GLB_B64),buf=new Uint8Array(bin.length);
 for(var i=0;i<bin.length;i++)buf[i]=bin.charCodeAt(i);
-var mixer=null,landingMixer=null,landingAction=null,landingClip=null,clock=new THREE.Clock();
+var mixer=null,landingMixer=null,landingAction=null,landingClip=null,clock=new THREE.Clock(),ASTRO_BIND_Q={};
 new THREE.GLTFLoader().parse(buf.buffer,"",function(gltf){
   var m=gltf.scene;
   m.traverse(function(o){if(o.isSkinnedMesh)o.frustumCulled=false;});
@@ -1089,9 +1089,16 @@ new THREE.GLTFLoader().parse(buf.buffer,"",function(gltf){
       }
     });
   })();
+  /* Cache the imported CC_Base bind rotations BEFORE the idle clip is evaluated.
+     The landing motion comes from a Mixamo/FBX rig, whose local bone axes are not
+     identical to this character's CC_Base rig. */
+  m.updateMatrixWorld(true);
+  ASTRO_BIND_Q={};
+  m.traverse(function(o){
+    if(o.isBone && o.name)ASTRO_BIND_Q[o.name]=o.quaternion.clone();
+  });
   if(gltf.animations.length){mixer=new THREE.AnimationMixer(m);
     gltf.animations.forEach(function(a){mixer.clipAction(a).play();});}
-  m.updateMatrixWorld(true);
   // Globe landscape: the same procedural, seamless regolith sphere used by the referenced mars.html revision.
   // It is a visual landscape toggle only; the current flat-surface flight/physics model remains untouched.
   (function(){
@@ -1398,8 +1405,38 @@ new THREE.GLTFLoader().parse(buf.buffer,"",function(gltf){
         // FBXLoader versions differ in whether the Mixamo namespace separator survives.
         if(!target){Object.keys(map).some(function(k){if(raw.slice(-k.length)===k){target=map[k];return true;}return false;});}
         if(!target||parts[1]!=="quaternion")return;
-        if(!astro.getObjectByName(target))return;
-        var nt=tr.clone();nt.name=target+".quaternion";tracks.push(nt);
+        var targetBone=astro.getObjectByName(target);
+        if(!targetBone)return;
+
+        /* Retarget the ROTATION DELTA, not the Mixamo quaternion itself.
+           Copying source local quaternions directly onto CC_Base bones assumes
+           both rigs share identical rest axes. They do not: the mismatch is most
+           visible at the clavicles, neck and head when the torso folds into the
+           landing crouch, where the skin gets pulled away from its joints. */
+        var sourceBone=fbxScene.getObjectByName(raw);
+        if(!sourceBone){
+          fbxScene.traverse(function(o){
+            if(!sourceBone && o.isBone && o.name &&
+               (o.name===raw || o.name.slice(-node.length)===node))sourceBone=o;
+          });
+        }
+        var sourceRest=sourceBone?sourceBone.quaternion.clone():null;
+        var targetRest=ASTRO_BIND_Q[target]?ASTRO_BIND_Q[target].clone():targetBone.quaternion.clone();
+        var corrected;
+        if(sourceRest){
+          var vals=new Float32Array(tr.values.length),srcQ=new THREE.Quaternion(),
+              deltaQ=new THREE.Quaternion(),dstQ=new THREE.Quaternion();
+          for(var qi=0;qi<tr.values.length;qi+=4){
+            srcQ.fromArray(tr.values,qi);
+            deltaQ.copy(sourceRest).invert().multiply(srcQ);
+            dstQ.copy(targetRest).multiply(deltaQ).normalize();
+            dstQ.toArray(vals,qi);
+          }
+          corrected=new THREE.QuaternionKeyframeTrack(target+".quaternion",tr.times,vals);
+        }else{
+          corrected=tr.clone();corrected.name=target+".quaternion";
+        }
+        tracks.push(corrected);
       });
       if(tracks.length){
         landingClip=new THREE.AnimationClip("falling-to-landing",srcClip.duration,tracks);
@@ -1447,7 +1484,7 @@ function gc(a,n,k){return a.getComponent?a.getComponent(n,k):(k===0?a.getX(n):k=
 var nomD=new THREE.Vector3(),arcDir=new THREE.Vector3(),spinHold=0,flightBack=new THREE.Vector3(),flightInput={x:0,y:0,forward:0,backward:0,lower:0,pitch:0,arc:0,active:false},flightDrive=new THREE.Vector3(),flightRight=new THREE.Vector3(),flightUp=new THREE.Vector3();
 /* palm boosters (launch only): PALM.t counts down the burn; A.pj is the arm 'boost posture' weight; landReq = Land was pressed, descent underway;
    A.st = rec->stand settle (the landing clip's last pose eases into the idle pose instead of snapping) */
-var PALM={t:0,dur:1.1},landReq=false,SETTLE_T=.7;
+var PALM={t:0,dur:1.1},landReq=false;
 /* ================= FX: takeoff cling-trail · landing impact · cosmetic RCS thrusters =================
    Visual effects read the astronaut's state; boot and palm jets additionally feed their off-centre reaction torque
    back into angular velocity. Translation remains owned by the flight integrator to avoid double-applying thrust.
@@ -1455,8 +1492,8 @@ var PALM={t:0,dur:1.1},landReq=false,SETTLE_T=.7;
                is left hanging along his trajectory (drag against the stylised "air" smears it into a wake)
    • landing : soft expanding shock ring hugging the curvature of the moon + a billow of dust rolling out along
                the ground + ballistic pebbles that bounce and settle
-   • thrusters: feet, palms, and 4 tiny backpack-corner cold-gas nozzles on the suit. A fake attitude controller reads his spin and his tilt
-               against the predicted touchdown normal and pulses whichever nozzles would produce that torque;
+   • thrusters: feet and palms only (no jetpack). A fake attitude controller reads his spin and his tilt
+               against the predicted touchdown normal and fires whichever boot / palm jet would produce that torque;
                the boots burn as a braking retro just before contact and blow dust off the ground. */
 var FX=(function(){
  var H=2,ready=false,T=0,relT=-99,ringT=99,ringK=0,ringSeed=0,burnT=0;
@@ -1649,24 +1686,13 @@ var FX=(function(){
   // nozzle bell (lathe), exit toward +Y
   var prof=[[.044,-.038],[.044,-.015],[.022,-.010],[.018,.005],[.040,.040]].map(function(p){return new THREE.Vector2(p[0]*H,p[1]*H);});
   var bellG=new THREE.LatheGeometry(prof,12);
-  // 8 nozzles: [bone, world pos, exhaust dir, kind]  (axial ×4 for pitch/roll, tangential ×2 for yaw, boots ×2 = braking)
+  // 2 boot nozzles: [bone, world pos, exhaust dir, kind]  (boots = braking retro); palm nozzles are added below
   var D=function(a,b,c,d,e){return new THREE.Vector3().addScaledVector(up,a).addScaledVector(fwd,b).addScaledVector(right,c);};
   var P=function(base,a,b,c){return base.clone().addScaledVector(up,a*H).addScaledVector(fwd,b*H).addScaledVector(right,c*H);};
   var fl=bp('CC_Base_L_Foot_0'),fr=bp('CC_Base_R_Foot_3'),hipsB=hipW;
   var defs=[
-   ['CC_Base_Spine02_17',P(sp2,-.03,0,0).addScaledVector(fwd,-backD*1.0),D(-.85,-.32,0),'att'],
-   ['CC_Base_Spine02_17',P(sp2,-.04,0,0).addScaledVector(fwd,frontD*1.0),D(-.85,.32,0),'att'],
-   ['CC_Base_Pelvis_6',P(pel,.02,0,0).addScaledVector(right,-hipsB),D(-.85,0,-.32),'att'],
-   ['CC_Base_Pelvis_6',P(pel,.02,0,0).addScaledVector(right,hipsB),D(-.85,0,.32),'att'],
-   ['CC_Base_Spine02_17',P(sp2,.06,0,0).addScaledVector(fwd,-backD*1.02).addScaledVector(right,-.105*H),D(.1,-.3,-.95),'yaw'],
-   ['CC_Base_Spine02_17',P(sp2,.06,0,0).addScaledVector(fwd,-backD*1.02).addScaledVector(right,.105*H),D(.1,-.3,.95),'yaw'],
    ['CC_Base_L_Foot_0',P(fl,-.045,-.05,0),D(-.95,-.1,0),'boot'],
-   ['CC_Base_R_Foot_3',P(fr,-.045,-.05,0),D(-.95,-.1,0),'boot'],
-   // Four tiny, invisible reaction jets at the backpack corners for precise translation
-   ['CC_Base_Spine02_17',P(sp2,.085,-(backD/H)*1.04,-.075),D(.12,-.25,-.92),'micro','topLeft'],
-   ['CC_Base_Spine02_17',P(sp2,.085,-(backD/H)*1.04,.075),D(.12,-.25,.92),'micro','topRight'],
-   ['CC_Base_Spine02_17',P(sp2,-.085,-(backD/H)*1.04,-.075),D(-.12,-.25,-.92),'micro','bottomLeft'],
-   ['CC_Base_Spine02_17',P(sp2,-.085,-(backD/H)*1.04,.075),D(-.12,-.25,.92),'micro','bottomRight']];
+   ['CC_Base_R_Foot_3',P(fr,-.045,-.05,0),D(-.95,-.1,0),'boot']];
   var bm=new THREE.Vector3(),bs=new THREE.Vector3(),bq=new THREE.Quaternion();
   defs.forEach(function(d){
    var bone=astro.getObjectByName(d[0]);if(!bone)return;
@@ -1677,9 +1703,8 @@ var FX=(function(){
    mesh.position.copy(bone.worldToLocal(d[1].clone()));
    mesh.quaternion.copy(bq).invert().multiply(fq);
    mesh.scale.set(1/(bs.x||1),1/(bs.y||1),1/(bs.z||1));
-   if(d[3]==='micro')mesh.scale.multiplyScalar(.045); // backpack reaction nozzles are deliberately pin-sized beside the boot and palm units
    mesh.visible=false;bone.add(mesh);
-   ths.push({mesh:mesh,mat:mat,kind:d[3],corner:d[4]||'',p:new THREE.Vector3(),d:new THREE.Vector3(),cmd:0,acc:Math.random(),on:0,ea:0,ga:0});
+   ths.push({mesh:mesh,mat:mat,kind:d[3],p:new THREE.Vector3(),d:new THREE.Vector3(),cmd:0,acc:Math.random(),on:0,ea:0,ga:0});
   });
   /* Palm boosters. Mounted in each hand bone's OWN frame so the jet always leaves along the palm normal, whatever the arm is doing.
      Bind pose is a T-pose, palms down, thumbs forward: the palm normal is +X in the left hand bone and -X in the right.
@@ -1746,42 +1771,10 @@ var FX=(function(){
    rq.copy(th.p).sub(Pc);tq.crossVectors(rq,f3.copy(th.d).negate());var tql=tq.length();
    var cosA=tl>1e-4&&tql>1e-5?tau.dot(tq)/(tl*tql):0;
    var want=auth*Math.pow(Math.max(0,cosA),3)*Math.min(1,tl/1.3);
-   // Q/R burn only the upper-right micro-nozzle and yaw the suit left.
-   // E/Y burn only the upper-left micro-nozzle and yaw the suit right.
-   var mYaw=0,mTr=0;
-   if(th.kind==='micro')nomD.copy(th.d);   // this nozzle's own mounted exhaust axis (outward / sideways)
-   if(free&&th.kind==='micro'){
-    var yawLeft=!!(flightKeys.q||flightKeys.r),yawRight=!!(flightKeys.e||flightKeys.y),arcK=flightInput.arc||0;
-    var selected=(yawLeft&&th.corner==='topRight')||(yawRight&&th.corner==='topLeft');
-    if(selected){
-     mYaw=1;
-     upN.copy(YV).applyQuaternion(Q);
-     W.addScaledVector(upN,(yawLeft?1:-1)*2.8*dt);
-     spinHold=.3;
-    }
-    if((arcK<0&&th.corner==='topRight')||(arcK>0&&th.corner==='topLeft'))mYaw=Math.max(mYaw,.85);   // arc: the yaw jet on the outside of the turn
-    if(arcK){mTr=.6;arcDir.copy(BODY_F).applyQuaternion(Q).negate();}                                  // arc: all four push backward = forward drive
-    want=Math.max(want,mYaw);
-   }
    if(free&&flightInput.active){
-    if(th.kind==='boot'){var liftCmd=Math.max(0,flightInput.y);want=Math.max(want,liftCmd*(flightInput.forward?.72:.92));}   /* moving forward: the pack's top jets outgun the boots */
-    else if(th.kind==='hand'){want=Math.max(want,Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.52);}
-    else if(th.kind==='micro'){
-     var backK=!!(flightKeys.s||flightKeys.g),lowerK=!!flightInput.lower||DESC.env>.1,forwardK=!!flightInput.forward;
-     // Forward W/T: the upper backpack pair supplies a little extra forward impulse,
-     // while the lower pair stays quiet. This shifts the thrust line above the COM.
-     var topJet=th.corner==='topLeft'||th.corner==='topRight';
-     if(forwardK&&topJet){mTr=Math.max(mTr,1);arcDir.copy(BODY_F).applyQuaternion(Q).negate().normalize();}
-     // S/G fires all four pack corners forward for backward thrust; X/B vents outward to lower radial altitude.
-     else if(backK||lowerK){mTr=Math.max(mTr,1);if(backK)arcDir.copy(BODY_F).applyQuaternion(Q).normalize();else arcDir.copy(Pc).sub(C).normalize();}
-     else if(!forwardK){mTr=Math.max(mTr,Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.82);if(mTr>0)arcDir.copy(flightDrive).negate().normalize();}
-    }
+    if(th.kind==='boot'){var liftCmd=Math.max(0,flightInput.y);want=Math.max(want,liftCmd*(flightInput.forward?.72:.92),IM.s*.8);}   /* moving forward: boots ease off a little */
+    else if(th.kind==='hand'){want=Math.max(want,Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.52*(1-IM.s));}
     if(th.kind==='boot'||th.kind==='hand')th.d.copy(flightDrive).negate().normalize();
-   }
-   if(free&&th.kind==='micro'&&(mYaw>0||mTr>0)){   // precision vectoring: blend the nozzle's own side axis (yaw) with the translation exhaust
-    th.d.set(0,0,0);if(mYaw>0)th.d.addScaledVector(nomD,mYaw);if(mTr>0)th.d.addScaledVector(arcDir,mTr);
-    if(th.d.lengthSq()>1e-6)th.d.normalize();else th.d.copy(nomD);
-    want=Math.max(want,mYaw,mTr);
    }
    if(th.kind==='boot'){want=Math.max(want,brake*auth,burnEnv,HOP.cmd*.62);}
    // Hands only assist the final descent/alignment window; never burn during open free flight.
@@ -1789,8 +1782,8 @@ var FX=(function(){
    // so the jets light up as the arms swing out and the palms come around, and die as they rotate away.
    if(th.kind==='hand'){var eff=sst(.18,.62,-th.d.dot(rad));
     want=Math.max(Math.max(desc?auth*(0.18+0.82*Math.pow(Math.max(0,cosA),2))*Math.min(1,tl/0.9):0,palmE)*eff,free&&flightInput.active?Math.min(1,Math.hypot(flightInput.x,flightInput.y))*.52:0);}
-   if(NAV.on&&NAV.boost>0&&free)want=Math.max(want,NAV.boost*(th.kind==='micro'?.9:1));   /* guided travel: ALL boosters fire */
-   if(landReq&&LANDFAST&&free)want=Math.max(want,th.kind==='micro'?.92:1);   /* Space landing: ALL boosters fire */
+   if(NAV.on&&NAV.boost>0&&free)want=Math.max(want,NAV.boost);   /* guided travel: ALL boosters fire */
+   if(landReq&&LANDFAST&&free)want=Math.max(want,1);   /* Space landing: ALL boosters fire */
    if(rollOn){var tql2=tq.length();if(tql2>1e-5){var c2=rollAx.dot(tq)/(tql2*rollAx.length());want=Math.max(want,Math.pow(Math.max(0,c2),2)*((th.kind==='boot'||th.kind==='hand')?.55:1));}}
    if(solo.on){var isSolo=th.kind==='hand'&&th.sgn===-1;want=isSolo?(.3+.7*sst(.35,.9,th.d.dot(MD.eD))):0;}   // burns continuously, strongest while the arm has the palm aimed back along the lead
    th.cmd+=(want-th.cmd)*Math.min(1,dt*18);
@@ -1799,30 +1792,26 @@ var FX=(function(){
     var dT=(palmE>.02||th.cmd>.03)?1:0;th.dep+=(dT-th.dep)*Math.min(1,dt*(dT>th.dep?12:4.5));
     var dd=th.dep*th.dep*(3-2*th.dep),ks=.12+.88*dd;th.mesh.visible=false;   // palm bell is implied: jet + smoke only, no visible booster shape
     th.mesh.scale.copy(th.sc).multiplyScalar(ks);th.mesh.position.set(th.sgn*(th.face+.034*H/th.sx*ks),th.cy,0);}
-   var topF=(th.kind==='micro'&&free&&flightInput.forward&&(th.corner==='topLeft'||th.corner==='topRight'))?2.2:1;   /* forward: top corner jets read bigger/hotter than the boots */
    var fire;
-   if(th.kind==='boot'||th.kind==='micro'){fire=th.cmd>.04?th.cmd*(.8+.2*Math.sin(T*90+i)):0;if(th.kind==='boot'){bootAvg+=fire;nb++;}}
-   else if(th.kind==='hand'){fire=th.cmd>.10?th.cmd*(.78+.22*Math.sin(T*74+i*1.7)):0;}
-   else{th.acc+=th.cmd*dt*18;if(th.acc>=1){th.acc-=1;th.on=.05;}th.on-=dt;fire=th.on>0?1:0;}
+   if(th.kind==='boot'){fire=th.cmd>.04?th.cmd*(.8+.2*Math.sin(T*90+i)):0;bootAvg+=fire;nb++;}
+   else{fire=th.cmd>.10?th.cmd*(.78+.22*Math.sin(T*74+i*1.7)):0;}   // palm
    /* Off-centre jet reaction torque: paired boots mostly cancel; a single palm burn naturally twists the shoulder girdle. */
-   if(fire>.015&&(th.kind==='boot'||th.kind==='hand'||th.kind==='micro')&&!(free&&(flightInput.forward||flightInput.backward))){
+   if(fire>.015&&!(free&&(flightInput.forward||flightInput.backward))){
     rq.copy(th.p).sub(Pc);tq.crossVectors(rq,f3.copy(th.d).negate());
-    // Upper backpack jets have a little more authority during W/T, pitching the
-    // torso/head into the acceleration instead of letting the boots lead.
-    var torqueGain=th.kind==='boot'?.22:th.kind==='hand'?.38:(flightInput.forward&&(th.corner==='topLeft'||th.corner==='topRight')?1.05:.34);
+    var torqueGain=th.kind==='boot'?.22:.38;
     W.addScaledVector(tq,fire*torqueGain*dt);
    }
    th.mat.emissiveIntensity=fire*1.4;if(th.kind==='hand')handAvg+=fire;
    if(fire>0){
-    th.ga+=fire*(th.kind==='boot'?520:th.kind==='micro'?210*topF:300)*dt;var ne=th.ga|0;th.ga-=ne;
+    th.ga+=fire*(th.kind==='boot'?520:300)*dt;var ne=th.ga|0;th.ga-=ne;
     f2.copy(th.d).multiplyScalar(H*.03).add(th.p);
     /* thruster exhaust = the landing-impact dust: soft grey billow puffs (same colour, turbulence, growth, ground-rolling),
        plus the odd skittering pebble and fine glint, but jetted along the nozzle axis instead of rolling out from a touchdown */
-    var micro=th.kind==='micro',big=(micro?.38:(th.kind==='boot'?1:.7))*topF,jetScale=(micro?.48:1)*topF;
+    var big=(th.kind==='boot'?1:.7),jetScale=1;
     var nf=ne*.4;ne=(nf|0)+(Math.random()<nf-(nf|0)?1:0);
-    var orig=th.kind==='boot'||th.kind==='hand'||micro,ng=orig?(th.ga0=(th.ga0||0)+fire*(th.kind==='boot'?520:micro?210*topF:300)*dt,th.ga0|0):0;if(orig)th.ga0-=ng;
+    var ng=(th.ga0=(th.ga0||0)+fire*(th.kind==='boot'?520:300)*dt,th.ga0|0);th.ga0-=ng;
     /* original palm/boot jets restored: bright cold-gas glow stream + its thin smoke, layered under the dust billow */
-    for(var g2=0;g2<ng;g2++){var os=rr(2.4,4.6)*H,oc=(th.kind==='boot'||micro)?.1:.14,cc=rr(.82,1.2);
+    for(var g2=0;g2<ng;g2++){var os=rr(2.4,4.6)*H,oc=th.kind==='boot'?.1:.14,cc=rr(.82,1.2);
      glow.emit({x:f2.x+rr(-1,1)*H*.004,y:f2.y+rr(-1,1)*H*.004,z:f2.z+rr(-1,1)*H*.004,
       vx:V.x+th.d.x*os+rr(-1,1)*os*oc,vy:V.y+th.d.y*os+rr(-1,1)*os*oc,vz:V.z+th.d.z*os+rr(-1,1)*os*oc,
       life:rr(.13,.28),s0:H*rr(.03,.05)*jetScale,s1:H*rr(.1,.16)*jetScale,a0:.95,dr:3.2,gs:.1,fe:1.1,r:.78*cc,g:.9*cc,b:1*cc});
@@ -1858,7 +1847,7 @@ var FX=(function(){
   uGas.value=document.documentElement.dataset.theme==='neon'?1:0;
   dust.step(dt);glow.step(dt);
  }
- return {init:init,lift:lift,launch:launch,release:release,impact:impact,step:step,solo:solo,micro:function(){return ths.filter(function(t){return t.kind==='micro';}).map(function(t){return [t.corner,+t.cmd.toFixed(2),+t.d.x.toFixed(2),+t.d.y.toFixed(2),+t.d.z.toFixed(2)];});}};
+ return {init:init,lift:lift,launch:launch,release:release,impact:impact,step:step,solo:solo};
 })();
 
 
@@ -2820,7 +2809,7 @@ function mdSet(on){
 })();
 // X is reserved for zero-G descent; Matt Damon mode remains available from its HUD button.
 
-if(DEBUG)window.__fk=function(){return {V:V.toArray().map(function(x){return +x.toFixed(2);}),W:W.toArray().map(function(x){return +x.toFixed(2);}),micro:FX.micro()};};
+if(DEBUG)window.__fk=function(){return {V:V.toArray().map(function(x){return +x.toFixed(2);}),W:W.toArray().map(function(x){return +x.toFixed(2);})};};
 if(DEBUG)window.__md=function(){return {on:MD.on,mode:A.mode,alt:Pc.distanceTo(C)-D0,speed:V.length(),spin:W.length(),solo:{on:FX.solo.on,ok:FX.solo.ok,cmd:FX.solo.cmd}};};
 function mdStep(dt){
  var s=FX.solo;spinHold=.3;GM=1;
@@ -2915,6 +2904,74 @@ function descStep(dt){
  try{if(D.env>.15)AUDIO.thruster(D.env*.5*(.4+.6*u));}catch(_e){}
 }
 function place(){astro.quaternion.copy(Q);astro.position.copy(Pc).sub(tmp.copy(Y).applyQuaternion(Q));}
+/* ---- IRON MAN attitude: a visual layer over Q. Travelling forward or sideways he goes head-first, belly to the moon,
+   arms back along his sides, legs together, face up to look ahead. S (backing off) and hovering stay upright. ---- */
+/* tuning: speeds where the lean starts / tops out, full pitch (rad), and how much a turn banks and yaws him */
+var IRON={slow:1.5,fast:11,pitch:1.45,bank:.34,yawLead:.18,poseIn:.72,poseOut:1.35,faceEase:1.15,yawEase:1.8};
+var IM={s:0,face:0,yaw:0,turn:0,on:false,h:new THREE.Vector3(),prev:new THREE.Vector3(),has:false,v:new THREE.Vector3(),d:new THREE.Vector3(),n:new THREE.Vector3(),u:new THREE.Vector3(),f:new THREE.Vector3(),x:new THREE.Vector3(),m:new THREE.Matrix4(),q:new THREE.Quaternion(),p:new THREE.Quaternion(),t:new THREE.Quaternion(),r:new THREE.Quaternion()};
+function ironStep(dt){
+  /* NAV owns the complete guided-jump pose. Do not feed its scripted path velocity into the speed-driven Iron Man controller. */
+  if(NAV.on){IM.has=false;IM.s=IM.face=IM.yaw=IM.turn=0;IM.on=false;IM.v.set(0,0,0);IM.h.set(0,0,0);return;}
+  var fly=A.mode==='fly'&&!A.held&&!SINGULARITY.busy,want=0,face=0;
+  if(!fly){IM.s=IM.face=IM.yaw=IM.turn=0;IM.has=IM.on=false;IM.v.set(0,0,0);IM.h.set(0,0,0);return;}
+  IM.n.copy(Pc).sub(C).normalize();
+  if(IM.has&&dt>0){IM.d.copy(Pc).sub(IM.prev).divideScalar(dt);IM.d.addScaledVector(IM.n,-IM.d.dot(IM.n));if(IM.d.length()<30)IM.v.lerp(IM.d,Math.min(1,6*dt));}
+  IM.prev.copy(Pc);IM.has=true;
+  IM.v.addScaledVector(IM.n,-IM.v.dot(IM.n));var sp=IM.v.length(),yawT=0,rate=0;
+  /* how fast the path is turning (+ = to his left) */
+  if(sp>1&&dt>0){IM.u.copy(IM.v).divideScalar(sp);if(IM.h.lengthSq()>.5)rate=Math.atan2(IM.n.dot(IM.x.crossVectors(IM.h,IM.u)),IM.h.dot(IM.u))/dt;IM.h.copy(IM.u);}else IM.h.set(0,0,0);
+  IM.turn+=(THREE.MathUtils.clamp(rate,-2,2)-IM.turn)*Math.min(1,4*dt);
+  IM.f.copy(BODY_F).applyQuaternion(Q);IM.f.addScaledVector(IM.n,-IM.f.dot(IM.n)).normalize();
+  if(sp>.01&&!landReq&&!MD.on&&!flightInput.pitch&&!flightInput.backward&&!(LP.tti<touchT+LEAD+.4)&&Pc.distanceTo(C)-D0>.8){
+    var c=IM.f.dot(IM.v)/sp;
+    if(c>-.35){
+      face=THREE.MathUtils.smoothstep(sp,.6,3.5);                      /* turns to face the way he is drifting */
+      want=THREE.MathUtils.smoothstep(sp,IRON.slow,IRON.fast);         /* upright when slow, flat out when fast */
+      yawT=Math.atan2(IM.n.dot(IM.x.crossVectors(IM.f,IM.v)),IM.f.dot(IM.v));
+    }
+  }
+  /* Ease into the complete Iron Man silhouette over several seconds rather than snapping into a flight pose. Let the return be a little quicker, while facing alignment and yaw follow the same deliberate transition. */
+  IM.s+=(want-IM.s)*Math.min(1,dt*(want>IM.s?IRON.poseIn:IRON.poseOut));
+  IM.face+=(face-IM.face)*Math.min(1,dt*IRON.faceEase);
+  IM.yaw+=Math.atan2(Math.sin(yawT-IM.yaw),Math.cos(yawT-IM.yaw))*Math.min(1,dt*IRON.yawEase);
+  IM.on=IM.s>.002||IM.face>.002;
+  if(!IM.on)return;
+  var lead=THREE.MathUtils.clamp(IM.turn*IRON.yawLead,-.3,.3)*IM.s,bank=THREE.MathUtils.clamp(-IM.turn*IRON.bank,-.55,.55)*IM.s;
+  /* 1) face the travel direction (plus a little extra into the turn)  2) pitch head-first  3) bank */
+  IM.q.setFromAxisAngle(IM.n,IM.yaw*IM.face+lead).multiply(Q);
+  IM.f.copy(BODY_F).applyQuaternion(IM.q);IM.f.addScaledVector(IM.n,-IM.f.dot(IM.n)).normalize();
+  IM.x.crossVectors(IM.n,IM.f).normalize();
+  /* first take out whatever lean the thrusters left on Q, so the pitch depends on speed alone */
+  IM.u.set(0,1,0).applyQuaternion(IM.q);IM.r.setFromUnitVectors(IM.u,IM.n);IM.t.identity().slerp(IM.r,IM.face);IM.q.premultiply(IM.t);
+  IM.q.premultiply(IM.r.setFromAxisAngle(IM.x,IM.s*IRON.pitch));
+  IM.q.premultiply(IM.r.setFromAxisAngle(IM.f,bank));
+  astro.quaternion.copy(IM.q);astro.position.copy(Pc).sub(tmp.copy(Y).applyQuaternion(astro.quaternion));
+}
+function ironPose(){
+  var w=IM.s*(1-Math.min(1,A.lw||0));if(w<.002||!poseBones.length)return;
+  if(!poseBones[0].idleAct&&!idleInit())return;
+  astro.updateMatrixWorld(true);
+  for(var i=0;i<poseBones.length;i++){var p=poseBones[i];
+    if(!p.fly){p.fly=new THREE.Quaternion();if(p.idle)p.fly.fromArray(p.idle.evaluate(0)).normalize();else p.fly.copy(p.home);}
+    p.b.quaternion.slerp(p.fly,w);}
+  /* lift the face toward where he is going */
+  IM.x.set(1,0,0).applyQuaternion(astro.quaternion);
+  poseBones.forEach(function(p){if(!/NeckTwist01|Head_/.test(p.b.name))return;
+    p.b.parent.updateWorldMatrix(true,false);p.b.parent.getWorldQuaternion(IM.p);
+    IM.r.setFromAxisAngle(IM.x,-.55*w);
+    IM.t.copy(IM.p).invert().multiply(IM.r).multiply(IM.p).multiply(p.fly);p.b.quaternion.slerp(IM.t,w);});
+  /* At full-thrust speed, bank the shoulder line into the turn: the inside shoulder dips while the outside shoulder rises. Apply the same small world-space roll to both clavicles so the torso/arms stay anatomically connected. */
+  var shoulderBank=THREE.MathUtils.clamp(-IM.turn*.11,-.22,.22)*w;
+  if(Math.abs(shoulderBank)>.001){
+    IM.f.copy(BODY_F).applyQuaternion(astro.quaternion).normalize();
+    IM.r.setFromAxisAngle(IM.f,shoulderBank);
+    poseBones.forEach(function(p){if(!/CC_Base_[LR]_Clavicle/.test(p.b.name))return;
+      p.b.parent.updateWorldMatrix(true,false);p.b.parent.getWorldQuaternion(IM.p);
+      IM.t.copy(IM.p).invert().multiply(IM.r).multiply(IM.p).multiply(p.fly);
+      p.b.quaternion.slerp(IM.t,w);
+    });
+  }
+}
 /* Flight translation is deliberately decoupled from OrbitControls: camera orbit / drag / zoom never changes these axes.\n   Forward = where the astronaut faces, right = his right, up = his head.
    BODY_RIGHT_SIGN: the model faces local +Z, so his right is local -X. If left/right ever feel mirrored, flip this to 1. */
 var BODY_RIGHT_SIGN=-1,flightFwdV=new THREE.Vector3(),bodyUpV=new THREE.Vector3();
@@ -2925,6 +2982,44 @@ var directFlightHeading=new THREE.Vector3(),directFlightHeadingActive=false;
    The thrust direction is the latched heading re-projected onto the local tangent plane every frame (a great-circle path),
    altitude is held, and velocity is kept tangent, so he can never be thrown off into space.  The height ceiling reset is unchanged. ---- */
 var CRUISE={on:false,r:0,vmax:11,n:new THREE.Vector3(),t:new THREE.Vector3()};
+/* ---- ORBIT COAST (globe view). Cruise tops out at 11 u/s but escape speed at the globe is only ~6.8 u/s, so handing a released astronaut straight
+   back to gravity threw him into deep space. Now, when forward / backward thrust is let go over the globe, he keeps his altitude and his
+   tangential velocity and glides on around the planet, bleeding speed at a constant rate (like a faint drag) that spends a swept-angle budget:
+   two full laps at full cruise speed, quadratically fewer when slower (laps = 2 * (v / vref)^2). Speed is clamped to the envelope of what
+   is left of that budget, so extra input can never stretch it. Thrust again resumes cruise (and re-arms the coast on release);
+   Land, grabbing him, travel and the orbital ragdoll cancel it. At the end gravity takes over with almost no sideways speed and he settles. ---- */
+var COAST={on:false,thr:false,th:0,lim:0,a:0,maxLaps:2,vEnd:.7,minStart:1.5,   /* maxLaps: laps at full cruise speed; vEnd: speed at which gravity takes over; minStart: slowest release that still coasts */
+ n:new THREE.Vector3(),m:new THREE.Vector3(),t:new THREE.Vector3()};
+function coastGate(thr){   /* called every flying frame with "is thrust held"; returns true while the coast owns the motion */
+ var ok=landscapeMode==='globe'&&A.mode==='fly'&&!A.held&&!landReq&&!NAV.on&&!MD.on&&!SINGULARITY.busy&&!SINGULARITY.active;
+ if(!ok){COAST.on=false;COAST.thr=false;return false;}
+ if(thr){COAST.on=false;COAST.thr=true;return false;}
+ if(COAST.thr){COAST.thr=false;coastStart();}   /* thrust was just released */
+ return COAST.on;
+}
+function coastStart(){
+ var n=COAST.n.copy(Pc).sub(C),d=n.length();
+ if(d<1e-6){COAST.on=false;return;}
+ n.divideScalar(d);
+ COAST.t.copy(V).addScaledVector(n,-V.dot(n));   /* tangential part only: it is an orbit, not a climb */
+ var sp=COAST.t.length();
+ if(sp<COAST.minStart){COAST.on=false;return;}   /* too slow to be worth an orbit: gravity just settles him */
+ V.copy(COAST.t);
+ var ref=MQ_MOBILE.matches?8:CRUISE.vmax,k=Math.min(1,sp/ref);
+ COAST.lim=2*Math.PI*COAST.maxLaps*k*k;           /* swept-angle budget in radians: maxLaps full laps at full speed, k^2 of that when slower */
+ COAST.a=sp*sp/(2*COAST.lim*Math.max(CRUISE.r,1)); /* constant deceleration that spends exactly that budget */
+ COAST.th=0;COAST.on=true;
+}
+function coastTrack(){   /* after physics(): count the angle swept, hold speed under the remaining-budget envelope, end when it runs out */
+ if(!COAST.on||!CRUISE.on)return;
+ var n=COAST.m.copy(Pc).sub(C),d=n.length();
+ if(d<1e-6)return;
+ n.divideScalar(d);
+ COAST.th+=Math.acos(THREE.MathUtils.clamp(n.dot(COAST.n),-1,1));COAST.n.copy(n);
+ var left=COAST.lim-COAST.th,vEnv=left>0?Math.sqrt(2*COAST.a*Math.max(CRUISE.r,1)*left):0;
+ if(vEnv<COAST.vEnd){COAST.on=false;LP.skip=0;return;}   /* CRUISE drops next frame: gravity resumes at ~0 tangential speed */
+ if(V.lengthSq()>vEnv*vEnv)V.setLength(vEnv);
+}
 function cruiseTangent(v,fallback){
  CRUISE.n.copy(Pc).sub(C).normalize();
  v.addScaledVector(CRUISE.n,-v.dot(CRUISE.n));
@@ -2933,8 +3028,34 @@ function cruiseTangent(v,fallback){
  v.normalize();return true;
 }
 function cruiseHeading(){
- camera.getWorldDirection(CRUISE.t);
- if(!cruiseTangent(directFlightHeading,CRUISE.t)){CRUISE.t.set(1,0,0);cruiseTangent(directFlightHeading,CRUISE.t);}
+ /* Flight is intentionally solved in the active landscape's own frame.
+    Globe: project onto the local spherical tangent, so thrust follows curvature.
+    Surface: use the fixed horizontal XZ plane, never the camera's tilted view plane. */
+ if(landscapeMode==='globe')CRUISE.n.copy(Pc).sub(GLOBE.center).normalize();
+ else CRUISE.n.set(0,1,0);
+
+ directFlightHeading.addScaledVector(CRUISE.n,-directFlightHeading.dot(CRUISE.n));
+ if(directFlightHeading.lengthSq()<1e-5){
+  /* If the astronaut is pitched almost straight up/down, his forward vector has
+     no useful ground projection. Reconstruct forward from his right axis.
+     Using right directly here caused the surface-view 90-degree/sideways thrust bug. */
+  bodyAxes(Q);
+  flightRight.addScaledVector(CRUISE.n,-flightRight.dot(CRUISE.n));
+  if(flightRight.lengthSq()>1e-5){
+   CRUISE.t.crossVectors(CRUISE.n,flightRight);
+   directFlightHeading.copy(CRUISE.t);
+  }
+ }
+ if(directFlightHeading.lengthSq()<1e-5){
+  /* Stable world-forward fallback for the flat surface; deterministic tangent for globe. */
+  if(landscapeMode==='surface')directFlightHeading.set(0,0,1);
+  else{
+   CRUISE.t.set(0,0,1).addScaledVector(CRUISE.n,-CRUISE.n.z);
+   if(CRUISE.t.lengthSq()<1e-5)CRUISE.t.set(1,0,0).addScaledVector(CRUISE.n,-CRUISE.n.x);
+   directFlightHeading.copy(CRUISE.t);
+  }
+ }
+ directFlightHeading.normalize();
 }
 /* Mobile heading: he faces away from the camera; a horizontal touch drag yaws him (off), which eases back when you let go. */
 var HD={f:new THREE.Vector3(),t:new THREE.Vector3(),x:new THREE.Vector3(),r:new THREE.Vector3(),u:new THREE.Vector3(),off:0,idle:9};
@@ -3096,7 +3217,7 @@ function predictLanding(){
      tti < touchT       : the clip itself is "played" in the air, time-locked so its foot-contact frame lands on impact */
 function updatePrep(dt){
   if(A.mode!=='fly')return;
-  if(MD.on){LP.tti=Infinity;LP.k=-1;A.lw=Math.max(0,A.lw-dt*PREP_RATE);A.ct=0;A.wd=0;return;}   // orbital ragdoll: never schedule a touchdown
+  if(MD.on||COAST.on){LP.tti=Infinity;LP.k=-1;A.lw=Math.max(0,A.lw-dt*PREP_RATE);A.ct=0;A.wd=0;return;}   // orbital ragdoll: never schedule a touchdown
   var pk=(A.held?1:0)+GM*10;   // inputs that change the answer: held-or-free, gravity multiplier
   if(LP.k!==pk||LP.skip<=0||LP.tti<3.5){predictLanding();LP.k=pk;LP.skip=8;}   // full 6 s replay only when it matters
   else{LP.skip--;if(LP.tti<1e8)LP.tti-=dt;}
@@ -3134,6 +3255,7 @@ function findTouchdown(root,clip){
 }
 var recQ0=new THREE.Quaternion(),recQ1=new THREE.Quaternion();
 function startRec(dt){
+  if(IM.on){Q.copy(astro.quaternion);IM.s=IM.face=IM.yaw=0;IM.on=false;}
   if(A.mode!=='fly')return;
   nl.copy(Pc).sub(C).normalize();
   var landingZone=null;try{landingZone=ZONES.at(Pc.x,Pc.z);}catch(_lz){}
@@ -3150,7 +3272,7 @@ function startRec(dt){
   recQ1.copy(Q);Q.copy(recQ0);
   A.mode='rec';A.t=0;A.blend=0;
   // the clip has effectively been playing in the air up to A.ct: carry on from there, never from frame 0
-  var ct0=Math.min(touchT,A.ct+dt);
+  var ct0=Math.min(touchT,A.ct+dt);A.ct0=ct0;A.tl=0;
   A.recDur=landingClip?Math.max(0.3,landingClip.duration-ct0):0.9;
   if(landingMixer&&landingAction){
    landingAction.reset();landingAction.enabled=true;landingAction.setEffectiveTimeScale(1);
@@ -3257,6 +3379,12 @@ function limbsStep(dt){
  var spin=Math.min(W.length(),1.8);
  for(i=0;i<limbs.length;i++){
   l=limbs[i];c=l.cfg;
+  /* Neck + clavicles are NOT ragdoll joints: they stay locked to the torso (rest pose, easing in from the animated pose at entry), so the hood / collar / shoulder
+     skin is never dragged away from the body. The landing clip still articulates them normally afterwards (applyLandingPose runs after this solve). */
+  if(c&&(c[0]==='NeckTwist'||c[0]==='Clavicle')){
+   if(l.eW>0)l.eW=Math.max(0,l.eW-dt/ENTRY_T);var aw=l.eW*l.eW*(3-2*l.eW);
+   lE.copy(l.rest);if(aw>0.001&&l.ent)lE.slerp(l.ent,aw);
+   l.v.set(0,0,0);l.b.quaternion.slerp(lE,wB);continue;}
   /* Use the world matrices refreshed once above; avoid rebuilding the full ancestor chain for every bone. */
   lArmPosTmp.setFromMatrixPosition(l.b.matrixWorld);
   /* Local apparent acceleration includes angular acceleration and centripetal loading at each limb's actual offset from the COM. */
@@ -3276,7 +3404,7 @@ function limbsStep(dt){
   l.b.parent.getWorldQuaternion(lP);
   lB.copy(lP).multiply(lE);lRel.set(0,1,0).applyQuaternion(lB);          // relaxed direction, carried by the parent
   // zero-G: arms reach forward for balance, legs lightly bicycle as if steadying in water
-  var isArm = (c[0]==='Upperarm'||c[0]==='Forearm'||c[0]==='Clavicle');
+  var isArm = (c[0]==='Upperarm'||c[0]==='Forearm');
   var isLeg = (c[0]==='Thigh'||c[0]==='Calf'||c[0]==='Foot');
   var lean = c[5]*hang*(isLeg?(mobileFlight?3.2:1.8):1);   /* legs carry more implied weight: they hang harder toward gravity */
   if(zeroG>0.15){
@@ -3314,14 +3442,6 @@ function limbsStep(dt){
       if(AG.ok){var uO2=abUD[sd].dot(abO),cO2=abC.dot(abO),mL2=minLatFor(sd)+.15*AG.w;   // aim a bit inside the hard stop so the arm rests naturally, not pressed against it
        if(wristLat(uO2,psT,0,cO2)<mL2){var k2,pk2=psT;for(k2=1;k2<=18;k2++){pk2=psT-(psT-ELB_MIN)*k2/18;if(wristLat(uO2,pk2,0,cO2)>=mL2)break;}psT=pk2;}}
       lTg.copy(abUD[sd]).multiplyScalar(Math.cos(psT)).addScaledVector(abC,Math.sin(psT));}
-  }
-  if(zeroG>0.12 && c[0]==='Clavicle'){
-    // reach forward (body local -Z) + slight outward
-    tmp2.copy(abF);
-    lTg.addScaledVector(tmp2, 0.4*zeroG*(1-0.6*A.pj)).normalize();
-    tmp.copy(abR).negate();
-    var side = (l.nm.indexOf('_L_')>=0 ? 1 : -1);
-    lTg.addScaledVector(tmp, side*0.25*zeroG).normalize();
   }
   if(ew>0.001)lTg.multiplyScalar(1-ew).addScaledVector(lRel,ew).normalize();   // hold the animated direction at first
   lAc.copy(lTg).sub(l.d).multiplyScalar(c[2]*(1+1.4*sj));   // the leading arm is driven harder than a limp one, so it really does lead
@@ -3608,29 +3728,58 @@ function fpApply(){
 var modePrev='stand',stPrev=0;
 function capturePose(){for(var i=0;i<poseBones.length;i++){var p=poseBones[i];if(!p.z)p.z=new THREE.Quaternion();p.z.copy(p.b.quaternion);}}
 function restorePose(){for(var i=0;i<poseBones.length;i++){var p=poseBones[i];if(p.z)p.b.quaternion.copy(p.z);}}
-function beginSettle(){if(!poseBones.length)return;A.st=1;A.stInit=true;}   // source pose = last drawn frame, picked up on the next frame
+/* ---- touchdown -> idle, on ONE continuous timeline (A.tl, seconds since touchdown) ----
+   Both ends of the blend are SAMPLED from their clips each frame (never read back off the bones, which the mixers only
+   rewrite when a value changes). Arms start leaving the landing clip just after impact, so its arms-out ending is never
+   held; legs and torso finish the crouch first. */
+var SETTLE_T=.9,ARM_IN=.1,ARM_OUT=.55,BODY_LEAD=.3,ARM_RE=/(Clavicle|Upperarm|Forearm|Hand)_/,itQ=new THREE.Quaternion(),ltQ=new THREE.Quaternion();
+function ease5(x){x=Math.max(0,Math.min(1,x));return x*x*x*(x*(x*6-15)+10);}
+function idleInit(){
+  if(!mixer||!mixer._actions.length)return false;
+  var act=mixer._actions[0],trs=act.getClip().tracks;
+  poseBones.forEach(function(p){
+    p.idleAct=act;p.idle=null;p.arm=ARM_RE.test(p.b.name);
+    for(var i=0;i<trs.length;i++)if(trs[i].name===p.b.name+'.quaternion'){p.idle=trs[i].createInterpolant();break;}
+    p.home=(ASTRO_BIND_Q[p.b.name]||p.b.quaternion).clone();
+  });
+  return true;
+}
+function beginSettle(){if(!poseBones.length)return;A.st=1;}
 function applySettle(dt){
-  if(A.mode!=='stand'||!poseBones.length){A.st=0;return;}
-  if(A.stInit){A.stInit=false;for(var j=0;j<poseBones.length;j++){var q=poseBones[j];if(!q.s)q.s=new THREE.Quaternion();q.s.copy(q.z||q.b.quaternion);}}
-  A.st=Math.max(0,A.st-dt/SETTLE_T);var f=A.st*A.st*(3-2*A.st);if(f<=0)return;
-  for(var i=0;i<poseBones.length;i++){var p=poseBones[i];if(!p.s)continue;sq.copy(p.b.quaternion);p.b.quaternion.copy(p.s).slerp(sq,1-f);}
+  if(!poseBones.length){A.st=0;return;}
+  if(A.mode!=='rec'&&A.mode!=='stand'){A.st=0;A.tl=null;return;}
+  if(!poseBones[0].idleAct&&!idleInit())return;
+  var live=A.tl!=null&&(A.mode==='rec'||A.st>0),dur=A.recDur||.9,end=dur+SETTLE_T,wa=1,wb=1,ct=0,seam=0;
+  if(live){
+    A.tl+=dt;
+    wa=ease5((A.tl-ARM_IN)/(dur+ARM_OUT-ARM_IN));
+    wb=ease5((A.tl-(dur-BODY_LEAD))/(end-(dur-BODY_LEAD)));
+    ct=Math.min(landingClip.duration,A.ct0+A.tl);
+    if(A.tl<SEAM_T){seam=1-A.tl/SEAM_T;seam=seam*seam*(3-2*seam);}
+    if(A.mode==='stand'){A.st=Math.max(0,1-(A.tl-dur)/SETTLE_T);if(A.st<=0){A.tl=null;live=false;wa=wb=1;}}
+  }else A.st=0;
+  for(var i=0;i<poseBones.length;i++){var p=poseBones[i],w=p.arm?wa:wb;
+    if(p.idle)itQ.fromArray(p.idle.evaluate(p.idleAct.time)).normalize();else itQ.copy(p.home);
+    if(!live){p.b.quaternion.copy(itQ);continue;}
+    ltQ.fromArray(p.it.evaluate(ct)).normalize();
+    if(seam>0){sq.identity().slerp(p.off,seam);ltQ.premultiply(sq);}
+    p.b.quaternion.copy(ltQ).slerp(itQ,w);
+  }
 }
 // Zero-G keyboard: X/B lower elevation; Z/V front-flip; C/N backflip; S/G thrust backward.
-addEventListener('keydown',function(e){var k=(e.key||'').toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','t','f','g','h','q','e','r','y','x','b','z','v','c','n'].indexOf(k)<0)return;var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;flightKeys[k]=true;updateFlightKeys();if(A.mode==='fly')e.preventDefault();});
+addEventListener('keydown',function(e){var k=(e.key||'').toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','t','f','g','h','q','e','r','y','x','b','z','v','c','n'].indexOf(k)<0)return;var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;if(e.ctrlKey||e.metaKey||e.altKey)return;flightKeys[k]=true;updateFlightKeys();if(A.mode==='fly')e.preventDefault();});
 addEventListener('keyup',function(e){var k=(e.key||'').toLowerCase();if(flightKeys[k]){delete flightKeys[k];updateFlightKeys();}});
 addEventListener('blur',function(){flightKeys=Object.create(null);updateFlightKeys();});
-var flightKeyFine=false,FINE_K=0.42,arcF=new THREE.Vector3(),arcU=new THREE.Vector3();
-/* Jetpack control scheme (left hand QWE/ASD and right hand RTY/FGH are mirrors of each other):
-     Q R  rotate left   -> upper-right pack thruster fires (exhaust out the right side)
-     W T  forward       -> all four corner thrusters fire backward
-     E Y  rotate right  -> upper-left pack thruster fires (exhaust out the left side)
-     A F  arc left      -> forward push from all four + upper-right yaw jet
-     S G  backward     -> all four corner thrusters exhaust forward
-     D H  arc right     -> forward push from all four + upper-left yaw jet
+var flightKeyFine=false,arcHold=0,ARC_RATE=1.5,FINE_K=0.42,arcF=new THREE.Vector3(),arcU=new THREE.Vector3();
+/* Flight control scheme (boots + palms only, no jetpack; left hand QWE/ASD and right hand RTY/FGH mirror each other):
+     W T  forward   S G  backward   A F  arc left   D H  arc right
    Arrows = camera-relative lateral / vertical drive. X/B lower elevation; Z/V front-flip; C/N backflip. */
 function updateFlightKeys(){
  var K=flightKeys,fx=(K.arrowright?1:0)-(K.arrowleft?1:0),fy=(K.w||K.t||K.arrowup?1:0)-(K.arrowdown?1:0);
- flightKeyFine=false;
+ /* Q/R = gentle forward-left, E/Y = gentle forward-right */
+ var dl=(K.q||K.r)?1:0,dr=(K.e||K.y)?1:0;
+ flightKeyFine=!!(dl||dr)&&!(K.w||K.t||K.arrowup||K.arrowdown||K.arrowleft||K.arrowright);
+ fx+=dr-dl;if(dl||dr)fy+=1;
  flightKeyX=Math.max(-1,Math.min(1,fx));flightKeyY=Math.max(-1,Math.min(1,fy));
  refreshFlightInput();
 }
@@ -3813,6 +3962,8 @@ function navStart(){
  NAV.arc=2.2+ang*MR/R0*3.8;
  NAV.offset.set(0,0,0);NAV.offsetV.set(0,0,0);NAV.manualQ.identity();
  NAV.t=0;NAV.on=true;
+ /* Guided target travel is an authored sequence: discard stale free-flight speed/turn history so a fast approach cannot bend or accelerate its transitions. */
+ IM.has=false;IM.s=IM.face=IM.yaw=IM.turn=0;IM.on=false;IM.v.set(0,0,0);IM.h.set(0,0,0);
  V.set(0,0,0);W.set(0,0,0);BURN.t=0;PALM.t=0;landReq=false;LP.tti=Infinity;LP.k=-1;seamOn=false;
 }
 function navCancelled(){
@@ -3855,7 +4006,7 @@ function navStep(dt){
  var tti=(1-u)*NAV.dur,k=THREE.MathUtils.clamp(1-(tti-touchT)/LEAD,0,1);
  A.lw=Math.min(k*k*(3-2*k),A.lw+dt*PREP_RATE);A.ct=THREE.MathUtils.clamp(touchT-tti,0,touchT);
  if(u>=1){
-  NAV.on=false;nl.copy(NAV.n1);Pc.copy(C).addScaledVector(nl,D0).add(NAV.offset);V.copy(NAV.offsetV);
+  NAV.on=false;IM.has=false;IM.s=IM.face=IM.yaw=IM.turn=0;IM.on=false;nl.copy(NAV.n1);Pc.copy(C).addScaledVector(nl,D0).add(NAV.offset);V.copy(NAV.offsetV);
   try{AUDIO.land();}catch(_e){}
   if(FX_ON)FX.impact(1.4,0,nl);
   startRec(dt);
@@ -4253,9 +4404,9 @@ function stepAll(dt){
  if(astro)fpUndo();
  if(A.mode!=='fly'||A.held)GM=1;
  if(mixer){mixer.timeScale=(A.mode==='rec'?0:1-A.blend);mixer.update(dt);}
- if(A.st>0)applySettle(dt);
  if(A.mode==='fly'&&modePrev!=='fly'&&(modePrev==='rec'||stPrev>0))restorePose();   // ragdoll captures THIS pose as its entry pose
    if(landingMixer&&A.mode==='rec'){landingMixer.update(dt);applySeam();}
+   if(A.mode!=='fly')applySettle(dt);
 try{METEOR.step(dt);}catch(e){console.warn('Meteor update failed:',e);}
 try{HERO_BURST.step(dt);}catch(e){console.warn('Hero burst update failed:',e);}
 if(!astro)return;
@@ -4270,25 +4421,19 @@ if(!astro)return;
      never re-apply NAV.n1 or its destination after this handoff. */
  }
  if(MD.on&&A.mode!=='fly')mdSet(false);
- if(A.mode==='stand'){A.lw=0;A.blend=Math.max(0,A.blend-dt*3);Pc.copy(Y).applyQuaternion(astro.quaternion).add(astro.position);}
+ if(A.mode==='stand'){A.lw=0;A.blend=Math.max(0,A.blend-dt*3);Pc.copy(Y).applyQuaternion(Q).add(astro.position);}
  else if(A.mode==='fly'&&!SINGULARITY.busy){if(BURN.t>0&&!A.held){var _bn=tmp2.copy(Pc).sub(C).normalize();V.addScaledVector(_bn,BURN.a*dt);BURN.t-=dt;}
-  var _cr=!A.held&&!landReq&&!NAV.on&&!!(flightInput.forward||flightInput.backward||(MQ_MOBILE.matches&&outerOrbit&&flightInput.active&&!flightInput.lower));
+  var _cr=!A.held&&!landReq&&!NAV.on&&!!(flightInput.forward||flightInput.backward||flightInput.arc||flightKeyFine||(MQ_MOBILE.matches&&outerOrbit&&flightInput.active&&!flightInput.lower));
   if(_cr&&!CRUISE.on)CRUISE.r=THREE.MathUtils.clamp(Pc.distanceTo(C),D0+.8,D0+GUARD.ceilHard-3);   /* hold the altitude he had when thrust began */
-  CRUISE.on=_cr;
+  CRUISE.on=coastGate(_cr)||_cr;
   if(CRUISE.on&&flightInput.lower)CRUISE.r=Math.max(D0+.8,CRUISE.r-4.2*dt);   /* X / B still bleeds altitude while cruising */
-  if(!A.held&&flightInput.active){bodyDrive(astro.quaternion);
+  if(!A.held&&flightInput.active){bodyDrive(Q);
    if(CRUISE.on&&!flightInput.forward){if(!cruiseTangent(flightDrive,null))flightDrive.set(0,0,0);}   /* stick: ground-plane only */
-   // Feet provide the strongest lift, palms provide secondary authority, and pack jets add fine lateral control.
+   // Feet provide the strongest lift, palms provide secondary authority.
    if(flightInput.forward){
     if(!directFlightHeadingActive){directFlightHeading.copy(flightFwdV).normalize();directFlightHeadingActive=true;}
-    cruiseHeading();   /* slide the latched heading along the surface so the path follows the curvature */
+    cruiseHeading();   /* body-relative heading, tangent-projected; camera orbit is deliberately excluded */
     flightDrive.copy(directFlightHeading);V.addScaledVector(flightDrive,dt*5.4);   /* W/T: along the surface, heading captured at key-down */
-    // Top corner jets drive the torso ahead of the feet. Instead of a fixed torque (whose sign depends on model axes),
-    // steer the measured lean (up-vector tilt toward the facing direction) to a small head-forward target.
-    leanU.copy(Y).applyQuaternion(astro.quaternion);leanF.copy(BODY_F).applyQuaternion(astro.quaternion);
-    leanAx.crossVectors(leanU,leanF);var leanL=leanAx.length();
-    if(leanL>1e-4&&!flightInput.pitch){   /* while Z/V/C/N is held the lean controller is off, so it can't fight the somersault; thrust itself keeps firing along the body's facing */leanAx.divideScalar(leanL);
-     W.addScaledVector(leanAx,(8*(LEAN_T-leanU.dot(leanF))-4.2*W.dot(leanAx))*dt);}
     spinHold=Math.max(spinHold,.12);
    }
     var mobJ=MQ_MOBILE.matches,lift=mobJ?Math.hypot(flightInput.x,flightInput.y):Math.max(0,flightInput.y),side=mobJ?0:Math.abs(flightInput.x);V.addScaledVector(flightDrive,dt*(flightInput.fine?.4:1)*(2.0+lift*5.8+side*2.2));   /* fine diagonals = 40% thrust */
@@ -4298,25 +4443,34 @@ if(!astro)return;
   }
   /* S/G backward thrust, X/B radial descent, and Z/V/C/N somersault torque. */
   if(flightInput.backward&&!A.held&&!landReq){
-   if(!directFlightHeadingActive){bodyAxes(astro.quaternion);directFlightHeading.copy(flightFwdV).normalize();directFlightHeadingActive=true;}
+   if(!directFlightHeadingActive){bodyAxes(Q);directFlightHeading.copy(flightFwdV).normalize();directFlightHeadingActive=true;}
    cruiseHeading();
    V.addScaledVector(directFlightHeading,-dt*5.4);
   }
   if(!flightInput.forward&&!flightInput.backward)directFlightHeadingActive=false;
   if(flightInput.lower&&!A.held&&!landReq){arcU.copy(Pc).sub(C).normalize();V.addScaledVector(arcU,-dt*4.2);}
-  if(flightInput.pitch&&!A.held&&!landReq){flightRight.set(1,0,0).applyQuaternion(astro.quaternion).normalize();W.addScaledVector(flightRight,flightInput.pitch*2.5*dt);spinHold=.3;}
-  /* A / F (arc left) and D / H (arc right): forward push from the four corners plus the matching upper yaw jet, so he carves a curve */
-  if(flightInput.arc&&!A.held&&!landReq&&astro){arcF.copy(BODY_F).applyQuaternion(astro.quaternion).normalize();arcU.copy(Y).applyQuaternion(astro.quaternion);
-   V.addScaledVector(arcF,dt*3.4);W.addScaledVector(arcU,-flightInput.arc*2.2*dt);spinHold=.3;}
+  if(flightInput.pitch&&!A.held&&!landReq){flightRight.set(1,0,0).applyQuaternion(Q).normalize();W.addScaledVector(flightRight,flightInput.pitch*2.5*dt);spinHold=.3;}
+  /* A / F (arc left) and D / H (arc right): forward push from the boots / palms */
+  var _turn=!A.held&&!landReq?flightInput.arc:0;
+  if(_turn)arcHold=.45;else arcHold=Math.max(0,arcHold-dt);
+  if(arcHold>0&&!A.held&&!landReq){   /* turn about the local vertical: body, path and latched heading together */
+   arcU.copy(Pc).sub(C).normalize();var _ta=-_turn*ARC_RATE*dt;
+   W.addScaledVector(arcU,(-_turn*ARC_RATE-W.dot(arcU))*Math.min(1,8*dt));
+   if(_turn){V.applyAxisAngle(arcU,_ta);if(directFlightHeadingActive)directFlightHeading.applyAxisAngle(arcU,_ta);
+    arcF.copy(BODY_F).applyQuaternion(Q);arcF.addScaledVector(arcU,-arcF.dot(arcU)).normalize();
+    if(!flightInput.forward&&!flightInput.backward)V.addScaledVector(arcF,dt*3.4);}
+  }
   /* Q / R roll him counter-clockwise on screen, E / Y clockwise (same torque the up+left / up+right diagonals use) */
   var rotK=0;   /* roll keys retired (see updateFlightKeys) */
   if(rotK&&!A.held&&!landReq){camera.updateMatrixWorld(true);flightBack.setFromMatrixColumn(camera.matrixWorld,2).normalize();W.addScaledVector(flightBack,rotK*4.2*dt);spinHold=.3;}
   if(MD.on){CRUISE.on=false;mdStep(dt);}
   spinHold=Math.max(0,spinHold-dt);
   A.blend=Math.min(1,A.blend+dt*4);
-  if(NAV.on){navStep(dt);place();}else{flightGuard(dt);physics(dt);place();updatePrep(dt);}} 
+  if(landReq&&!NAV.on&&!A.held){arcU.copy(Pc).sub(C).normalize();arcF.copy(V).addScaledVector(arcU,-V.dot(arcU));V.addScaledVector(arcF,-Math.min(1,1.8*dt));}   /* Land: shed orbital speed, or a fast flier circles forever */
+  if(NAV.on){navStep(dt);place();}else{flightGuard(dt);physics(dt);coastTrack();place();updatePrep(dt);}} 
  else{A.blend=Math.max(0,A.blend-dt*2);sa.multiplyScalar(0.9);rec(dt);place();}
  if(SINGULARITY.active){SINGULARITY.step(dt);place();}
+ ironStep(dt);
  syncFlightStick();
  A.e+=((A.mode==='fly'?Math.min(1,Math.max(0,(Pc.distanceTo(C)-D0)/5)):0)-A.e)*Math.min(1,dt*3);
  var motionLoad=A.mode==='fly'?THREE.MathUtils.clamp(W.length()/1.5+sa.length()/18,0,1):0;
@@ -4334,7 +4488,11 @@ if(!astro)return;
   if(A.mode==='fly'){palmAim();applyLandingPose();snapshotPose();}
    try{hingeGuard();}catch(e){console.warn('hinge guard failed',e);}
    try{if(A.mode==='fly')crossGuard();}catch(e){console.warn('cross guard failed',e);}
-   if(TORSO){try{armClear();}catch(e){TORSO=null;console.warn('arm collider disabled:',e);}}
+   /* The torso/arm penetration solver is for active flight ragdoll only. Let the
+      authored idle animation own the relaxed standing arms; running this hard
+      correction during the landing handoff can kick both upper arms outward. */
+   if(TORSO&&A.mode==='fly'){try{armClear();}catch(e){TORSO=null;console.warn('arm collider disabled:',e);}}
+   try{ironPose();}catch(e){console.warn('flight pose failed',e);}
    try{fpApply();}catch(e){FP.ok=false;console.warn('foot planting disabled',e);}
    if(A.mode==='rec'||(A.mode==='stand'&&A.st>0))capturePose();
    modePrev=A.mode;stPrev=A.st;
@@ -4656,6 +4814,15 @@ var RECORD=(function(){
    landscapeMode='surface';if(landscapeMoon)landscapeMoon.visible=false;if(floor)floor.visible=true;if(window.__globeCursorOff)window.__globeCursorOff();
    if(wasWide)setZoom(surfaceZoomBeforeGlobe);
   }
+  /* A latched thrust heading belongs to the coordinate frame in which it was
+     captured. The globe<->surface transform rotates Q and V, but must also
+     invalidate that cached heading so the next W/T or S/G input is recaptured
+     from the astronaut's transformed body-forward axis in the destination frame.
+     Without this reset, a globe-space tangent survives the switch and becomes
+     a sideways vector on the flat XZ surface. */
+  directFlightHeadingActive=false;
+  directFlightHeading.set(0,0,0);
+  CRUISE.n.set(0,1,0);CRUISE.t.set(0,0,0);
   place();
   var frameQ=next==='globe'?q:inv;controls.target.copy(astro.position).add(targetOff.applyQuaternion(frameQ));camera.position.copy(astro.position).add(cameraOff.applyQuaternion(frameQ));controls.update();
   if(typeof ZONES!=='undefined')ZONES.list.forEach(function(z){if(next==='globe')applyZoneGlobeTransform(z,z._yaw||0);else applyZoneSurfaceTransform(z);});
