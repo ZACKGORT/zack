@@ -3047,7 +3047,6 @@ var directFlightHeading=new THREE.Vector3(),directFlightHeadingActive=false;
    The thrust direction is the latched heading re-projected onto the local tangent plane every frame (a great-circle path),
    altitude is held, and velocity is kept tangent, so he can never be thrown off into space.  The height ceiling reset is unchanged. ---- */
 var CRUISE={on:false,r:0,vmax:11,n:new THREE.Vector3(),t:new THREE.Vector3()};
-var CURSOR_GUIDE={on:false,r:0,n:new THREE.Vector3(),target:new THREE.Vector3(),tangent:new THREE.Vector3()};
 /* ---- ORBIT COAST (globe view). Cruise tops out at 11 u/s but escape speed at the globe is only ~6.8 u/s, so handing a released astronaut straight
    back to gravity threw him into deep space. Now, when forward / backward thrust is let go over the globe, he keeps his altitude and his
    tangential velocity and glides on around the planet, bleeding speed at a constant rate (like a faint drag) that spends a swept-angle budget:
@@ -3136,9 +3135,12 @@ function bodyAxes(q){
  flightRight.set(BODY_RIGHT_SIGN,0,0).applyQuaternion(q).normalize();
  flightUp.set(0,1,0).applyQuaternion(q).normalize();
 }
-function bodyDrive(q){   /* Desktop and mobile joystick: x = screen-right, y = screen-up. Camera orbit changes the joystick frame, not the astronaut's orientation. */
- bodyAxes(q);camera.updateMatrixWorld();HD.r.setFromMatrixColumn(camera.matrixWorld,0).normalize();HD.u.setFromMatrixColumn(camera.matrixWorld,1).normalize();
- return flightDrive.copy(HD.r).multiplyScalar(flightInput.x).addScaledVector(HD.u,flightInput.y).normalize();
+function bodyDrive(q){   /* stick / arrows: x = strafe right, y = forward (negative = back), all in his own frame */
+ bodyAxes(q);
+ if(MQ_MOBILE.matches){   /* mobile: the stick is relative to the screen (right / up as you see them), not to the astronaut */
+  camera.updateMatrixWorld();HD.r.setFromMatrixColumn(camera.matrixWorld,0).normalize();HD.u.setFromMatrixColumn(camera.matrixWorld,1).normalize();
+  return flightDrive.copy(HD.r).multiplyScalar(flightInput.x).addScaledVector(HD.u,flightInput.y).normalize();}
+ return flightDrive.copy(flightRight).multiplyScalar(flightInput.x).addScaledVector(flightFwdV,flightInput.y).normalize();
 }
 
 /* ---- flight bounds: crossing the ceiling or the outer flight perimeter triggers the
@@ -3225,7 +3227,7 @@ function physics(dt){
   if(A.held){v0.copy(V);V.copy(tp).sub(Pc).multiplyScalar(10*A.hs).clampLength(0,15);W.multiplyScalar(Math.exp(-8*h));vg.copy(v0);}
   else{rv.copy(Pc).sub(C);var r=rv.length();var rg=r-MR+R0;if(!CRUISE.on)V.addScaledVector(rv,-MU*GM/(rg*rg*r)*h);vg.copy(V);}
   Pc.addScaledVector(V,h);
-  if((CRUISE.on||CURSOR_GUIDE.on)&&!A.held){   /* surface cruise / desktop cursor guide: keep velocity tangent and radius fixed */
+  if(CRUISE.on&&!A.held){   /* bound to the surface: keep velocity tangent and the radius at the cruise altitude */
    rv.copy(Pc).sub(C);var cr_=rv.length();nl.copy(rv).divideScalar(cr_);
    var cvr=V.dot(nl);V.addScaledVector(nl,-cvr*(Math.abs(cvr)>.5?Math.min(1,14*h):1));   /* a big leftover launch climb is eased out, curvature drift is removed outright */
    var cs=V.length();if(cs>CRUISE.vmax)V.multiplyScalar(1-(1-CRUISE.vmax/cs)*Math.min(1,10*h));
@@ -4520,23 +4522,6 @@ if(!astro)return;
  if(A.mode==='stand'){A.lw=0;A.blend=Math.max(0,A.blend-dt*3);Pc.copy(Y).applyQuaternion(Q).add(astro.position);}
  else if(A.mode==='fly'&&!SINGULARITY.busy){if(BURN.t>0&&!A.held){var _bn=tmp2.copy(Pc).sub(C).normalize();V.addScaledVector(_bn,BURN.a*dt);BURN.t-=dt;}
   CHASE.on=chaseGate();refreshFlightInput();
-   /* Desktop zero-G cursor steering: only a ray that intersects the globe is a destination.
-      Any live flight input, including keyboard or joystick, takes exclusive control. */
-   CURSOR_GUIDE.on=false;
-   var desktopKeyActive=false;
-   if(!MQ_MOBILE.matches){for(var fk in flightKeys)if(flightKeys[fk]){desktopKeyActive=true;break;}}
-   if(!MQ_MOBILE.matches&&landscapeMode==='globe'&&A.mode==='fly'&&!A.held&&!landReq&&!NAV.on&&!meteorAiming&&!flightInput.active&&!desktopKeyActive&&navPtr.over){
-    camera.updateMatrixWorld(true);setRay({clientX:navPtr.x,clientY:navPtr.y});
-    if(ray.ray.intersectSphere(new THREE.Sphere(C,MR),CURSOR_GUIDE.target)){
-     CURSOR_GUIDE.on=true;CURSOR_GUIDE.r=Pc.distanceTo(C);CURSOR_GUIDE.n.copy(Pc).sub(C).normalize();
-     CURSOR_GUIDE.tangent.copy(CURSOR_GUIDE.target).sub(C).normalize();
-     CURSOR_GUIDE.tangent.addScaledVector(CURSOR_GUIDE.n,-CURSOR_GUIDE.tangent.dot(CURSOR_GUIDE.n));
-     if(CURSOR_GUIDE.tangent.lengthSq()>1e-6){
-      CURSOR_GUIDE.tangent.normalize();var cv=V.dot(CURSOR_GUIDE.n);V.addScaledVector(CURSOR_GUIDE.n,-cv);
-      var along=V.dot(CURSOR_GUIDE.tangent);V.addScaledVector(CURSOR_GUIDE.tangent,Math.min(3.8,Math.max(-along,4.8-along))*dt);V.clampLength(0,8);
-     }else CURSOR_GUIDE.on=false;
-    }
-   }
   if(FLICK.pend){if(CHASE.on&&!A.held&&!landReq){flightRight.set(1,0,0).applyQuaternion(Q).normalize();W.addScaledVector(flightRight,FLICK.pend*3.4);W.clampLength(0,3.5);spinHold=1.7;try{AUDIO.thruster(.6);}catch(_e){}try{navigator.vibrate&&navigator.vibrate(18);}catch(_e){}}FLICK.pend=0;}
   if(FLIPB.t>0){
    if(A.held||landReq||NAV.on)FLIPB.t=0;
