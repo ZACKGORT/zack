@@ -143,7 +143,11 @@ body{margin:0;background:#000;color:#fff;font-family:var(--font-sans);font-weigh
 .zx-art{position:absolute;inset:0;display:flex;align-items:flex-start;padding:14px;font:500 11px/1 var(--font-montserrat);letter-spacing:.16em;text-transform:uppercase;color:rgba(255,255,255,.35)}
 .zx-art b{position:absolute;left:14px;top:38px;font:600 clamp(40px,6vw,64px)/.95 var(--font-bricolage);letter-spacing:-.04em;text-transform:none;color:rgba(255,255,255,.12);max-width:90%;word-break:break-word}
 .zx-frame{position:absolute;inset:0;overflow:hidden;background:transparent;transition:transform .7s ease-out}
-.zx-shot-placeholder{position:absolute;inset:0;z-index:1;overflow:hidden;display:flex;flex-direction:column;padding:9px;background:var(--shot-bg,linear-gradient(135deg,#111827,#263747 58%,#111));color:#fff;transition:opacity .42s ease,visibility .42s ease}
+.zx-shot-placeholder{position:absolute;inset:0;z-index:1;overflow:hidden;background:#090d12;transition:opacity .42s ease,visibility .42s ease}
+.zx-shot-placeholder img{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:contain;object-position:center;background:#090d12}
+.zx-shot-placeholder:after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(0,0,0,.08),transparent 24%,transparent 72%,rgba(0,0,0,.22))}
+.proto-layout-strip .zx-proto{width:320px!important;height:200px!important;aspect-ratio:8/5}
+@media(max-width:767px){.proto-layout-strip .zx-proto{width:min(82vw,300px)!important;height:auto!important;aspect-ratio:8/5}}
 .zx-shot-placeholder:before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 76% 18%,rgba(255,255,255,.16),transparent 48%),linear-gradient(180deg,rgba(0,0,0,.06),rgba(0,0,0,.48));pointer-events:none}
 .zx-shot-bar{position:relative;z-index:1;display:flex;align-items:center;gap:4px;height:15px;flex:none}
 .zx-shot-bar i{width:4px;height:4px;border-radius:50%;background:rgba(255,255,255,.5)}
@@ -631,9 +635,10 @@ function wireIframes(root){
       _io=new IntersectionObserver(entries=>{
         entries.forEach(en=>{
           const f=en.target;
-          if(en.isIntersecting && f.dataset.src && !f.hasAttribute('src')){
-            f.src=f.dataset.src;
-            f.removeAttribute('data-src');
+          if(en.isIntersecting){
+            const shot=f.closest('.zx-frame')?.querySelector('[data-shot-src]');
+            if(shot){shot.src=shot.dataset.shotSrc;shot.removeAttribute('data-shot-src')}
+            if(f.dataset.src && !f.hasAttribute('src')){f.src=f.dataset.src;f.removeAttribute('data-src')}
           }
         });
       },{root:null,rootMargin:'0px',threshold:0.01});
@@ -648,10 +653,11 @@ function wireIframes(root){
       checkRaf=requestAnimationFrame(()=>{
         checkRaf=0;
         frames.forEach(f=>{
-          if(!f.dataset.src || f.hasAttribute('src'))return;
           const r=f.getBoundingClientRect();
           if(r.width>0 && r.height>0 && r.bottom>0 && r.right>0 && r.top<innerHeight && r.left<innerWidth){
-            f.src=f.dataset.src;f.removeAttribute('data-src');
+            const shot=f.closest('.zx-frame')?.querySelector('[data-shot-src]');
+            if(shot){shot.src=shot.dataset.shotSrc;shot.removeAttribute('data-shot-src')}
+            if(f.dataset.src && !f.hasAttribute('src')){f.src=f.dataset.src;f.removeAttribute('data-src')}
           }
         });
       });
@@ -695,7 +701,7 @@ function renderProtos(){
     const idx = PROTOS.indexOf(p);
     return `<div class="dashboard-strip-item" style="--strip-i:${i}"><article class="zx-proto group relative flex flex-shrink-0 flex-col justify-between overflow-hidden bg-black/60 font-montserrat transition-colors select-none rounded-[22px] border-0 h-[var(--deliverable-card-h,192px)] w-[var(--deliverable-card-w,256px)] max-w-none aspect-auto shrink-0" data-i="${idx}" role="button" tabindex="0" aria-label="${esc(p.title)}">
  <div class="zx-art" style="--h:${p.hue??210};background:${p.bg}">${esc(p.location)}<b>${esc(p.title)}</b></div>
- <div class="zx-frame"><div class="zx-shot-placeholder" aria-hidden="true" style="--shot-bg:${p.bg}"><div class="zx-shot-bar"><i></i><i></i><i></i><span class="zx-shot-url"></span></div><div class="zx-shot-content"><span class="zx-shot-kicker"></span><strong class="zx-shot-title">${esc(p.title)}</strong><span class="zx-shot-copy"></span><span class="zx-shot-copy short"></span><span class="zx-shot-cta"></span></div><div class="zx-shot-footer"><span>${esc(p.location)}</span><span class="zx-shot-loading">Loading preview</span></div></div><iframe title="${esc(p.title)}" data-src="${p.url}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-popups-to-escape-sandbox" allow="fullscreen"></iframe></div>
+ <div class="zx-frame"><div class="zx-shot-placeholder" aria-hidden="true"><img data-shot-src="https://image.thum.io/get/width/1440/crop/900/noanimate/${p.url}" alt="" loading="lazy" decoding="async"></div><iframe title="${esc(p.title)}" data-src="${p.url}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-popups-to-escape-sandbox" allow="fullscreen"></iframe></div>
  <div class="zx-acts"><button class="zx-act" data-live type="button">Widget</button><a class="zx-act" href="${p.url}" target="_blank" rel="noopener">Open ↗</a></div>
  <div class="zx-blur zx-cap"></div>
  <div class="zx-cap zx-scrim pointer-events-none absolute inset-0" style="z-index:2"></div>
@@ -990,7 +996,7 @@ function openGallery(){
     const dataI = idx >= 0 ? idx : -1;
     return `<div class="dashboard-strip-item" style="--strip-i:${i}"><article class="zx-proto group relative flex flex-col justify-between overflow-hidden bg-black/60 font-montserrat transition-colors select-none rounded-[22px] border-0" data-gal-url="${esc(p.url)}" role="button" tabindex="0" aria-label="${esc(p.title)}" style="animation-delay:calc(${Math.min(i,20)}*45ms)">
  <div class="zx-art" style="--h:${p.hue??210};background:${p.bg}">${esc(p.location)}<b>${esc(p.title)}</b></div>
- <div class="zx-frame"><div class="zx-shot-placeholder" aria-hidden="true" style="--shot-bg:${p.bg}"><div class="zx-shot-bar"><i></i><i></i><i></i><span class="zx-shot-url"></span></div><div class="zx-shot-content"><span class="zx-shot-kicker"></span><strong class="zx-shot-title">${esc(p.title)}</strong><span class="zx-shot-copy"></span><span class="zx-shot-copy short"></span><span class="zx-shot-cta"></span></div><div class="zx-shot-footer"><span>${esc(p.location)}</span><span class="zx-shot-loading">Loading preview</span></div></div><iframe title="${esc(p.title)}" data-src="${esc(p.url)}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-popups-to-escape-sandbox" allow="fullscreen"></iframe></div>
+ <div class="zx-frame"><div class="zx-shot-placeholder" aria-hidden="true"><img data-shot-src="https://image.thum.io/get/width/1440/crop/900/noanimate/${p.url}" alt="" loading="lazy" decoding="async"></div><iframe title="${esc(p.title)}" data-src="${esc(p.url)}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-popups-to-escape-sandbox" allow="fullscreen"></iframe></div>
  <div class="zx-acts"><button class="zx-act" data-gal-widget type="button">Widget</button><a class="zx-act" href="${esc(p.url)}" target="_blank" rel="noopener">Open ↗</a></div>
  <div class="zx-blur zx-cap"></div>
  <div class="zx-cap zx-scrim pointer-events-none absolute inset-0" style="z-index:2"></div>
