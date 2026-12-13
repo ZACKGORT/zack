@@ -513,15 +513,16 @@ composer.addPass(new THREE.RenderPass(scene,camera));
 var bloom=new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),0.55,0.6,0.8);
 composer.addPass(bloom);
 var fx=new THREE.ShaderPass({
-uniforms:{tDiffuse:{value:null},time:{value:0},uMono:{value:0},uContrast:{value:0},uBlack:{value:0},uVig:{value:new THREE.Vector2(.95,.25)},uVigPow:{value:1}},
+uniforms:{tDiffuse:{value:null},time:{value:0},uMono:{value:0},uContrast:{value:0},uBlack:{value:0},uAccentColor:{value:new THREE.Color(0xffffff)},uAccentOn:{value:0},uVig:{value:new THREE.Vector2(.95,.25)},uVigPow:{value:1}},
 vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-fragmentShader:'uniform sampler2D tDiffuse;uniform float time;uniform float uMono,uContrast,uBlack,uVigPow;uniform vec2 uVig;varying vec2 vUv;'+
+fragmentShader:'uniform sampler2D tDiffuse;uniform float time;uniform float uMono,uContrast,uBlack,uVigPow,uAccentOn;uniform vec3 uAccentColor;uniform vec2 uVig;varying vec2 vUv;'+
 'float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}'+
 'void main(){vec2 d=vUv-.5;float r2=dot(d,d);vec2 o=d*r2*0.045;'+
 'vec3 c=vec3(texture2D(tDiffuse,vUv+o).r,texture2D(tDiffuse,vUv).g,texture2D(tDiffuse,vUv-o).b);'+
 'float mxc=max(c.r,max(c.g,c.b)),sat0=(mxc-min(c.r,min(c.g,c.b)))/max(mxc,1e-4),gr0=c.g/max(c.r,1e-4);'+
 'float gm=smoothstep(.5,.7,sat0)*smoothstep(.3,.42,gr0)*(1.-smoothstep(.8,.95,gr0))*step(c.b,c.g)*smoothstep(.12,.35,mxc);'+
-'c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),uMono*(1.-gm));'+
+'float gray=dot(c,vec3(.2126,.7152,.0722));vec3 chroma=c-vec3(gray);vec3 accentChroma=uAccentColor-vec3(dot(uAccentColor,vec3(.2126,.7152,.0722)));float hueMatch=dot(normalize(chroma+vec3(1e-5)),normalize(accentChroma+vec3(1e-5)));float accentMask=uAccentOn*smoothstep(.42,.82,hueMatch)*smoothstep(.018,.085,length(chroma));'+
+'c=mix(c,vec3(gray),uMono*(1.-gm)*(1.-accentMask));'+
 'c*=pow(smoothstep(uVig.x,uVig.y,length(d)*1.25),uVigPow);'+
 'c=pow(c,vec3(1./2.2));'+
 'c=max(c-uBlack,0.)/(1.-uBlack);c=mix(c,c*c*(3.-2.*c),uContrast);'+
@@ -605,6 +606,7 @@ function spotRetarget(o){var L=o.L,p=L.position,R=Math.random;
  o.a=[L.angle,L.penumbra,p.x-rig.x,p.y,p.z-rig.z];o.b=[R()*0.7+0.1,R()+1,R()*30-15,R()*10+15,R()*30-15];
  o.t=0;o.dur=R()*3+2;o.pdur=R()*3+2;}
 function spotStep(dt){
+ if(landscapeMode!=='surface')return;
  spotClock+=dt;if(spotClock>=5){spotClock=0;SPOTS.forEach(spotRetarget);}
  SPOTS.forEach(function(o){
   o.t+=dt;var u=Math.min(1,o.t/o.dur),v=Math.min(1,o.t/o.pdur);u=u*(2-u);v=v*(2-v);
@@ -682,7 +684,7 @@ var secretMenu=(function(){
  }
  function syncMedia(){   /* the video only plays while it is the visible projector source */
   if(!vid)return;
-  var need=p.projector&&p.type==='video'&&fade>0.01&&!document.hidden;
+  var need=viewActive&&p.projector&&p.type==='video'&&fade>0.01&&!document.hidden;
   if(need&&vid.paused){var now=performance.now();if(now-vidTry>1000){vidTry=now;var pr=vid.play();if(pr&&pr.catch)pr.catch(function(){});}}
   else if(!need&&!vid.paused)vid.pause();
  }
@@ -692,12 +694,12 @@ var secretMenu=(function(){
  var helper=new THREE.SpotLightHelper(L);helper.visible=false;scene.add(L,helper);
  var fade=1;
  var p={map:white,color:0xffffff,intensity:2.5,distance:100,angle:L.angle,penumbra:1,decay:2,focus:1,shadows:true,projector:false,colored:true,type:'procedural'};
- var gui=null,mapCtl=null;
+ var gui=null,mapCtl=null,viewActive=true;
  function syncUi(){if(mapCtl){if(p.type==='image')mapCtl.show();else mapCtl.hide();}}
  function apply(){
-  helper.visible=p.projector&&LIGHTLINES;L.map=p.projector?wantMap():p.map;L.color.setHex(p.color);
-  L.intensity=p.projector?p.intensity*fade:0;L.distance=p.distance;L.angle=p.angle;L.penumbra=p.penumbra;L.decay=p.decay;L.shadow.focus=p.focus;
-  SPOTS.forEach(function(o){o.L.visible=p.colored;o.h.visible=p.colored&&LIGHTLINES;});
+  helper.visible=viewActive&&p.projector&&LIGHTLINES;L.visible=viewActive;L.map=p.projector?wantMap():p.map;L.color.setHex(p.color);
+  L.intensity=viewActive&&p.projector?p.intensity*fade:0;L.distance=p.distance;L.angle=p.angle;L.penumbra=p.penumbra;L.decay=p.decay;L.shadow.focus=p.focus;
+  SPOTS.forEach(function(o){o.L.visible=viewActive&&p.colored;o.L.castShadow=viewActive;o.h.visible=viewActive&&p.colored&&LIGHTLINES;});
   syncMedia();
  }
  function use(){p.projector=true;apply();gui.controllersRecursive().forEach(function(c){c.updateDisplay();});}
@@ -727,11 +729,13 @@ var secretMenu=(function(){
  },true);
  return {
  p:p,L:L,textures:textures,
+ setViewMode:function(mode){viewActive=mode==='surface';apply();},
  tint:function(hex){ensureProc();proc.u.tint.value.setHex(hex);},
  set:function(v){if(v.map!==undefined&&v.type===undefined)p.type='image';for(var k in v)p[k]=v[k];apply();syncUi();if(gui)gui.controllersRecursive().forEach(function(c){c.updateDisplay();});},
  fade:function(f){fade=f;L.intensity=p.projector?p.intensity*fade:0;},
  aim:function(at){L.position.set(at.x+12.5,25,at.z+12.5);L.target.position.copy(at);L.target.updateMatrixWorld();},
  step:function(){
+  if(!viewActive)return;
   syncMedia();
   if(!p.projector)return;
   if(p.type!=='image'){var m=wantMap();if(L.map!==m)L.map=m;if(p.type==='procedural'&&fade>0.01)drawProc();}
@@ -993,7 +997,7 @@ var ZONES=(function(){
   var g=new THREE.Group();g.name='Target zone '+z.label;scene.add(g);z.group=g;
   z.mats=decals(g,z.flag,.55,TR);
   var build=function(){
-   var w=makePhysicalWord(z.label,z.flag,i);g.add(w);
+   var w=makePhysicalWord(z.label,z.flag,i);g.add(w);z.wordGroup=w;w.userData.standingScale=.46;
    z.letters=w.userData.letters;g.userData.letters=z.letters;neonLabels.push(g);z.letters.forEach(function(l){l.userData.zone=z;l.userData.sc=1;});
    if(landscapeMode==='globe')applyZoneGlobeTransform(z,z._yaw||0);
   };
@@ -1372,7 +1376,11 @@ var ZONES=(function(){
    TEXTS.forEach(function(zone){
     var occupied=false;if(astro){if(landscapeMode==='globe'){var on=_globeV.copy(Pc).sub(GLOBE.center).normalize();flatToGlobeNormal(zone.x,zone.z,_globeN);occupied=Math.acos(THREE.MathUtils.clamp(on.dot(_globeN),-1,1))*GLOBE.radius<zone.R+1.1;}else occupied=Math.hypot(Pc.x-zone.x,Pc.z-zone.z)<zone.R+1.1;}
     zone.emptyTime=occupied?0:(zone.emptyTime||0)+dt;
-    var restore=zone.emptyTime>5.5?Math.min(1,(zone.emptyTime-5.5)/3.4):0;
+    /* On a main target pad, reform its scattered headline into a compact, readable label.
+       This is a grounded-only state: hovering/flying over the pad does not trigger it. */
+    var standingMain=occupied&&zone.depth===0&&A.mode!=='fly';
+    var restore=standingMain?1:(zone.emptyTime>5.5?Math.min(1,(zone.emptyTime-5.5)/3.4):0);
+    if(zone.wordGroup&&zone.depth===0){var labelScale=standingMain?.46:1,ws=1-Math.exp(-dt*3.2),current=zone.wordGroup.scale.x;zone.wordGroup.scale.setScalar(current+(labelScale-current)*ws);}
     zone.letters.forEach(function(letter){
      var u=letter.userData;u.cool=Math.max(0,u.cool-dt);
      if(restore<=0||u.cool>0){
@@ -1393,7 +1401,7 @@ var ZONES=(function(){
    });
    if(astro&&A.mode!=='fly'){
     /* A touchdown or a walk-through physically clips nearby letters and tips them over. */
-    TEXTS.forEach(function(zone){zone.letters.forEach(function(letter){var u=letter.userData;if(u.cool>0||Math.abs(u.rx)>.9)return;
+    TEXTS.forEach(function(zone){zone.letters.forEach(function(letter){var u=letter.userData;if((zone.depth===0&&zone===cur)||u.cool>0||Math.abs(u.rx)>.9)return;
      var frame=letter.parent,wp=letter.getWorldPosition(_zoneLabelWorld),pLocal=frame.worldToLocal(Pc.clone()),wLocal=frame.worldToLocal(wp.clone()),dx=wLocal.x-pLocal.x,dz=wLocal.z-pLocal.z,d=Math.hypot(dx,dz);
      if(d<.82){var sg=dx===0?(Math.random()<.5?-1:1):Math.sign(dx);
       u.vx+=sg*(1.5+Math.min(2,V.length()*.25));u.vz+=(dz===0?1:Math.sign(dz))*.55;u.cool=1.1;
@@ -1421,7 +1429,8 @@ var ZONES=(function(){
    var k=Math.min(1,dt*2.5);
    if(shown!==cur){fade=Math.max(0,fade-dt*2.5);if(fade===0)showImage(cur);}else fade=Math.min(1,fade+dt*1.4);
    secretMenu.fade(fade);
-   SPOTS.forEach(function(o,i){o.L.color.lerp(col.setHex(cur.spots[i]),k);o.L.intensity+=(cur.spotI-o.L.intensity)*k;});
+   var noirTarget=THEME.current==='noir'&&cur!==HOME;fx.uniforms.uAccentOn.value=noirTarget?1:0;fx.uniforms.uAccentColor.value.setHex(cur.flag);
+   SPOTS.forEach(function(o,i){o.L.color.lerp(col.setHex(noirTarget?cur.flag:cur.spots[i]),k);o.L.intensity+=(cur.spotI-o.L.intensity)*k;});
    scene.background.lerp(col.setHex(cur.bg),k);scene.fog.color.copy(scene.background);
    if(ambient)ambient.color.lerp(col.setHex(cur.amb),k);
    /* lights sit on the zone while he is inside it, otherwise they travel with him */
@@ -1516,7 +1525,7 @@ var THEME=(function(){
   document.documentElement.setAttribute('data-theme',name);
   hemi.intensity=0;sun.intensity=0;rim.intensity=0;
   bloom.strength=T.bloom;bloom.radius=T.bloomRadius==null?0.6:T.bloomRadius;bloom.threshold=T.bloomThreshold==null?0.8:T.bloomThreshold;
-  u.uMono.value=T.mono;u.uContrast.value=T.contrast;u.uBlack.value=T.black;u.uVig.value.set(T.vig[0],T.vig[1]);u.uVigPow.value=T.vigPow;
+  u.uMono.value=T.mono;u.uContrast.value=T.contrast;u.uBlack.value=T.black;u.uAccentOn.value=0;u.uAccentColor.value.setHex(0xffffff);u.uVig.value.set(T.vig[0],T.vig[1]);u.uVigPow.value=T.vigPow;
   applySuit();applyMoon();
   if(btn){btn.textContent='\u25D0 '+T.label;btn.setAttribute('aria-label','Theme: '+T.label+'. Press to switch theme');btn.title='Switch theme';}
   if(persist){try{localStorage.setItem(KEY,name);}catch(_e){}}
@@ -4952,7 +4961,7 @@ addEventListener('keydown',function(e){
 
 function stepAll(dt){
  if(astro&&!NAV.on){if(landscapeMode==='globe')C.copy(GLOBE.center);else{C.x=Pc.x;C.z=Pc.z;}}   /* flat ground follows the astronaut; globe gravity stays at the lunar centre */
- ZONES.step(dt);spotStep(dt);secretMenu.step();
+ ZONES.step(dt);if(landscapeMode==='surface'){spotStep(dt);secretMenu.step();}
  if(astro)fpUndo();
  if(A.mode!=='fly'||A.held)GM=1;
  if(mixer){mixer.timeScale=(A.mode==='rec'?0:1-A.blend);mixer.update(dt);}
@@ -5365,7 +5374,7 @@ var RECORD=(function(){
  window.__setZoom=setZoom;
  function setLandscapeMode(mode,boot){
   var next=(mode==='globe'?'globe':'surface');if(next===landscapeMode)return;
-  if(!astro||!Pc){landscapeMode=next;if(typeof ZONES!=='undefined')ZONES.setSpread(next==='globe'?1:ZSPREAD);if(landscapeMoon)landscapeMoon.visible=next==='globe';if(floor)floor.visible=next!=='globe';return;}
+  if(!astro||!Pc){landscapeMode=next;if(typeof ZONES!=='undefined')ZONES.setSpread(next==='globe'?1:ZSPREAD);if(landscapeMoon)landscapeMoon.visible=next==='globe';if(floor)floor.visible=next!=='globe';if(typeof secretMenu!=='undefined')secretMenu.setViewMode(next);return;}
   if(landscapeMode==='globe'&&GR.on){camera.position.copy(GR.pos);controls.target.copy(GR.tgt);}
   GR.on=false;camera.up.set(0,1,0);
   var wasWide=globeWide(),oldPos=astro.position.clone(),targetOff=controls.target.clone().sub(oldPos),cameraOff=camera.position.clone().sub(oldPos),n=_globeN.clone(),q=_globeQ.clone(),inv=new THREE.Quaternion(),h=0;
@@ -5377,7 +5386,7 @@ var RECORD=(function(){
    Pc.copy(GLOBE.center).addScaledVector(n,GLOBE.radius+1.0+h);
    Q.premultiply(q).normalize();V.applyQuaternion(q);W.applyQuaternion(q);
    MR=GLOBE.radius;R0=GLOBE.radius;MU=G*R0*R0;D0=MR+1.0;C.copy(GLOBE.center);
-   landscapeMode='globe';ZONES.setSpread(1);
+   landscapeMode='globe';ZONES.setSpread(1);secretMenu.setViewMode('globe');
    if(landscapeMoon)landscapeMoon.visible=true;if(floor)floor.visible=false;
    topTx=topTy=0;if(boot)setZoom(1);GR.w=globeWide()?1:0;GV.reset(true);
   }else{
@@ -5389,7 +5398,7 @@ var RECORD=(function(){
    inv.copy(q).invert();Pc.set(_globeAxis.x*ZSPREAD,1.0+h,_globeAxis.z*ZSPREAD);ZONES.setSpread(ZSPREAD);
    Q.premultiply(inv).normalize();V.applyQuaternion(inv);W.applyQuaternion(inv);
    MR=10000;R0=15.289;MU=G*R0*R0;D0=MR+1.0;C.set(0,-MR,0);
-   landscapeMode='surface';if(landscapeMoon)landscapeMoon.visible=false;if(floor)floor.visible=true;if(window.__globeCursorOff)window.__globeCursorOff();
+   landscapeMode='surface';secretMenu.setViewMode('surface');if(landscapeMoon)landscapeMoon.visible=false;if(floor)floor.visible=true;if(window.__globeCursorOff)window.__globeCursorOff();
    if(wasWide)setZoom(surfaceZoomBeforeGlobe);
   }
   /* A latched thrust heading belongs to the coordinate frame in which it was
