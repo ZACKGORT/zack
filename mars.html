@@ -745,9 +745,11 @@ var secretMenu=(function(){
    Events on window: 'zonechange' (detail:{id,zone}), 'zonelayout' (detail:{layout}), 'zonecontent' (detail:{id}).
    Every zone projects the PROCEDURAL light, tinted to its colour. */
 var GLOBE={center:new THREE.Vector3(0,-15.152,0),radius:15.289};
+/* Zone map radius: on the globe it is the moon's radius; on the flat surface the same layout is spread ZSPREAD x wider, because there is far more room. */
+var ZSPREAD=2.1,ZMAP={r:GLOBE.radius*(landscapeMode==='globe'?1:ZSPREAD)};
 var _globeN=new THREE.Vector3(),_globeQ=new THREE.Quaternion(),_globeAxis=new THREE.Vector3(),_globeYawQ=new THREE.Quaternion(),_globeV=new THREE.Vector3();
-function flatToGlobeNormal(x,z,out){var d=Math.hypot(x,z),a=d/GLOBE.radius;if(d<1e-8)return out.set(0,1,0);var k=Math.sin(a)/d;return out.set(x*k,Math.cos(a),z*k).normalize();}
-function globeNormalToFlat(n,out){var a=Math.acos(THREE.MathUtils.clamp(n.y,-1,1)),sn=Math.sin(a);if(a<1e-8)return out.set(0,0,0);if(n.y<0&&sn<1e-6)return out.set(0,0,Math.PI*GLOBE.radius);var k=GLOBE.radius*a/(sn||1);return out.set(n.x*k,0,n.z*k);}
+function flatToGlobeNormal(x,z,out){var d=Math.hypot(x,z),a=d/ZMAP.r;if(d<1e-8)return out.set(0,1,0);var k=Math.sin(a)/d;return out.set(x*k,Math.cos(a),z*k).normalize();}
+function globeNormalToFlat(n,out){var a=Math.acos(THREE.MathUtils.clamp(n.y,-1,1)),sn=Math.sin(a);if(a<1e-8)return out.set(0,0,0);if(n.y<0&&sn<1e-6)return out.set(0,0,Math.PI*ZMAP.r);var k=ZMAP.r*a/(sn||1);return out.set(n.x*k,0,n.z*k);}
 function globeFrame(n,out){return out.setFromUnitVectors(Y,n);}
 /* Stable tangent frame near the south pole: the pole's own frame, tilted the short way to n. */
 function southFrame(n,out){var s=new THREE.Vector3(0,-1,0);return out.setFromUnitVectors(s,n).multiply(new THREE.Quaternion().setFromUnitVectors(Y,s));}
@@ -770,7 +772,7 @@ var ZONES=(function(){
  });
  /* SOUTH POLE: the bookend flag target. Fixed, never part of a layout. Flat (0, PI*R) is the south pole on the globe
     and the far end of the surface map. */
- var SOUTH={id:'south',label:'SOUTH POLE',index:TARGETS.length+1,x:0,z:Math.PI*GLOBE.radius,_yaw:0,R:R,flag:0x8ff0ff,spots:[0x8ff0ff,0x3a7bff,0xffffff],spotI:1.2,projI:2,bg:0x02080e,amb:0x0a1420,
+ var SOUTH={id:'south',label:'SOUTH POLE',index:TARGETS.length+1,x:0,z:Math.PI*ZMAP.r,_yaw:0,R:R,flag:0x8ff0ff,spots:[0x8ff0ff,0x3a7bff,0xffffff],spotI:1.2,projI:2,bg:0x02080e,amb:0x0a1420,
   content:{kicker:'end',title:'South Pole',body:'The far bookend. Content slot — to be determined.',items:[]}};
  var ALL=[HOME].concat(TARGETS,[SOUTH]),byId={};ALL.forEach(function(z){byId[z.id]=z;});
  /* every text zone (roots + branches) lives in TEXTS; TARGETS stays the roots only, and is what the layouts arrange */
@@ -881,8 +883,8 @@ var ZONES=(function(){
   ARC_LAT=80*Math.PI/180;   /* arc colatitude from HOME: 80deg = 10deg on the home side of the equator (equator = 90deg), so it sits just above it and well clear of HOME */
  function rng(s){return function(){s|=0;s=s+0x6D2B79F5|0;var t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
  var LAYOUTS={
-  linear:function(n){var o=[];for(var i=0;i<n;i++){var d=Math.PI*GLOBE.radius*(i+1)/(n+1);o.push({x:0,z:d,ry:Math.PI});}return o;},
-  circular:function(n){var o=[],d=GLOBE.radius*ARC_LAT;for(var i=0;i<n;i++){var a=n===1?0:-Math.PI/2+Math.PI*i/(n-1),x=d*Math.sin(a),z=-d*Math.cos(a);o.push({x:x,z:z,ry:Math.atan2(-x,-z)});}return o;},
+  linear:function(n){var o=[];for(var i=0;i<n;i++){var d=Math.PI*ZMAP.r*(i+1)/(n+1);o.push({x:0,z:d,ry:Math.PI});}return o;},
+  circular:function(n){var o=[],d=ZMAP.r*ARC_LAT;for(var i=0;i<n;i++){var a=n===1?0:-Math.PI/2+Math.PI*i/(n-1),x=d*Math.sin(a),z=-d*Math.cos(a);o.push({x:x,z:z,ry:Math.atan2(-x,-z)});}return o;},
   random:function(n){
    var r=rng(seed),o=[],normals=[new THREE.Vector3(0,-1,0)];   /* keep scattered words clear of the south pole pad */
    function candidate(){var y=r()*1.94-.97,a=r()*Math.PI*2,h=Math.sqrt(1-y*y);return new THREE.Vector3(h*Math.cos(a),y,h*Math.sin(a)).normalize();}
@@ -910,7 +912,7 @@ var ZONES=(function(){
     Children can branch again, down to MAXDEPTH. Neighbouring branches are relaxed out of the way so nothing overlaps.
     Only the branch you are standing in stays open; landing elsewhere retracts the rest.
     API: ZONES.expand(id) · ZONES.collapse(id) · ZONES.collapseAll() · ZONES.texts · ZONES.maxDepth   Event: 'zonetree'.   URL: ?branch=ember. expand() opens that branch and retracts the others (one branch open at a time). */
- var MAXDEPTH=2,KIDS=4,DSC=[1,.55,.34],Rg=GLOBE.radius,GAP=1.8,V3=THREE.Vector3,SN=28,
+ var MAXDEPTH=2,KIDS=4,DSC=[1,.55,.34],Rg=ZMAP.r,GAP=1.8,V3=THREE.Vector3,SN=28,
   CHILD_NAMES={ember:['SPARK','FLARE','CINDER','ASH'],emerald:['JADE','FERN','MOSS','CLOVER'],sapphire:['AZURE','TIDE','COBALT','FROST'],ruby:['SCARLET','GARNET','CORAL','ROSE']},
   ROMAN=['I','II','III','IV'];
  function applyTransform(z){if(landscapeMode==='globe')applyZoneGlobeTransform(z,z._yaw||0);else applyZoneSurfaceTransform(z);}
@@ -928,7 +930,7 @@ var ZONES=(function(){
   var v=new V3().crossVectors(n,u).normalize();
   if(node.side==null)node.side=(node.parent&&node.parent.side!=null)?node.parent.side:(v.x>=0?1:-1);
   v.multiplyScalar(node.side);
-  var Rc=TR*DSC[node.depth+1],D=node.R+Rc+(node.depth?2.2:3.0),out=[],i;
+  var Rc=TR*DSC[node.depth+1],D=(node.R+Rc+(node.depth?2.2:3.0))*(1+(Rg/GLOBE.radius-1)*.6),out=[],i;
   function spot(L,th){var d=u.clone().multiplyScalar(Math.cos(th)).addScaledVector(v,Math.sin(th)),a=L/Rg,
    nn=n.clone().multiplyScalar(Math.cos(a)).addScaledVector(d,Math.sin(a)).normalize(),p=globeNormalToFlat(nn,new V3());return {x:p.x,z:p.z,ry:faceYaw(nn,n)};}
   if(layout==='circular'){                                  /* an arc fanning out from the node */
@@ -938,8 +940,10 @@ var ZONES=(function(){
   }else{                                                    /* best-candidate scatter around the node */
    var r=rng(seed+hashId(node.id||'r')),pl=[],k,th,L,a,b;
    for(i=0;i<KIDS;i++){var best=null,bd=-1;
-    for(k=0;k<90;k++){th=(r()*2-1)*Math.PI*.88;L=D*(.8+r()*.65);a=L*Math.cos(th);b=L*Math.sin(th);
+    for(k=0;k<90;k++){th=(r()*2-1)*Math.PI*.88;L=D*(1+r()*.5);a=L*Math.cos(th);b=L*Math.sin(th);
      var md=1e9;pl.forEach(function(q){md=Math.min(md,Math.hypot(a-q.a,b-q.b));});
+     var cs=spot(L,th),cn=flatToGlobeNormal(cs.x,cs.z,new V3());   /* never scatter a branch onto home or the south pole */
+     [HOME,SOUTH].forEach(function(o){var dd=Math.acos(THREE.MathUtils.clamp(cn.dot(flatToGlobeNormal(o.x,o.z,new V3())),-1,1))*Rg-(o.R+Rc+GAP);if(dd<0)md=Math.min(md,dd);});
      if(md>bd){bd=md;best={a:a,b:b,L:L,th:th};}}
     pl.push(best);out.push(spot(best.L,best.th));}
   }
@@ -1123,21 +1127,21 @@ var ZONES=(function(){
   var n0=flatToGlobeNormal(T.x,T.z,new V3()),hn=flatToGlobeNormal(HOME.x,HOME.z,new V3()),
    f=hn.clone().addScaledVector(n0,-hn.dot(n0)).negate();            /* forward: away from home (where T's branches fan out) */
   if(f.lengthSq()<1e-8){f.set(1,0,0).addScaledVector(n0,-n0.x);if(f.lengthSq()<1e-8)f.set(0,0,1);}
-  f.normalize();var rt=new V3().crossVectors(n0,f).normalize(),i,j,k;
+  f.normalize();var rt=new V3().crossVectors(n0,f).normalize(),i,j,k,sf=1+(Rg/GLOBE.radius-1)*.8;
   function pos(L,th){var a=L/Rg,d=f.clone().multiplyScalar(Math.cos(th)).addScaledVector(rt,Math.sin(th));return n0.clone().multiplyScalar(Math.cos(a)).addScaledVector(d,Math.sin(a)).normalize();}
   var obs=[{n:hn,R:HOME.R},{n:flatToGlobeNormal(SOUTH.x,SOUTH.z,new V3()),R:SOUTH.R},{n:n0,R:T.R}];
   slotsFor(T).forEach(function(q){obs.push({n:flatToGlobeNormal(q.x,q.z,new V3()),R:TR*DSC[1]});});
-  var others=TARGETS.filter(function(r){return r!==T;}),m=others.length,P=[],rg=rng(seed+101),MAXD=17;
+  var others=TARGETS.filter(function(r){return r!==T;}),m=others.length,P=[],rg=rng(seed+101),MAXD=17*sf;
   others.forEach(function(r,idx){
-   if(layout==='linear'){var sp=2*TR+GAP+.8,lat=(idx%2?1:-1)*(Math.floor(idx/2)+1)*sp;P.push(pos(Math.hypot(lat,3),Math.atan2(lat,-3)));}
+   if(layout==='linear'){var sp=(2*TR+GAP+.8)*sf,lat=(idx%2?1:-1)*(Math.floor(idx/2)+1)*sp;P.push(pos(Math.hypot(lat,3*sf),Math.atan2(lat,-3*sf)));}
    else if(layout==='random'){
     var best=null,bs=-1e9;
-    for(k=0;k<140;k++){var c=pos(9.5+rg()*7.5,(rg()*2-1)*Math.PI),sc=1e9;
+    for(k=0;k<140;k++){var c=pos((9.5+rg()*7.5)*sf,(rg()*2-1)*Math.PI),sc=1e9;
      obs.forEach(function(o){sc=Math.min(sc,Math.acos(THREE.MathUtils.clamp(c.dot(o.n),-1,1))*Rg-(o.R+r.R+GAP));});
      P.forEach(function(q){sc=Math.min(sc,Math.acos(THREE.MathUtils.clamp(c.dot(q),-1,1))*Rg-(2*r.R+GAP));});
      if(sc>bs){bs=sc;best=c;}}
     P.push(best);
-   }else P.push(pos(15,Math.PI+(idx-(m-1)/2)*.62*Math.PI));          /* circular: a fan around him, centred on the home side */
+   }else P.push(pos(15*sf,Math.PI+(idx-(m-1)/2)*.62*Math.PI));          /* circular: a fan around him, centred on the home side */
   });
   for(var it=0;it<90;it++){
    var moved=0;
@@ -1178,11 +1182,11 @@ var ZONES=(function(){
  var qb=(new URLSearchParams(location.search)).get('branch');
  if(qb)setTimeout(function(){if(byId[qb])branchTo(byId[qb]);},400);
 
- var cur=HOME,shown=HOME,fade=1,t=0,goal=new THREE.Vector3(),col=new THREE.Color(),started=false,ambient=null;
+ var exitT=0,cur=HOME,shown=HOME,fade=1,t=0,goal=new THREE.Vector3(),col=new THREE.Color(),started=false,ambient=null;
  function emit(z){window.dispatchEvent(new CustomEvent('zonechange',{detail:{id:z.id,zone:z}}));}
  function standingOnHome(){if(!astro)return false;if(landscapeMode==='globe'){var pn=_globeV.copy(Pc).sub(GLOBE.center).normalize();flatToGlobeNormal(HOME.x,HOME.z,_globeN);return Math.acos(THREE.MathUtils.clamp(pn.dot(_globeN),-1,1))*GLOBE.radius<HOME.R+.5;}return Math.hypot(Pc.x-HOME.x,Pc.z-HOME.z)<HOME.R+.5;}
  function enter(z){cur=z;emit(z);
-  if(z.isText){if(z.root!==anchor){anchor=z.root;place(false);}branchTo(z);}   /* landing on a target: the scene re-arranges around where he now stands */
+  if(z.isText){if(z.root!==anchor){anchor=z.root;place(false);}branchTo(z);window.dispatchEvent(new CustomEvent('zonecam',{detail:{zone:z}}));}   /* landing on a target: the scene re-arranges around where he now stands */
   else if(z===HOME&&anchor&&standingOnHome()){anchor=null;place(false);}        /* back on the home pad: the home arrangement returns (empty ground between pads does not count) */
  }
  function showImage(z){   /* swapped while the projector is dark; every zone projects the procedural light in its own tint */
@@ -1194,6 +1198,14 @@ var ZONES=(function(){
   home:HOME,targets:TARGETS,texts:TEXTS,list:ALL,R:R,impact:labelImpact,expand:function(id){var z=typeof id==='string'?byId[id]:id;if(!z||!z.isText)return false;branchTo(z);return !!z.expanded;},collapse:collapse,collapseAll:collapseAll,maxDepth:MAXDEPTH,
   layouts:Object.keys(LAYOUTS),setLayout:setLayout,get layout(){return layout;},
   get:function(id){return byId[id]||null;},
+  /* Re-scale the whole zone map (surface = spread wide, globe = moon-sized). Positions scale exactly: the map is azimuthal about home. */
+  setSpread:function(k){var nr=GLOBE.radius*k,ratio=nr/ZMAP.r;if(Math.abs(ratio-1)<1e-6)return;ZMAP.r=nr;Rg=nr;
+   [SOUTH].concat(TEXTS).forEach(function(z){z.x*=ratio;z.z*=ratio;if(z.pt){z.pt.x*=ratio;z.pt.z*=ratio;}});},
+  /* World tangent at a zone pointing away from whatever it hangs from: the way its branches fan out. */
+  awayDir:function(z,out){var ref=z.parent||HOME,a,b;
+   if(landscapeMode==='globe'){a=flatToGlobeNormal(z.x,z.z,new V3());b=flatToGlobeNormal(ref.x,ref.z,new V3());out.copy(b).addScaledVector(a,-b.dot(a)).negate();}
+   else out.set(z.x-ref.x,0,z.z-ref.z);
+   return out.lengthSq()>1e-8?out.normalize():null;},
   get active(){return cur;},get id(){return cur.id;},
   setContent:function(id,c){var z=byId[id];if(!z)return;z.content=Object.assign({},z.content,c);window.dispatchEvent(new CustomEvent('zonecontent',{detail:{id:id}}));if(cur===z)emit(z);},
   at:function(x,z){
@@ -1260,6 +1272,16 @@ var ZONES=(function(){
     else ALL.slice(1).forEach(function(q){if(Math.hypot(Pc.x-q.x,Pc.z-q.z)<(q===cur?q.R+.5:q.R))z=q;});   /* +.5 hysteresis: no on/off chatter at the rim */
     if(z!==cur)enter(z);
    }
+   /* Leaving the nest collapses it: once he has been inside an open branch cluster and is clear of all of it (root pad + every branch pad, plus a margin), it retracts. */
+   var open=null;for(var oi=0;oi<TARGETS.length;oi++)if(TARGETS[oi].expanded){open=TARGETS[oi];break;}
+   if(open){
+    var gl_=landscapeMode==='globe',pp=gl_?_globeV.copy(Pc).sub(GLOBE.center).normalize():null,reach=open.R,on_=gl_?flatToGlobeNormal(open.x,open.z,new V3()):null;
+    (function walk(n){n.kids.forEach(function(kd){if(kd.dying)return;var q=kd.pt||kd,dn=gl_?Math.acos(THREE.MathUtils.clamp(on_.dot(flatToGlobeNormal(q.x,q.z,new V3())),-1,1))*GLOBE.radius:Math.hypot(open.x-q.x,open.z-q.z);reach=Math.max(reach,dn+kd.R);walk(kd);});})(open);
+    var dist_=gl_?Math.acos(THREE.MathUtils.clamp(pp.dot(on_),-1,1))*GLOBE.radius:Math.hypot(Pc.x-open.x,Pc.z-open.z);
+    if(dist_<=reach+1)open.entered=true;
+    if(open.entered&&dist_>reach+3.5)exitT+=dt;else exitT=0;
+    if(exitT>.4){exitT=0;open.entered=false;collapse(open);}
+   }else exitT=0;
    var k=Math.min(1,dt*2.5);
    if(shown!==cur){fade=Math.max(0,fade-dt*2.5);if(fade===0)showImage(cur);}else fade=Math.min(1,fade+dt*1.4);
    secretMenu.fade(fade);
@@ -2833,6 +2855,10 @@ var CHASE={en:!/[?&]chase=0\b/.test(location.search),on:false,drag:false,idle:9,
 flightInput.thr=1;flightInput.bthr=1;
 var FLIPB={t:0,dur:1.05,dir:-1,s:0,ax:new THREE.Vector3(),q:new THREE.Quaternion(),last:0,at:0};
 var FOC={lock:false,t:0,h:new THREE.Vector3(),u:new THREE.Vector3(),q:new THREE.Quaternion(),q2:new THREE.Quaternion()};
+var ZCAM={zone:null,t:0,u:new THREE.Vector3(),n:new THREE.Vector3(),w:new THREE.Vector3(),h:new THREE.Vector3(),x:new THREE.Vector3()};
+['pointerdown','wheel','touchstart'].forEach(function(t){window.addEventListener(t,function(){ZCAM.t=0;},{capture:true,passive:true});});   /* any grab / scroll / touch hands the camera straight back */
+window.addEventListener('zonecam',function(e){ZCAM.zone=e.detail.zone;ZCAM.t=3.4;
+ if(landscapeMode==='globe'&&globeWide()&&astro){try{var uu=ZONES.awayDir(ZCAM.zone,new THREE.Vector3()),rd=Pc.clone().sub(C).normalize();if(uu){uu.addScaledVector(rd,-uu.dot(rd)).normalize();GV.focus(rd);GV.up.copy(uu);GR.up.copy(uu);GR.prev.copy(uu);}}catch(_e){}}});
 function chaseGate(){return !!(CHASE.en&&MQ_STICK.matches&&astro&&A.mode==='fly'&&!A.held&&!landReq&&!outerOrbit&&!globeWide()&&!NAV.on&&!MD.on);}
 controls.addEventListener('start',function(){FOC.lock=false;CHASE.drag=true;CHASE.idle=0;});controls.addEventListener('end',function(){CHASE.drag=false;CHASE.idle=0;});
 var flightStick=document.getElementById('flightStick'),stickPointer=-1,stickDX=0,stickDY=0;
@@ -4935,6 +4961,15 @@ if(!astro)return;
  var estD=lowPos.lengthSq()>1?lowPos.distanceTo(controls.target):zTan;dd=dd+(estD-dd)*lowBlend;   // low cam: distance follows the zoom
  var dir=nl.copy(camera.position).sub(controls.target).normalize();
  chaseCam(dt,dir);
+ /* After landing on a text zone the camera swings round to the side he came from, so its branches fan out ahead of him (never behind the camera). A drag, or taking off, hands control back. */
+ if(ZCAM.t>0&&ZCAM.zone){ZCAM.t-=dt;
+  if(CHASE.drag||GV.dragging||GR.drag||A.mode==='fly')ZCAM.t=0;
+  else if(ZONES.awayDir(ZCAM.zone,ZCAM.u)){
+   var zn=ZCAM.n.copy(Pc).sub(C).normalize(),zw=ZCAM.w.copy(ZCAM.u).negate();zw.addScaledVector(zn,-zw.dot(zn));
+   var zh=ZCAM.h.copy(dir).addScaledVector(zn,-dir.dot(zn));
+   if(zw.lengthSq()>1e-6&&zh.lengthSq()>1e-6){zw.normalize();zh.normalize();
+    dir.applyAxisAngle(zn,Math.atan2(zn.dot(ZCAM.x.crossVectors(zh,zw)),zh.dot(zw))*(1-Math.exp(-dt*3.2)));}
+  }}
  if(GR.home>0){GR.home-=dt;dir.lerp(GR.a.set(0,Math.tan(EL_MID),1).normalize(),Math.min(1,dt*5)).normalize();}
  /* Mid / High: keep the camera higher above the horizon (elevation floor ~48 deg at Mid, ~68 deg at High); dragging can still go higher. */
  var minEl=Math.min(EL_MAX,camElevFloor(zoomV)+(mobTilt?.05:0))*(1-lowBlend);
@@ -5189,7 +5224,7 @@ var RECORD=(function(){
  window.__setZoom=setZoom;
  function setLandscapeMode(mode,boot){
   var next=(mode==='globe'?'globe':'surface');if(next===landscapeMode)return;
-  if(!astro||!Pc){landscapeMode=next;if(landscapeMoon)landscapeMoon.visible=next==='globe';if(floor)floor.visible=next!=='globe';return;}
+  if(!astro||!Pc){landscapeMode=next;if(typeof ZONES!=='undefined')ZONES.setSpread(next==='globe'?1:ZSPREAD);if(landscapeMoon)landscapeMoon.visible=next==='globe';if(floor)floor.visible=next!=='globe';return;}
   if(landscapeMode==='globe'&&GR.on){camera.position.copy(GR.pos);controls.target.copy(GR.tgt);}
   GR.on=false;camera.up.set(0,1,0);
   var wasWide=globeWide(),oldPos=astro.position.clone(),targetOff=controls.target.clone().sub(oldPos),cameraOff=camera.position.clone().sub(oldPos),n=_globeN.clone(),q=_globeQ.clone(),inv=new THREE.Quaternion(),h=0;
@@ -5197,11 +5232,11 @@ var RECORD=(function(){
    surfaceZoomBeforeGlobe=zoomT;
    h=Pc.y-1.0;flatToGlobeNormal(Pc.x,Pc.z,n);globeFrame(n,q);
    var sz=ZONES.get('south'),ox=Pc.x-sz.x,oz=Pc.z-sz.z,od=Math.hypot(ox,oz);
-   if(od<sz.R*1.5){var oa=od/GLOBE.radius,ok=od>1e-6?Math.sin(oa)/od:0;n.set(-ox*ok,-Math.cos(oa),oz*ok).normalize();southFrame(n,q);}
+   if(od<sz.R*1.5){var oa=od/ZMAP.r,ok=od>1e-6?Math.sin(oa)/od:0;n.set(-ox*ok,-Math.cos(oa),oz*ok).normalize();southFrame(n,q);}
    Pc.copy(GLOBE.center).addScaledVector(n,GLOBE.radius+1.0+h);
    Q.premultiply(q).normalize();V.applyQuaternion(q);W.applyQuaternion(q);
    MR=GLOBE.radius;R0=GLOBE.radius;MU=G*R0*R0;D0=MR+1.0;C.copy(GLOBE.center);
-   landscapeMode='globe';
+   landscapeMode='globe';ZONES.setSpread(1);
    if(landscapeMoon)landscapeMoon.visible=true;if(floor)floor.visible=false;
    topTx=topTy=0;if(boot)setZoom(1);GR.w=globeWide()?1:0;GV.reset(true);
   }else{
@@ -5210,7 +5245,7 @@ var RECORD=(function(){
    globeNormalToFlat(n,_globeAxis);
    var sa2=Math.acos(THREE.MathUtils.clamp(-n.y,-1,1));
    if(sa2*GLOBE.radius<ZONES.get('south').R*1.5){var sk=sa2>1e-6?sa2*GLOBE.radius/Math.sin(sa2):GLOBE.radius;_globeAxis.set(-n.x*sk,0,ZONES.get('south').z+n.z*sk);southFrame(n,q);}
-   inv.copy(q).invert();Pc.set(_globeAxis.x,1.0+h,_globeAxis.z);
+   inv.copy(q).invert();Pc.set(_globeAxis.x*ZSPREAD,1.0+h,_globeAxis.z*ZSPREAD);ZONES.setSpread(ZSPREAD);
    Q.premultiply(inv).normalize();V.applyQuaternion(inv);W.applyQuaternion(inv);
    MR=10000;R0=15.289;MU=G*R0*R0;D0=MR+1.0;C.set(0,-MR,0);
    landscapeMode='surface';if(landscapeMoon)landscapeMoon.visible=false;if(floor)floor.visible=true;if(window.__globeCursorOff)window.__globeCursorOff();
