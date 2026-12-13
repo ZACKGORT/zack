@@ -265,9 +265,20 @@ body{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-r
 #strip-protos,#strip-cases{
   -webkit-overflow-scrolling:touch;
   overscroll-behavior-x:contain;
-  touch-action:pan-x;
+  touch-action:pan-x pan-y;
   scroll-behavior:smooth;
 }
+#strip-protos{
+  scroll-snap-type:x proximity;
+  scrollbar-width:thin;
+  scrollbar-color:rgba(255,255,255,.22) transparent;
+  cursor:grab;
+}
+#strip-protos:active{cursor:grabbing}
+#strip-protos .dashboard-strip-item{scroll-snap-align:start;scroll-snap-stop:normal}
+#strip-protos::-webkit-scrollbar{height:5px}
+#strip-protos::-webkit-scrollbar-track{background:transparent}
+#strip-protos::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:99px}
 #strip-protos.proto-layout-grid{touch-action:auto;overscroll-behavior:auto}
 /* gallery / stage overlays */
 .zx-gallery-overlay,.zx-csbg{
@@ -397,7 +408,7 @@ html,body{background:#000;overscroll-behavior:none}
         </button>
       </div>
     </div>
-    <div id="strip-protos" class="flex gap-3 overflow-x-auto overscroll-x-contain pb-1 scrollbar-hide proto-layout-strip"></div>
+    <div id="strip-protos" class="flex gap-3 overflow-x-auto overscroll-x-contain pb-1 proto-layout-strip"></div>
   </section>
   <!-- floating iframe windows -->
   <div id="zx-windows" class="pointer-events-none fixed inset-0 z-[10050]" aria-live="polite"></div>
@@ -598,18 +609,34 @@ function wireIframes(root){
       _io=new IntersectionObserver(entries=>{
         entries.forEach(en=>{
           const f=en.target;
-          if(en.isIntersecting && f.dataset.src && !f.src){
+          if(en.isIntersecting && f.dataset.src && !f.hasAttribute('src')){
             f.src=f.dataset.src;
             f.removeAttribute('data-src');
           }
         });
-      },{root:null,rootMargin:'120px',threshold:0.01});
+      },{root:null,rootMargin:'0px',threshold:0.01});
     }
     frames.forEach(f=>{
       if(f.dataset.src) _io.observe(f);
     });
   } else {
-    frames.forEach(f=>{ if(f.dataset.src){f.src=f.dataset.src;f.removeAttribute('data-src')} });
+    let checkRaf=0;
+    const checkVisible=()=>{
+      if(checkRaf)return;
+      checkRaf=requestAnimationFrame(()=>{
+        checkRaf=0;
+        frames.forEach(f=>{
+          if(!f.dataset.src || f.hasAttribute('src'))return;
+          const r=f.getBoundingClientRect();
+          if(r.width>0 && r.height>0 && r.bottom>0 && r.right>0 && r.top<innerHeight && r.left<innerWidth){
+            f.src=f.dataset.src;f.removeAttribute('data-src');
+          }
+        });
+      });
+    };
+    addEventListener('scroll',checkVisible,{passive:true});
+    addEventListener('resize',checkVisible,{passive:true});
+    checkVisible();
   }
 }
 let WIN_Z = 10060;
@@ -636,7 +663,7 @@ function renderProtos(){
   strip.classList.toggle('proto-layout-grid', S.protoLayout==='grid');
   strip.classList.toggle('flex', S.protoLayout==='strip');
   strip.classList.toggle('overflow-x-auto', S.protoLayout==='strip');
-  strip.classList.toggle('scrollbar-hide', S.protoLayout==='strip');
+  /* scrollbar remains discoverable in strip and grid layouts */
   $('#proto-layout-strip').classList.toggle('on', S.protoLayout==='strip');
   $('#proto-layout-strip').setAttribute('aria-pressed', S.protoLayout==='strip');
   $('#proto-layout-grid').classList.toggle('on', S.protoLayout==='grid');
