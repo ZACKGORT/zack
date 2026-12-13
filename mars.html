@@ -151,7 +151,7 @@ html[data-theme="neon"] #keyPad{--kp-edge:rgba(108,232,255,.48);--kp-fg:#e8fbff;
 
  <div id="hudGrip" aria-label="Drag HUD to move" title="Drag to move"><span class="grip-dots">⠿</span><span>HUD</span><span id="rotateIcon" aria-label="Auto rotate on" title="Auto rotate on">⟳</span></div>
  <div class="hud-flip"><div class="hud-faces"><div class="hud-face hud-front" id="hudFront">
- <div id="topRight"><button id="sfxBtn" type="button" aria-pressed="true" aria-label="Sound effects" title="Sound effects on — click to mute">♪ SFX</button><button id="landscapeBtn" type="button" aria-pressed="false" aria-label="Switch to globe view" title="Switch between surface and globe view">◌ Globe</button><button id="themeBtn" type="button" aria-label="Switch theme" title="Switch theme [B]">◐ Default</button><button id="focusBtn" type="button" title="Focus / zero: centre the camera on the astronaut">⌖ Focus</button></div>
+ <div id="topRight"><button id="sfxBtn" type="button" aria-pressed="true" aria-label="Sound effects" title="Sound effects on — click to mute">♪ SFX</button><button id="landscapeBtn" type="button" aria-pressed="false" aria-label="Switch to globe view" title="Switch between surface and globe view">◌ Globe</button><button id="themeBtn" type="button" aria-label="Switch theme" title="Switch theme [B]">◐ Default</button><button id="focusBtn" type="button" title="Focus / zero: centre the camera on the astronaut">⌖ Focus</button><button id="sceneResetBtn" type="button" aria-label="Reset scene and return home" title="Reset scene and return home">↺ Reset</button></div>
  <div id="fuel" role="meter" aria-label="Thruster energy" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i></i></div>
  <div class="hud-actions">
   <button id="mobileFlight" type="button" data-state="launch" aria-label="Launch astronaut"><span class="fi">↑</span><span class="fl">Launch</span></button>
@@ -167,7 +167,6 @@ html[data-theme="neon"] #keyPad{--kp-edge:rgba(108,232,255,.48);--kp-fg:#e8fbff;
  <div class="zp-head">
   <span id="zpGrip" class="zp-grip" title="Drag to move" aria-hidden="true">⠿</span>
   <button id="zpTitle" class="zp-title" type="button" aria-expanded="true" aria-controls="zpBody" title="Show / hide zones"><i class="zp-dot" aria-hidden="true"></i><span class="zp-ttl">Zones</span><span id="zpNow" class="zp-now">Home</span><span class="zp-chev" aria-hidden="true"></span></button>
-  <button id="sceneResetBtn" type="button" aria-label="Reset scene and return home" title="Reset scene and return home"><span class="zp-ic" aria-hidden="true">↺</span><span class="zp-lbl">Reset</span></button>
  </div>
  <div id="zpBody" class="zp-body">
   <div class="zp-layouts" role="group" aria-label="Target arrangement">
@@ -392,6 +391,10 @@ html[data-theme="neon"] #hud{color:#c9f7ff;text-shadow:0 0 10px rgba(81,216,255,
 <style id="sfx-toggle-css">
 #topRight{position:fixed;z-index:81;right:calc(14px + env(safe-area-inset-right,0px));top:calc(14px + env(safe-area-inset-top,0px));display:flex;align-items:center;gap:8px}
 #topRight #themeBtn{position:static;right:auto;top:auto}
+#topRight #sceneResetBtn{appearance:none;position:static;min-width:0;min-height:0;padding:6px 10px;border:1px solid rgba(255,179,106,.42);border-radius:8px;background:rgba(0,0,0,.38);color:#ffd4a8;font:600 10px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.07em;cursor:pointer;white-space:nowrap}
+#topRight #sceneResetBtn:hover{border-color:#ffbf83;color:#fff}
+html[data-theme="noir"] #topRight #sceneResetBtn{background:#000c;border-color:#ffffff55;color:#fff}
+html[data-theme="neon"] #topRight #sceneResetBtn{background:rgba(8,12,30,.72);border-color:rgba(255,126,214,.4);color:#ffd5ef}
 #landscapeBtn{appearance:none;position:static;background:rgba(0,0,0,.38);color:var(--fg);border:1px solid #ffffff28;border-radius:8px;padding:6px 9px;font:600 10px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.07em;cursor:pointer;opacity:.78;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:opacity .18s,border-color .18s,background .18s}
 #landscapeBtn:hover{opacity:1;border-color:#ffffff70}
 #landscapeBtn[aria-pressed="true"]{opacity:1;background:#ffffff12;border-color:#ffffff55}
@@ -548,7 +551,29 @@ function zackWeave(N,threads,o){
  }
  xa.putImageData(ia,0,0);xn.putImageData(inn,0,0);return {albedo:ca,normal:cn};
 }
-var floor=new THREE.Mesh(new THREE.PlaneGeometry(4000,4000),new THREE.MeshPhongMaterial({color:0x808080,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:4}));
+var floorMat=new THREE.MeshStandardMaterial({color:0x7a7a7a,roughness:.95,metalness:.02,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:4});
+floorMat.onBeforeCompile=function(sh){
+
+      sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vObj;').replace('#include <begin_vertex>','#include <begin_vertex>\nvObj=vec3(position.x,0.0,position.y);');
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>',[
+        '#include <common>','varying vec3 vObj;',
+        'float h13(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}',
+        'float vn(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*f*(f*(f*6.-15.)+10.);',
+        'return mix(mix(mix(h13(i),h13(i+vec3(1,0,0)),f.x),mix(h13(i+vec3(0,1,0)),h13(i+vec3(1,1,0)),f.x),f.y),',
+        'mix(mix(h13(i+vec3(0,0,1)),h13(i+vec3(1,0,1)),f.x),mix(h13(i+vec3(0,1,1)),h13(i+vec3(1,1,1)),f.x),f.y),f.z);}',
+        'float fbm(vec3 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*vn(p);p=p*2.03+17.1;a*=.5;}return s;}',
+        'float pebbles(vec3 p,float sc,float thr,out float tone){vec3 q=p*sc,c=floor(q),f=fract(q);float on=step(thr,h13(c+7.7));vec3 j=.3+.4*vec3(h13(c+1.3),h13(c+2.7),h13(c+4.1));float r=.14+.14*h13(c+9.1),d=length(f-j)/r;tone=h13(c+3.3);return on*sqrt(max(0.,1.-d*d))*r/sc;}',
+        'vec3 procBump(vec3 pos,vec3 n,float h,float k){vec3 dx=dFdx(pos),dy=dFdy(pos);float hx=dFdx(h),hy=dFdy(h);vec3 r1=cross(dy,n),r2=cross(n,dx);float det=dot(dx,r1);return normalize(abs(det)*n-k*sign(det)*(hx*r1+hy*r2));}',
+        'void craters(vec3 p,out float ch,out float ca){ch=0.;ca=0.;for(int s=0;s<'+(typeof COARSE!=='undefined'&&COARSE?1:2)+';s++){float sc=s==0?.085:.21;vec3 q=p*sc,c=floor(q),f=fract(q);vec3 sg=mix(vec3(-1.),vec3(1.),step(.5,f));for(int k=0;k<8;k++){float fk=float(k);vec3 o=vec3(mod(fk,2.),mod(floor(fk/2.),2.),floor(fk/4.))*sg;vec3 cc=c+o;float on=step(.52,h13(cc+float(s)*13.7+.5));vec3 j=.28+.44*vec3(h13(cc+1.3),h13(cc+2.7),h13(cc+4.1));float r=.2+.2*h13(cc+9.1);float d=length(f-o-j)/r;float inside=step(d,1.);float bowl=-(1.-d*d)*inside;float e=(d-1.)*4.;float rim=exp(-e*e)*.5;ch+=on*(bowl+rim)*(r/sc)*.14;ca+=on*(rim*.3-(1.-smoothstep(0.,1.,d))*inside*.14);}}}',
+        'float gH;'
+      ].join('\n')).replace('#include <map_fragment>',[
+        '#include <map_fragment>','{vec3 p=vObj;float lo=fbm(p*.11),mid=fbm(p*.55+4.2),fine=vn(p*3.1);float t1,t2;float pb=pebbles(p,2.6,.86,t1)+pebbles(p+9.,6.5,.90,t2)*.6;',
+        'float grain=h13(floor(p*20.));float dust=smoothstep(.42,.62,mid);float lum=.60+.85*(lo-.5)+.45*(mid-.5)*(1.-dust*.5)+.16*(fine-.5)+.22*(grain-.5)+dust*.12;',
+        'lum*=1.-.30*clamp(pb*14.,0.,1.)*(.4+t1);vec3 tint=mix(vec3(1.,.95,.88),vec3(.92,.96,1.04),smoothstep(.3,.7,fbm(p*.08+31.)));float cH,cA;craters(p,cH,cA);lum*=1.+cA;diffuseColor.rgb*=lum*tint;gH=.30*lo+.06*mid+.012*fine+pb+cH;}'
+      ].join('\n')).replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\nnormal=procBump(-vViewPosition,normal,gH,1.0);');
+    
+};
+var floor=new THREE.Mesh(new THREE.PlaneGeometry(4000,4000),floorMat);
 floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
 scene.add(new THREE.AmbientLight(0x111111));
 var LIGHTLINES=false;   /* the spotlight cone lines; toggled from the debug console (.) */
@@ -5085,6 +5110,14 @@ setTimeout(function(){try{HERO_BURST.warm();METEOR.warm();}catch(_e){}},2500);
  }
  if(focus)focus.addEventListener('click',focusAstronaut);
  if(reset)reset.addEventListener('click',resetScene);
+ var bootTries=0,bootStarted=false;
+ function startOpeningSequence(){
+  if(bootStarted)return;
+  if(astro&&SINGULARITY&&!SINGULARITY.busy){bootStarted=true;resetScene();return;}
+  if(++bootTries<900)requestAnimationFrame(startOpeningSequence);
+ }
+ if(document.readyState==='complete')requestAnimationFrame(startOpeningSequence);
+ else addEventListener('load',function(){requestAnimationFrame(startOpeningSequence);},{once:true});
 })();
 (function loop(now){requestAnimationFrame(loop);if(sceneIdle||document.hidden){PERF.last=0;return;}PERF.tick(now||performance.now());shadowBudget();var frameDt=Math.min(clock.getDelta(),0.05);stepAll(frameDt);if(landscapeMode!=='globe'){controls.autoRotate=GV.spin&&!outerOrbit;controls.autoRotateSpeed=8.6*frameDt;   /* ~.015 rad/s at any refresh rate */controls.update();}fx.uniforms.time.value=clock.elapsedTime*60%1000;if(window.__marsPoleFlagUpdate)window.__marsPoleFlagUpdate(frameDt,clock.elapsedTime);composer.render();markDraw();if(typeof RECORD!=='undefined'&&RECORD.onFrame)RECORD.onFrame();})();
 })();
