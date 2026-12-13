@@ -2855,9 +2855,10 @@ var CHASE={en:!/[?&]chase=0\b/.test(location.search),on:false,drag:false,idle:9,
 flightInput.thr=1;flightInput.bthr=1;
 var FLIPB={t:0,dur:1.05,dir:-1,s:0,ax:new THREE.Vector3(),q:new THREE.Quaternion(),last:0,at:0};
 var FOC={lock:false,t:0,h:new THREE.Vector3(),u:new THREE.Vector3(),q:new THREE.Quaternion(),q2:new THREE.Quaternion()};
+var ELV={user:false};controls.addEventListener('start',function(){ELV.user=true;});
 var ZCAM={zone:null,t:0,u:new THREE.Vector3(),n:new THREE.Vector3(),w:new THREE.Vector3(),h:new THREE.Vector3(),x:new THREE.Vector3()};
-['pointerdown','wheel','touchstart'].forEach(function(t){window.addEventListener(t,function(){ZCAM.t=0;},{capture:true,passive:true});});   /* any grab / scroll / touch hands the camera straight back */
-window.addEventListener('zonecam',function(e){ZCAM.zone=e.detail.zone;ZCAM.t=3.4;
+['pointerdown','wheel','touchstart'].forEach(function(t){window.addEventListener(t,function(){ZCAM.t=0;if(t!=='pointerdown')ELV.user=true;},{capture:true,passive:true});});   /* any grab / scroll / touch hands the camera straight back */
+window.addEventListener('zonecam',function(e){ZCAM.zone=e.detail.zone;ZCAM.t=3.4;ELV.user=false;
  if(landscapeMode==='globe'&&globeWide()&&astro){try{var uu=ZONES.awayDir(ZCAM.zone,new THREE.Vector3()),rd=Pc.clone().sub(C).normalize();if(uu){uu.addScaledVector(rd,-uu.dot(rd)).normalize();GV.focus(rd);GV.up.copy(uu);GR.up.copy(uu);GR.prev.copy(uu);}}catch(_e){}}});
 function chaseGate(){return !!(CHASE.en&&MQ_STICK.matches&&astro&&A.mode==='fly'&&!A.held&&!landReq&&!outerOrbit&&!globeWide()&&!NAV.on&&!MD.on);}
 controls.addEventListener('start',function(){FOC.lock=false;CHASE.drag=true;CHASE.idle=0;});controls.addEventListener('end',function(){CHASE.drag=false;CHASE.idle=0;});
@@ -4972,7 +4973,7 @@ if(!astro)return;
   }}
  if(GR.home>0){GR.home-=dt;dir.lerp(GR.a.set(0,Math.tan(EL_MID),1).normalize(),Math.min(1,dt*5)).normalize();}
  /* Mid / High: keep the camera higher above the horizon (elevation floor ~48 deg at Mid, ~68 deg at High); dragging can still go higher. */
- var minEl=Math.min(EL_MAX,camElevFloor(zoomV)+(mobTilt?.05:0))*(1-lowBlend);
+ var minEl=(ELV.user?(zoomV<.34?.34:.34+(.9-.34)*Math.min(1,(zoomV-.34)/.33)):Math.min(EL_MAX,camElevFloor(zoomV)+(mobTilt?.05:0)))*(1-lowBlend);   /* steep view is the default; once you take the camera yourself the old low floor applies, so you can tilt freely */
  if(minEl>.01){elR.copy(Pc).sub(C).normalize();var eS=Math.max(-1,Math.min(1,dir.dot(elR)));
   if(Math.asin(eS)<minEl){elT.copy(dir).addScaledVector(elR,-eS);if(elT.lengthSq()<1e-6)elT.crossVectors(elR,Y);if(elT.lengthSq()<1e-6)elT.set(1,0,0);elT.normalize();
    elT.multiplyScalar(Math.cos(minEl)).addScaledVector(elR,Math.sin(minEl));dir.lerp(elT,.12).normalize();}}
@@ -5510,7 +5511,7 @@ setTimeout(function(){try{HERO_BURST.warm();METEOR.warm();}catch(_e){}},2500);
   clearMeteorTarget();
   try{HERO_BURST.clear();}catch(_e){}
   try{mdSet(false);}catch(_e){}
-  try{ZONES.setLayout('circular',true);}catch(_e){}
+  try{ZONES.setLayout('circular',true);}catch(_e){}ELV.user=false;
   try{if(window.__setZoom)window.__setZoom(.34);else zoomT=.34;}catch(_e){zoomT=.34;}
   GV.reset(false);GR.on=false;
   if(landscapeMode!=='globe')GR.home=1.1;
