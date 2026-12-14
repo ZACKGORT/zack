@@ -1241,7 +1241,7 @@ var ZONES=(function(){
  /* SOUTH POLE: the bookend flag target. Fixed, never part of a layout. Flat (0, PI*R) is the south pole on the globe
     and the far end of the surface map. */
  var SOUTH={id:'south',label:'SOUTH POLE',index:TARGETS.length+1,x:0,z:Math.PI*ZMAP.r,_yaw:0,R:R,flag:0x8ff0ff,spots:[0x8ff0ff,0x3a7bff,0xffffff],spotI:1.2,projI:2,bg:0x02080e,amb:0x0a1420,
-  content:{kicker:'end · zack.cx',title:'I think. I write. I make by design.',body:'',iframe:'https://zack.cx/ux',items:[]},depth:0,parent:HOME,root:null,kids:[],expanded:false,sc:1,isText:true,num:'S',grow:1,letters:[],emptyTime:0,dying:false};
+  content:{kicker:'end · zack.cx',title:'South Pole',body:'',iframe:'https://zack.cx/ux',items:[]},depth:0,parent:HOME,root:null,kids:[],expanded:false,sc:1,isText:true,num:'S',grow:1,letters:[],emptyTime:0,dying:false};
  SOUTH.root=SOUTH;
  var ALL=[HOME].concat(TARGETS,[SOUTH]),byId={};ALL.forEach(function(z){byId[z.id]=z;});
  /* every text zone (roots + branches) lives in TEXTS; TARGETS stays the roots only, and is what the layouts arrange */
@@ -1332,16 +1332,11 @@ var ZONES=(function(){
   cloths.push({geo:geo,base:geo.attributes.position.array.slice(),ph:0});
  })();
 
- /* ---- SOUTH POLE pad: the cloth flag is attached to this group once it is built ---- */
+ /* ---- SOUTH POLE pad: flag and landing marker only; no projected typography. ---- */
  (function(){
   var g=new THREE.Group();g.name='South pole flag zone';scene.add(g);SOUTH.group=g;
   SOUTH.mats=decals(g,SOUTH.flag,1,SOUTH.R);
   applyZoneSurfaceTransform(SOUTH);
-  /* South-pole typographic UV projector: the phrase is projected optically onto the ground, not placed as a decal. */
-  var cv=document.createElement('canvas');cv.width=1024;cv.height=512;var cx=cv.getContext('2d');cx.clearRect(0,0,1024,512);cx.textAlign='center';cx.textBaseline='middle';cx.fillStyle='#ffffff';cx.shadowColor='#d9f8ff';cx.shadowBlur=22;cx.font='600 76px Arial, sans-serif';cx.fillText('i think.',512,132);cx.fillText('i write.',512,256);cx.fillText('i make by design.',512,380);
-  var phraseMap=new THREE.CanvasTexture(cv);phraseMap.encoding=THREE.sRGBEncoding;phraseMap.minFilter=phraseMap.magFilter=THREE.LinearFilter;
-  var phraseLight=new THREE.SpotLight(0xffffff,5,90,Math.PI/5,.72,1.5);phraseLight.position.set(SOUTH.x,24,SOUTH.z);phraseLight.target.position.set(SOUTH.x,0,SOUTH.z);phraseLight.map=phraseMap;phraseLight.castShadow=true;phraseLight.shadow.mapSize.set(1024,1024);phraseLight.shadow.bias=-.0006;phraseLight.shadow.normalBias=.025;phraseLight.visible=landscapeMode==='surface';scene.add(phraseLight,phraseLight.target);
-  window.__southPolePhraseLight=phraseLight;
  })();
 
  /* ---- TEXT TARGETS: one word + pad each; the group is moved by the layout ---- */
@@ -3922,41 +3917,69 @@ function ironStep(dt){
   var fly=A.mode==='fly'&&!A.held&&!SINGULARITY.busy,want=0,face=0;
   if(!fly){IM.s=IM.face=IM.yaw=IM.turn=0;IM.has=IM.on=false;IM.v.set(0,0,0);IM.h.set(0,0,0);return;}
   IM.n.copy(Pc).sub(C).normalize();
-  if(IM.has&&dt>0){IM.d.copy(Pc).sub(IM.prev).divideScalar(dt);IM.d.addScaledVector(IM.n,-IM.d.dot(IM.n));if(IM.d.length()<30)IM.v.lerp(IM.d,Math.min(1,6*dt));}
-  IM.prev.copy(Pc);IM.has=true;
-  IM.v.addScaledVector(IM.n,-IM.v.dot(IM.n));var sp=IM.v.length(),yawT=0,rate=0;
-  /* how fast the path is turning (+ = to his left) */
-  if(sp>1&&dt>0){IM.u.copy(IM.v).divideScalar(sp);if(IM.h.lengthSq()>.5)rate=Math.atan2(IM.n.dot(IM.x.crossVectors(IM.h,IM.u)),IM.h.dot(IM.u))/dt;IM.h.copy(IM.u);}else IM.h.set(0,0,0);
-  IM.turn+=(THREE.MathUtils.clamp(rate,-2,2)-IM.turn)*Math.min(1,4*dt);
-  IM.f.copy(BODY_F).applyQuaternion(Q);IM.f.addScaledVector(IM.n,-IM.f.dot(IM.n)).normalize();
+  /* Use the integrator's actual velocity, not frame-to-frame position deltas.
+     Position deltas become discontinuous after a dropped frame, a surface snap,
+     or a tiny dt, which was the source of intermittent heading/turn spikes. */
+  var adt=Math.min(Math.max(dt,0),.05);
+  IM.d.copy(V).addScaledVector(IM.n,-V.dot(IM.n));
+  IM.v.lerp(IM.d,1-Math.exp(-adt*5));
+  IM.v.addScaledVector(IM.n,-IM.v.dot(IM.n));
+  var sp=IM.v.length(),rate=0;
+  /* Track signed path curvature only while there is a reliable heading.
+     Clamp angular rate before easing it so a one-frame vector discontinuity
+     cannot kick the shoulders or roll the body. */
+  if(sp>1.15){
+    IM.u.copy(IM.v).divideScalar(sp);
+    if(IM.h.lengthSq()>.5&&adt>1e-5){
+      var turnAngle=Math.atan2(IM.n.dot(IM.x.crossVectors(IM.h,IM.u)),IM.h.dot(IM.u));
+      rate=THREE.MathUtils.clamp(turnAngle/adt,-1.25,1.25);
+    }
+    IM.h.lerp(IM.u,1-Math.exp(-adt*7)).addScaledVector(IM.n,-IM.h.dot(IM.n));
+    if(IM.h.lengthSq()>.01)IM.h.normalize();else IM.h.copy(IM.u);
+  }
+  IM.turn+=(rate-IM.turn)*(1-Math.exp(-adt*4));
+  IM.f.copy(BODY_F).applyQuaternion(Q);IM.f.addScaledVector(IM.n,-IM.f.dot(IM.n));
+  if(IM.f.lengthSq()>1e-6)IM.f.normalize();
   /* Flips: the pose controller below re-uprights the displayed body (and eases out over seconds), which swallowed backflips / front-flips.
      While a pitch key is down, he is still spinning, or he is tipped over, it lets go almost instantly so the real rotation shows. */
   IM.fl=(flightInput.pitch||FLIPB.t>0)?.5:Math.max(0,(IM.fl||0)-dt);
   IM.u.set(0,1,0).applyQuaternion(Q);var flipping=IM.fl>0||W.length()>.9||Math.acos(THREE.MathUtils.clamp(IM.u.dot(IM.n),-1,1))>.75;
-  if(sp>.01&&!flipping&&!landReq&&!MD.on&&!flightInput.pitch&&!flightInput.backward&&!(LP.tti<touchT+LEAD+.4)&&Pc.distanceTo(C)-D0>.8){
-    var c=IM.f.dot(IM.v)/sp;
-    if(c>-.35){
-      face=THREE.MathUtils.smoothstep(sp,.6,3.5);                      /* turns to face the way he is drifting */
-      want=THREE.MathUtils.smoothstep(sp,IRON.slow,IRON.fast);         /* upright when slow, flat out when fast */
-      yawT=Math.atan2(IM.n.dot(IM.x.crossVectors(IM.f,IM.v)),IM.f.dot(IM.v));
-    }
+  if(sp>1.15&&!flipping&&!landReq&&!MD.on&&!flightInput.pitch&&!flightInput.backward&&!(LP.tti<touchT+LEAD+.4)&&Pc.distanceTo(C)-D0>.8){
+    face=THREE.MathUtils.smoothstep(sp,.6,3.5);
+    want=THREE.MathUtils.smoothstep(sp,IRON.slow,IRON.fast);
   }
-  /* Ease into the complete Iron Man silhouette over several seconds rather than snapping into a flight pose. Let the return be a little quicker, while facing alignment and yaw follow the same deliberate transition. */
-  IM.s+=(want-IM.s)*Math.min(1,dt*(want>IM.s?IRON.poseIn:(flipping?9:IRON.poseOut)));
-  IM.face+=(face-IM.face)*Math.min(1,dt*(flipping?9:IRON.faceEase));
-  IM.yaw+=Math.atan2(Math.sin(yawT-IM.yaw),Math.cos(yawT-IM.yaw))*Math.min(1,dt*IRON.yawEase);
+  /* Ease attitude with a capped step so tab/frame hitches cannot cause a snap. */
+  IM.s+=(want-IM.s)*Math.min(1,adt*(want>IM.s?IRON.poseIn:(flipping?9:IRON.poseOut)));
+  IM.face+=(face-IM.face)*Math.min(1,adt*(flipping?9:IRON.faceEase));
   IM.on=IM.s>.002||IM.face>.002;
   if(!IM.on)return;
-  var lead=THREE.MathUtils.clamp(IM.turn*IRON.yawLead,-.3,.3)*IM.s,bank=THREE.MathUtils.clamp(-IM.turn*IRON.bank,-.55,.55)*IM.s;
-  /* 1) face the travel direction (plus a little extra into the turn)  2) pitch head-first  3) bank */
-  IM.q.setFromAxisAngle(IM.n,IM.yaw*IM.face+lead).multiply(Q);
-  IM.f.copy(BODY_F).applyQuaternion(IM.q);IM.f.addScaledVector(IM.n,-IM.f.dot(IM.n)).normalize();
-  IM.x.crossVectors(IM.n,IM.f).normalize();
-  /* first take out whatever lean the thrusters left on Q, so the pitch depends on speed alone */
-  IM.u.set(0,1,0).applyQuaternion(IM.q);IM.r.setFromUnitVectors(IM.u,IM.n);IM.t.identity().slerp(IM.r,IM.face);IM.q.premultiply(IM.t);
-  IM.q.premultiply(IM.r.setFromAxisAngle(IM.x,IM.s*IRON.pitch));
-  IM.q.premultiply(IM.r.setFromAxisAngle(IM.f,bank));
-  astro.quaternion.copy(IM.q);astro.position.copy(Pc).sub(tmp.copy(Y).applyQuaternion(astro.quaternion));
+
+  /*
+   * Superman / Iron Man flight frame:
+   *   local +Y = head-to-feet axis, aimed along travel;
+   *   local +Z = chest/face direction, aimed toward the surface;
+   *   local +X = the remaining orthogonal axis.
+   *
+   * The previous frame incorrectly aimed local +Z along travel and tipped
+   * local +Y toward the surface. That makes the astronaut fly rolled onto
+   * his side / with his chest facing away from the ground. Keep the torso
+   * surface-facing; express turns as shoulder dip in ironPose(), not root roll.
+   */
+  if(IM.h.lengthSq()<.5){
+    IM.f.copy(BODY_F).applyQuaternion(Q);
+    IM.f.addScaledVector(IM.n,-IM.f.dot(IM.n));
+    if(IM.f.lengthSq()<1e-6)return;
+    IM.f.normalize();
+  }else IM.f.copy(IM.h);
+  IM.u.copy(IM.n).negate();                 // local chest/front (+Z) faces the surface
+  IM.x.crossVectors(IM.f,IM.u).normalize(); // right-handed local +X
+  IM.m.makeBasis(IM.x,IM.f,IM.u);
+  IM.t.setFromRotationMatrix(IM.m);
+
+  /* No whole-body banking: it would rotate the chest away from the surface. */
+  IM.q.copy(Q).slerp(IM.t,IM.s*IM.face).normalize();
+  astro.quaternion.copy(IM.q);
+  astro.position.copy(Pc).sub(tmp.copy(Y).applyQuaternion(astro.quaternion));
 }
 function ironPose(){
   var w=IM.s*(1-Math.min(1,A.lw||0));if(w<.002||!poseBones.length)return;
@@ -3972,9 +3995,13 @@ function ironPose(){
     IM.r.setFromAxisAngle(IM.x,-.55*w);
     IM.t.copy(IM.p).invert().multiply(IM.r).multiply(IM.p).multiply(p.fly);p.b.quaternion.slerp(IM.t,w);});
   /* At full-thrust speed, bank the shoulder line into the turn: the inside shoulder dips while the outside shoulder rises. Apply the same small world-space roll to both clavicles so the torso/arms stay anatomically connected. */
-  var shoulderBank=THREE.MathUtils.clamp(-IM.turn*.11,-.22,.22)*w;
+  /* Coordinated turn: dip the inside shoulder around the flight axis.
+     The root remains level and chest-down; only the shoulder line banks. */
+  var shoulderBank=THREE.MathUtils.clamp(-IM.turn*.18,-.24,.24)*w;
   if(Math.abs(shoulderBank)>.001){
-    IM.f.copy(BODY_F).applyQuaternion(astro.quaternion).normalize();
+    IM.f.copy(IM.h);
+    if(IM.f.lengthSq()<.5)IM.f.copy(BODY_F).applyQuaternion(astro.quaternion);
+    IM.f.normalize();
     IM.r.setFromAxisAngle(IM.f,shoulderBank);
     poseBones.forEach(function(p){if(!/CC_Base_[LR]_Clavicle/.test(p.b.name))return;
       p.b.parent.updateWorldMatrix(true,false);p.b.parent.getWorldQuaternion(IM.p);
@@ -4165,6 +4192,7 @@ function chaseCam(dt,dir){
  CHASE.fov+=(fT-CHASE.fov)*(1-Math.exp(-dt*3));
  if(Math.abs(camera.fov-CHASE.fov)>.05){camera.fov=CHASE.fov;camera.updateProjectionMatrix();}
 }
+var trN=new THREE.Vector3(),trM=new THREE.Vector3(),trQ=new THREE.Quaternion();
 function physics(dt){
  A.hs=A.held?Math.min(1,A.hs+dt/0.35):0;
  var n=Math.ceil(dt*120),h=dt/n,contact=false;aP.set(0,0,0);aW.set(0,0,0);
@@ -4172,6 +4200,7 @@ function physics(dt){
   w0.copy(W);
   if(A.held){v0.copy(V);V.copy(tp).sub(Pc).multiplyScalar(10*A.hs).clampLength(0,15);W.multiplyScalar(Math.exp(-8*h));vg.copy(v0);}
   else{rv.copy(Pc).sub(C);var r=rv.length();var rg=r-MR+R0;if(!CRUISE.on)V.addScaledVector(rv,-MU*GM/(rg*rg*r)*h);vg.copy(V);}
+  trN.copy(Pc).sub(C).normalize();
   Pc.addScaledVector(V,h);
   if(CRUISE.on&&!A.held){   /* bound to the surface: keep velocity tangent and the radius at the cruise altitude */
    rv.copy(Pc).sub(C);var cr_=rv.length();nl.copy(rv).divideScalar(cr_);
@@ -4179,6 +4208,7 @@ function physics(dt){
    var cs=V.length();if(cs>CRUISE.vmax)V.multiplyScalar(1-(1-CRUISE.vmax/cs)*Math.min(1,10*h));
    Pc.copy(C).addScaledVector(nl,cr_+(CRUISE.r-cr_)*Math.min(1,6*h));
   }
+  if(!A.held){trQ.setFromUnitVectors(trN,trM.copy(Pc).sub(C).normalize());Q.premultiply(trQ).normalize();W.applyQuaternion(trQ);}   /* otherwise the curve leaves him tipped back, feet first */
   var wl=W.length();if(wl>1e-5){tq.setFromAxisAngle(tmp.copy(W).divideScalar(wl),wl*h);Q.premultiply(tq).normalize();}
   if(!A.held)W.multiplyScalar(Math.exp(-(0.08+A.wd*0.7)*h));W.clampLength(0,3.5);
   rv.copy(Pc).sub(C);var d=rv.length();
@@ -5879,7 +5909,7 @@ var RECORD=(function(){
    Pc.copy(GLOBE.center).addScaledVector(n,GLOBE.radius+1.0+h);
    Q.premultiply(q).normalize();V.applyQuaternion(q);W.applyQuaternion(q);
    MR=GLOBE.radius;R0=GLOBE.radius;MU=G*R0*R0;D0=MR+1.0;C.copy(GLOBE.center);
-   landscapeMode='globe';ZONES.setSpread(1);secretMenu.setViewMode('globe');if(window.__southPolePhraseLight)window.__southPolePhraseLight.visible=false;
+   landscapeMode='globe';ZONES.setSpread(1);secretMenu.setViewMode('globe');
    if(landscapeMoon)landscapeMoon.visible=true;if(floor)floor.visible=false;
    topTx=topTy=0;if(boot)setZoom(1);GR.w=globeWide()?1:0;GV.reset(true);
   }else{
@@ -5891,7 +5921,7 @@ var RECORD=(function(){
    inv.copy(q).invert();Pc.set(_globeAxis.x*ZSPREAD,1.0+h,_globeAxis.z*ZSPREAD);ZONES.setSpread(ZSPREAD);
    Q.premultiply(inv).normalize();V.applyQuaternion(inv);W.applyQuaternion(inv);
    MR=10000;R0=15.289;MU=G*R0*R0;D0=MR+1.0;C.set(0,-MR,0);
-   landscapeMode='surface';secretMenu.setViewMode('surface');if(window.__southPolePhraseLight)window.__southPolePhraseLight.visible=true;if(landscapeMoon)landscapeMoon.visible=false;if(floor)floor.visible=true;if(window.__globeCursorOff)window.__globeCursorOff();
+   landscapeMode='surface';secretMenu.setViewMode('surface');if(landscapeMoon)landscapeMoon.visible=false;if(floor)floor.visible=true;if(window.__globeCursorOff)window.__globeCursorOff();
    if(wasWide)setZoom(surfaceZoomBeforeGlobe);
   }
   /* A latched thrust heading belongs to the coordinate frame in which it was
@@ -6174,7 +6204,210 @@ setTimeout(function(){try{HERO_BURST.warm();METEOR.warm();}catch(_e){}},2500);
  if(document.readyState==='complete')requestAnimationFrame(startOpeningSequence);
  else addEventListener('load',function(){requestAnimationFrame(startOpeningSequence);},{once:true});
 })();
-(function loop(now){requestAnimationFrame(loop);if(sceneIdle||document.hidden){PERF.last=0;return;}PERF.tick(now||performance.now());shadowBudget();var frameDt=Math.min(clock.getDelta(),0.05);stepAll(frameDt);if(landscapeMode!=='globe'){controls.autoRotate=GV.spin&&!outerOrbit;controls.autoRotateSpeed=8.6*frameDt;   /* ~.015 rad/s at any refresh rate */controls.update();}fx.uniforms.time.value=clock.elapsedTime*60%1000;if(window.__marsPoleFlagUpdate)window.__marsPoleFlagUpdate(frameDt,clock.elapsedTime);composer.render();markDraw();if(typeof RECORD!=='undefined'&&RECORD.onFrame)RECORD.onFrame();})();
+/* ================= ASTRONAUT CAPE =================
+   Same soft-body recipe as the pole flag: Verlet nodes + stretch / shear / bend links, same zackWeave fabric.
+   Simulated in the chest's own frame, so flips, globe travel and teleport scaling never tear it; motion is fed
+   back in as wind and swing. The top edge is tucked under the hood roll and follows the skinned shoulders.
+   Fabric follows the theme. Console: __cape.show(false). */
+var CAPE=(function(){
+ var COLS=19,ROWS=22,LEN=1.0,HEM=.86,ITER=8,H=1/60;
+ var S=null,acc=0,clock=0,hidden=false,M=new THREE.Matrix4(),Mi=new THREE.Matrix4(),v=new THREE.Vector3(),w=new THREE.Vector3(),
+     o=new THREE.Vector3(),prevO=new THREE.Vector3(),vel=new THREE.Vector3(),wind=new THREE.Vector3(),down=new THREE.Vector3(),q=new THREE.Quaternion(),sc=new THREE.Vector3();
+ function wp(b,out){return b.getWorldPosition(out||new THREE.Vector3());}
+ /* one material per theme, mirroring installSuitSurface (red / white woven ripstop) and installNeonSurface */
+ function makeMaterials(){
+  var weave=zackWeave(512,64,{ripstop:8,strength:1.8,lo:.80,hi:.18}),aniso=renderer.capabilities.getMaxAnisotropy();
+  function tex(c,srgb){var t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(2,2);if(srgb)t.encoding=THREE.sRGBEncoding;t.anisotropy=aniso;return t;}
+  var albedo=tex(weave.albedo,true),normal=tex(weave.normal,false);
+  function woven(r,g,b){var m=new THREE.MeshStandardMaterial({map:albedo,normalMap:normal,roughness:.82,metalness:.04,side:THREE.DoubleSide});
+   m.color.setRGB(r,g,b);m.normalScale.set(.9,.9);return m;}
+  var neon=new THREE.MeshStandardMaterial({map:albedo,color:0xffffff,roughness:.27,metalness:.12,transparent:true,opacity:.86,side:THREE.DoubleSide});
+  neon.onBeforeCompile=function(sh){
+   sh.fragmentShader=sh.fragmentShader
+    .replace('#include <map_fragment>','float neonWave=0.5+0.5*sin((vUv.x*1.25+vUv.y*0.9)*6.2831853+1.5*sin(vUv.y*7.5-vUv.x*3.0)+0.7*sin(vUv.x*9.0));\nfloat neonPanel=smoothstep(0.18,0.82,neonWave);\ndiffuseColor.rgb=mix(vec3(0.12,0.76,1.0),vec3(1.0,0.16,0.62),neonPanel)*(0.94+0.06*sin(vUv.x*91.0+vUv.y*57.0))*0.82;')
+    .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\nfloat neonFresnel=pow(1.0-abs(dot(normalize(normal),normalize(vViewPosition))),2.15);\ntotalEmissiveRadiance+=mix(vec3(0.025,0.28,0.48),vec3(0.42,0.025,0.22),neonPanel)*(0.22+0.95*neonFresnel);');
+  };
+  neon.customProgramCacheKey=function(){return 'zack-cape-neon';};
+  return {'default':woven(.72,.018,.035),noir:woven(.94,.945,.95),neon:neon};
+ }
+ function build(){
+  var sk=null;astro.traverse(function(x){if(!sk&&x.isSkinnedMesh)sk=x;});if(!sk)return;
+  astro.updateMatrixWorld(true);
+  function B(n){return sk.skeleton.getBoneByName('CC_Base_'+n);}
+  var neck=B('NeckTwist01_12'),spine=B('Spine02_17'),la=B('L_Upperarm_9'),ra=B('R_Upperarm_15');
+  if(!neck||!spine||!la||!ra)return;
+  var n=wp(neck),up=n.clone().sub(wp(spine)).normalize(),x=wp(la).sub(wp(ra));x.addScaledVector(up,-x.dot(up)).normalize();
+  var z=x.clone().cross(up).normalize(),unit=astro.scale.x*100;               /* frame: x left, y up, z forward; 1 = one world unit */
+  var F0=new THREE.Matrix4().makeBasis(x,up,z).scale(v.set(unit,unit,unit)).setPosition(n),F0i=F0.clone().invert();
+  var K=spine.matrixWorld.clone().invert().multiply(F0);
+  /* sample the skinned suit once: pin anchors + a back-surface height field (jacket and backpack) */
+  var g=sk.geometry,pa=g.attributes.position,si=g.attributes.skinIndex,sw=g.attributes.skinWeight,bones=sk.skeleton.bones,verts=[];
+  var GX=26,GY=34,X0=-.32,X1=.32,Y0=-.72,Y1=.04,onBack=[],skin=[],field=new Float32Array(GX*GY).fill(1e9);
+  for(var i=0;i<pa.count;i++){
+   var bw=-1,bi=0,ws=[sw.getX(i),sw.getY(i),sw.getZ(i),sw.getW(i)],ids=[si.getX(i),si.getY(i),si.getZ(i),si.getW(i)];
+   for(var k=0;k<4;k++)if(ws[k]>bw){bw=ws[k];bi=ids[k];}
+   var nm=bones[bi].name;
+   v.fromBufferAttribute(pa,i);sk.boneTransform(i,v);v.applyMatrix4(sk.matrixWorld).applyMatrix4(F0i);
+   if(!/Upperarm|Forearm|Hand|Head|Calf|Foot/.test(nm))verts.push({i:i,p:v.clone()});
+   onBack[i]=/Waist|Spine|Clavicle|Hip|Pelvis|Neck/.test(nm);skin[i]=v.clone();
+  }
+  /* keep only the triangles of his back and pack; they are re-skinned live so a curled spine stays solid */
+  var ix=g.index?g.index.array:null,nt=(ix?ix.length:pa.count)/3,tris=[],used={};
+  for(var t3=0;t3<nt;t3++){
+   var ia=ix?ix[t3*3]:t3*3,ib=ix?ix[t3*3+1]:t3*3+1,ic=ix?ix[t3*3+2]:t3*3+2;
+   if(!(onBack[ia]&&onBack[ib]&&onBack[ic]))continue;
+   v.copy(skin[ia]).add(skin[ib]).add(skin[ic]).divideScalar(3);
+   if(v.z>-.02||v.y<Y0-.1||v.y>Y1+.08||Math.abs(v.x)>.36)continue;
+   tris.push(ia,ib,ic);used[ia]=used[ib]=used[ic]=1;
+  }
+  var B3={tris:tris,ids:Object.keys(used).map(Number),p:[]};B3.ids.forEach(function(id){B3.p[id]=skin[id].clone();});
+  fillField(field,GX,GY,X0,X1,Y0,Y1,B3);
+  /* top edge: shoulder tip -> under the hood roll -> shoulder tip */
+  var pins=[],top=[];
+  for(var c=0;c<COLS;c++){var u=c/(COLS-1)*2-1,u2=u*u,t=new THREE.Vector3(u*.285,.045-.035*u2*u2,-.168+.14*u2*u2),best=null,bd=1e9;
+   if(Math.abs(u)>.3){var gi=Math.round((t.x-X0)/(X1-X0)*(GX-1)),gj=Math.min(GY-1,Math.round((t.y-Y0)/(Y1-Y0)*(GY-1))),fz=field[gj*GX+gi];
+    if(fz<1e8)t.z=Math.max(t.z-.07,Math.min(t.z,fz-.02));}
+   verts.forEach(function(q){var d=q.p.distanceToSquared(t);if(d<bd){bd=d;best=q;}});
+   pins.push({i:best.i,off:t.clone().sub(best.p)});top.push(t);}
+  var topW=0;for(c=1;c<COLS;c++)topW+=top[c].distanceTo(top[c-1]);
+  var nodes=[],links=[],N=COLS*ROWS,vl=LEN/(ROWS-1);
+  function widthAt(r){var f=Math.min(1,r/(ROWS-1)*1.6);return (topW+(HEM-topW)*f)*(1+.16*Math.min(1,r/4));}   /* a little slack = soft folds */
+  for(var r=0;r<ROWS;r++)for(c=0;c<COLS;c++){var f=r/(ROWS-1),uu=c/(COLS-1)*2-1,p=top[c];
+   var nx=p.x*(1-f)+uu*HEM*.46*f,ny=p.y-LEN*f,nz=Math.min(p.z-.03*Math.min(1,r),-.22-.16*f);if(r===0)nz=p.z;
+   nodes.push({x:nx,y:ny,z:nz,px:nx,py:ny,pz:nz,fixed:r===0});}
+  function link(a,b,len,k){links.push([a,b,len,k]);}
+  for(r=0;r<ROWS;r++)for(c=0;c<COLS;c++){var id=r*COLS+c,h=widthAt(r)/(COLS-1);
+   if(c>0)link(id-1,id,r===0?top[c].distanceTo(top[c-1]):h,1);
+   if(r>0){link(id-COLS,id,vl,1);
+    if(c>0)link(id-COLS-1,id,Math.hypot(h,vl),.3);
+    if(c<COLS-1)link(id-COLS+1,id,Math.hypot(h,vl),.3);}
+   if(c>1)link(id-2,id,2*h,.045);
+   if(r>1)link(id-COLS*2,id,2*vl,.03);}
+  var geo=new THREE.PlaneGeometry(1,1,COLS-1,ROWS-1);geo.attributes.position.setUsage(THREE.DynamicDrawUsage);
+  var mats=makeMaterials(),theme=THEME.current,mat=mats[theme]||mats['default'];
+  var mesh=new THREE.Mesh(geo,mat);mesh.name='AstronautCape';mesh.matrixAutoUpdate=false;mesh.frustumCulled=false;mesh.castShadow=true;mesh.renderOrder=-1;scene.add(mesh);   /* before the see-through neon suit */
+  function cap(a,b,r){var A=B(a),C2=B(b);return A&&C2?{a:A,b:C2,r:r,p:new THREE.Vector3(),q:new THREE.Vector3()}:null;}
+  var caps=[cap('L_Upperarm_9','L_Forearm_8',.085),cap('L_Forearm_8','L_Hand_7',.075),cap('R_Upperarm_15','R_Forearm_14',.085),cap('R_Forearm_14','R_Hand_13',.075),
+            cap('L_Thigh_2','L_Calf_1',.13),cap('L_Calf_1','L_Foot_0',.11),cap('R_Thigh_5','R_Calf_4',.13),cap('R_Calf_4','R_Foot_3',.11),cap('Pelvis_6','Waist_19',.19)].filter(Boolean);
+  S={sk:sk,spine:spine,K:K,nodes:nodes,links:links,pins:pins,pinP:top.map(function(t){return t.clone();}),mesh:mesh,geo:geo,mats:mats,theme:theme,caps:caps,
+     field:field,back:B3,GX:GX,GY:GY,X0:X0,X1:X1,Y0:Y0,Y1:Y1,prevM:null,N:N};
+ }
+ function fillField(F,GX,GY,X0,X1,Y0,Y1,B3){
+  var T=B3.tris,P=B3.p,kx=(GX-1)/(X1-X0),ky=(GY-1)/(Y1-Y0),raw=new Float32Array(GX*GY).fill(1e9),i,a,b,c,s1,s2;
+  for(i=0;i<T.length;i+=3){a=P[T[i]];b=P[T[i+1]];c=P[T[i+2]];
+   for(s1=0;s1<=5;s1++)for(s2=0;s2<=5-s1;s2++){
+    var wa=1-(s1+s2)/5,wb=s1/5,wc=s2/5,
+        gx=Math.round((a.x*wa+b.x*wb+c.x*wc-X0)*kx),gy=Math.round((a.y*wa+b.y*wb+c.y*wc-Y0)*ky);
+    if(gx>=0&&gx<GX&&gy>=0&&gy<GY){var z=a.z*wa+b.z*wb+c.z*wc;if(z<raw[gy*GX+gx])raw[gy*GX+gx]=z;}}}
+  for(var y=0;y<GY;y++)for(var x=0;x<GX;x++){var m=1e9;
+   for(var dy=-1;dy<=1;dy++)for(var dx=-1;dx<=1;dx++){var u=x+dx,w2=y+dy;if(u>=0&&u<GX&&w2>=0&&w2<GY&&raw[w2*GX+u]<m)m=raw[w2*GX+u];}
+   F[y*GX+x]=m;}
+ }
+ function updateBack(){
+  var B3=S.back,pos=S.sk.geometry.attributes.position;
+  for(var i=0;i<B3.ids.length;i++){var id=B3.ids[i],p=B3.p[id];p.fromBufferAttribute(pos,id);S.sk.boneTransform(id,p);p.applyMatrix4(S.sk.matrixWorld).applyMatrix4(Mi);}
+  fillField(S.field,S.GX,S.GY,S.X0,S.X1,S.Y0,S.Y1,B3);
+ }
+ function backZ(x,y){
+  var fx=(x-S.X0)/(S.X1-S.X0)*(S.GX-1),fy=(y-S.Y0)/(S.Y1-S.Y0)*(S.GY-1);
+  if(fx<0||fy<0||fx>S.GX-1||fy>S.GY-1)return null;
+  var i=Math.min(S.GX-2,fx|0),j=Math.min(S.GY-2,fy|0),a=fx-i,b=fy-j,F=S.field,k=j*S.GX+i,
+      z=(F[k]*(1-a)+F[k+1]*a)*(1-b)+(F[k+S.GX]*(1-a)+F[k+S.GX+1]*a)*b;
+  return z<1e8?z:null;
+ }
+ function frame(){astro.updateMatrixWorld(true);M.copy(S.spine.matrixWorld).multiply(S.K);Mi.copy(M).invert();}
+ function sim(){
+  var nodes=S.nodes,i,n,speed;
+  clock+=H;
+  o.setFromMatrixPosition(M);M.decompose(v,q,sc);
+  var unit=sc.x||1;
+  if(!S.prevM){S.prevM=M.clone();prevO.copy(o);vel.set(0,0,0);}
+  w.copy(o).sub(prevO).divideScalar(H);prevO.copy(o);
+  if(w.length()>60)w.set(0,0,0);                                   /* teleport: not wind */
+  vel.lerp(w,.15);
+  q.invert();
+  wind.copy(vel).multiplyScalar(-.5).clampLength(0,3.2).applyQuaternion(q);speed=wind.length();
+  /* gravity: mostly lunar "down", partly the body's own down so it still drapes while floating */
+  if(landscapeMode==='globe')down.copy(C).sub(o).normalize();else down.set(0,-1,0);
+  down.applyQuaternion(q).multiplyScalar(.55).add(v.set(0,-.75,-.08)).normalize().multiplyScalar(1.8);
+  var damp=.987;
+  for(i=0;i<S.N;i++){n=nodes[i];
+   if(n.fixed){var p=S.pinP[i];n.x=n.px=p.x;n.y=n.py=p.y;n.z=n.pz=p.z;continue;}
+   var f=Math.floor(i/COLS)/(ROWS-1),c=(i%COLS)/(COLS-1);
+   var vx=(n.x-n.px)*damp,vy=(n.y-n.py)*damp,vz=(n.z-n.pz)*damp;
+   n.px=n.x;n.py=n.y;n.pz=n.z;
+   /* swing: let part of the chest's rotation leave the cloth behind */
+   v.set(n.x,n.y,n.z).applyMatrix4(S.prevM).sub(w.setFromMatrixPosition(S.prevM));
+   sc.set(n.x,n.y,n.z).applyMatrix4(M).sub(o).sub(v).applyQuaternion(q).divideScalar(unit).clampLength(0,.05).multiplyScalar(.5*f);
+   var beat=clock*(2.4+speed*1.1),flutter=(Math.sin(beat-f*8+c*3.1)*.7+Math.sin(beat*.61-f*4.5-c*5.3)*.45)*(.45+speed*.5)*f;
+   var sway=Math.sin(clock*1.3-f*5+c*1.7)*(.18+speed*.08)*f;
+   n.px-=sc.x;n.py-=sc.y;n.pz-=sc.z;                /* shift position and history together: lag, no stored-up speed */
+   n.x+=vx-sc.x+(down.x+wind.x*f+sway)*H*H;
+   n.y+=vy-sc.y+(down.y+wind.y*f)*H*H;
+   n.z+=vz-sc.z+(down.z+wind.z*f+flutter)*H*H;
+  }
+  S.prevM.copy(M);
+  for(var k=0;k<S.caps.length;k++){var cp=S.caps[k];wp(cp.a,cp.p).applyMatrix4(Mi);wp(cp.b,cp.q).applyMatrix4(Mi);}
+  for(var it=0;it<ITER;it++){
+   var L=S.links;
+   for(var j=0;j<L.length;j++){var l=L[j],a=nodes[l[0]],b=nodes[l[1]],dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,d=Math.sqrt(dx*dx+dy*dy+dz*dz)||1e-6,
+      e=(d-l[2])/d*l[3]*(a.fixed||b.fixed?1:.5);
+    if(!a.fixed){a.x+=dx*e;a.y+=dy*e;a.z+=dz*e;}
+    if(!b.fixed){b.x-=dx*e;b.y-=dy*e;b.z-=dz*e;}}
+   if(it%2)collide();
+  }
+  /* never through the ground */
+  for(i=COLS;i<S.N;i++){n=nodes[i];v.set(n.x,n.y,n.z).applyMatrix4(M);
+   if(landscapeMode==='globe'){w.copy(v).sub(C);var rr=GLOBE.radius+.03;if(w.length()>=rr)continue;v.copy(C).add(w.setLength(rr));}
+   else{if(v.y>=.03)continue;v.y=.03;}
+   v.applyMatrix4(Mi);var gx=v.x-n.x,gy=v.y-n.y,gz=v.z-n.z,gl=Math.min(1,.04/(Math.hypot(gx,gy,gz)||1));   /* ease out, never yank */
+   n.x+=gx*gl;n.y+=gy*gl;n.z+=gz*gl;n.px+=(n.x-n.px)*.5;n.py+=(n.y-n.py)*.5;n.pz+=(n.z-n.pz)*.5;}
+ }
+ function collide(){
+  var nodes=S.nodes,caps=S.caps;
+  for(var i=COLS;i<S.N;i++){var n=nodes[i];
+   for(var k=0;k<caps.length;k++){var c=caps[k],ax=c.q.x-c.p.x,ay=c.q.y-c.p.y,az=c.q.z-c.p.z,
+      t=((n.x-c.p.x)*ax+(n.y-c.p.y)*ay+(n.z-c.p.z)*az)/(ax*ax+ay*ay+az*az||1);t=t<0?0:t>1?1:t;
+    var dx=n.x-c.p.x-ax*t,dy=n.y-c.p.y-ay*t,dz=n.z-c.p.z-az*t,d=Math.sqrt(dx*dx+dy*dy+dz*dz)||1e-6;
+    if(d<c.r){var p=(c.r-d)/d;n.x+=dx*p;n.y+=dy*p;n.z+=dz*p;}}
+   /* hood roll stays on top of the cape */
+   var hx=n.x*.7,hy=n.y-.2,hz=n.z+.1,hd=Math.sqrt(hx*hx+hy*hy+hz*hz)||1e-6;
+   if(hd<.18){var hp=(.18-hd)/hd;n.x+=hx*hp;n.y+=hy*hp;n.z+=hz*hp;}
+   var bz=backZ(n.x,n.y);                                          /* back + backpack: one-sided, cloth stays behind */
+   if(bz!==null&&n.z>bz-.045){n.z=bz-.045;n.pz+=(n.z-n.pz)*.4;n.px+=(n.x-n.px)*.2;n.py+=(n.y-n.py)*.2;}
+  }
+ }
+ /* hang the cape at rest just behind him (first build, after a teleport, or if it is ever knocked wild) */
+ function reset(){
+  var vl=LEN/(ROWS-1);
+  for(var i=COLS;i<S.N;i++){var r=Math.floor(i/COLS),p=S.pinP[i%COLS],n=S.nodes[i];
+   n.x=n.px=p.x*(1+.3*r/(ROWS-1));n.y=n.py=p.y-r*vl;n.z=n.pz=Math.min(p.z-.03,-.24-.1*r/(ROWS-1));}
+  S.prevM=null;acc=0;
+  for(var s=0;s<60;s++)sim();
+ }
+ function step(dt){
+  if(!astro)return;
+  if(!S){if(astro.scale.x<.0095)return;build();if(!S)return;S.dirty=true;}
+  if(S.theme!==THEME.current){S.theme=THEME.current;S.mesh.material=S.mats[S.theme]||S.mats['default'];}
+  var whole=astro.scale.x>.0095,shown=!hidden&&astro.visible&&whole;S.mesh.visible=shown;
+  if(!whole)S.dirty=true;                       /* shrinking through a portal: no physics at near-zero scale */
+  if(!shown)return;
+  frame();updatePins();updateBack();
+  if(S.dirty){S.dirty=false;reset();}
+  acc=Math.min(.05,acc+dt);while(acc>=H){sim();acc-=H;}
+  for(var i=0;i<COLS;i++){var p=S.pinP[i],n=S.nodes[i];n.x=p.x;n.y=p.y;n.z=p.z;}
+  for(i=COLS;i<S.N;i++){var t=S.nodes[i];if(!(t.x*t.x+t.y*t.y+t.z*t.z<4)){S.dirty=true;break;}}
+  var a=S.geo.attributes.position.array;
+  for(i=0;i<S.N;i++){var q2=S.nodes[i];a[i*3]=q2.x;a[i*3+1]=q2.y;a[i*3+2]=q2.z;}
+  S.geo.attributes.position.needsUpdate=true;S.geo.computeVertexNormals();
+  S.mesh.matrix.copy(M);S.mesh.matrixWorldNeedsUpdate=true;
+ }
+ function updatePins(){for(var i=0;i<COLS;i++){var pin=S.pins[i],p=S.pinP[i];p.fromBufferAttribute(S.sk.geometry.attributes.position,pin.i);
+   S.sk.boneTransform(pin.i,p);p.applyMatrix4(S.sk.matrixWorld).applyMatrix4(Mi).add(pin.off);}}
+ var api={step:step,show:function(on){hidden=on===false;if(S)S.mesh.visible=!hidden;}};
+ window.__cape=api;return api;
+})();
+(function loop(now){requestAnimationFrame(loop);if(sceneIdle||document.hidden){PERF.last=0;return;}PERF.tick(now||performance.now());shadowBudget();var frameDt=Math.min(clock.getDelta(),0.05);stepAll(frameDt);try{CAPE.step(frameDt);}catch(e){console.warn('Cape disabled:',e);CAPE.step=function(){};}if(landscapeMode!=='globe'){controls.autoRotate=GV.spin&&!outerOrbit;controls.autoRotateSpeed=8.6*frameDt;   /* ~.015 rad/s at any refresh rate */controls.update();}fx.uniforms.time.value=clock.elapsedTime*60%1000;if(window.__marsPoleFlagUpdate)window.__marsPoleFlagUpdate(frameDt,clock.elapsedTime);composer.render();markDraw();if(typeof RECORD!=='undefined'&&RECORD.onFrame)RECORD.onFrame();})();
 })();
 </script>
 <style id="bottom-hud-top-row">
