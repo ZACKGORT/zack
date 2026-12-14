@@ -900,7 +900,7 @@ var ZONES=(function(){
  /* SOUTH POLE: the bookend flag target. Fixed, never part of a layout. Flat (0, PI*R) is the south pole on the globe
     and the far end of the surface map. */
  var SOUTH={id:'south',label:'SOUTH POLE',index:TARGETS.length+1,x:0,z:Math.PI*ZMAP.r,_yaw:0,R:R,flag:0x8ff0ff,spots:[0x8ff0ff,0x3a7bff,0xffffff],spotI:1.2,projI:2,bg:0x02080e,amb:0x0a1420,
-  content:{kicker:'end · zack.cx',title:'I think. I write. I make by design.',body:'',iframe:'https://zack.cx/ux',items:[]},depth:0,parent:HOME,root:null,kids:[],expanded:false,sc:1,isText:true,num:'S',grow:1,letters:[],emptyTime:0,dying:false};
+  content:{kicker:'end · zack.cx',title:'South Pole',body:'',iframe:'https://zack.cx/ux',items:[]},depth:0,parent:HOME,root:null,kids:[],expanded:false,sc:1,isText:true,num:'S',grow:1,letters:[],emptyTime:0,dying:false};
  SOUTH.root=SOUTH;
  var ALL=[HOME].concat(TARGETS,[SOUTH]),byId={};ALL.forEach(function(z){byId[z.id]=z;});
  /* every text zone (roots + branches) lives in TEXTS; TARGETS stays the roots only, and is what the layouts arrange */
@@ -991,16 +991,11 @@ var ZONES=(function(){
   cloths.push({geo:geo,base:geo.attributes.position.array.slice(),ph:0});
  })();
 
- /* ---- SOUTH POLE pad: the cloth flag is attached to this group once it is built ---- */
+ /* ---- SOUTH POLE pad: flag and landing marker only; no projected typography. ---- */
  (function(){
   var g=new THREE.Group();g.name='South pole flag zone';scene.add(g);SOUTH.group=g;
   SOUTH.mats=decals(g,SOUTH.flag,1,SOUTH.R);
   applyZoneSurfaceTransform(SOUTH);
-  /* South-pole typographic UV projector: the phrase is projected optically onto the ground, not placed as a decal. */
-  var cv=document.createElement('canvas');cv.width=1024;cv.height=512;var cx=cv.getContext('2d');cx.clearRect(0,0,1024,512);cx.textAlign='center';cx.textBaseline='middle';cx.fillStyle='#ffffff';cx.shadowColor='#d9f8ff';cx.shadowBlur=22;cx.font='600 76px Arial, sans-serif';cx.fillText('i think.',512,132);cx.fillText('i write.',512,256);cx.fillText('i make by design.',512,380);
-  var phraseMap=new THREE.CanvasTexture(cv);phraseMap.encoding=THREE.sRGBEncoding;phraseMap.minFilter=phraseMap.magFilter=THREE.LinearFilter;
-  var phraseLight=new THREE.SpotLight(0xffffff,5,90,Math.PI/5,.72,1.5);phraseLight.position.set(SOUTH.x,24,SOUTH.z);phraseLight.target.position.set(SOUTH.x,0,SOUTH.z);phraseLight.map=phraseMap;phraseLight.castShadow=true;phraseLight.shadow.mapSize.set(1024,1024);phraseLight.shadow.bias=-.0006;phraseLight.shadow.normalBias=.025;phraseLight.visible=landscapeMode==='surface';scene.add(phraseLight,phraseLight.target);
-  window.__southPolePhraseLight=phraseLight;
  })();
 
  /* ---- TEXT TARGETS: one word + pad each; the group is moved by the layout ---- */
@@ -3581,41 +3576,62 @@ function ironStep(dt){
   var fly=A.mode==='fly'&&!A.held&&!SINGULARITY.busy,want=0,face=0;
   if(!fly){IM.s=IM.face=IM.yaw=IM.turn=0;IM.has=IM.on=false;IM.v.set(0,0,0);IM.h.set(0,0,0);return;}
   IM.n.copy(Pc).sub(C).normalize();
-  if(IM.has&&dt>0){IM.d.copy(Pc).sub(IM.prev).divideScalar(dt);IM.d.addScaledVector(IM.n,-IM.d.dot(IM.n));if(IM.d.length()<30)IM.v.lerp(IM.d,Math.min(1,6*dt));}
-  IM.prev.copy(Pc);IM.has=true;
-  IM.v.addScaledVector(IM.n,-IM.v.dot(IM.n));var sp=IM.v.length(),yawT=0,rate=0;
-  /* how fast the path is turning (+ = to his left) */
-  if(sp>1&&dt>0){IM.u.copy(IM.v).divideScalar(sp);if(IM.h.lengthSq()>.5)rate=Math.atan2(IM.n.dot(IM.x.crossVectors(IM.h,IM.u)),IM.h.dot(IM.u))/dt;IM.h.copy(IM.u);}else IM.h.set(0,0,0);
-  IM.turn+=(THREE.MathUtils.clamp(rate,-2,2)-IM.turn)*Math.min(1,4*dt);
+  /* Use physics velocity, not frame-to-frame position deltas. Position deltas
+     spike after dropped frames, surface snaps, and positional corrections. */
+  var adt=Math.min(Math.max(dt,0),.05);
+  IM.d.copy(V).addScaledVector(IM.n,-V.dot(IM.n));
+  IM.v.lerp(IM.d,1-Math.exp(-adt*5));
+  IM.v.addScaledVector(IM.n,-IM.v.dot(IM.n));
+  var sp=IM.v.length(),rate=0;
+  /* Track signed path curvature only with a reliable, filtered heading. */
+  if(sp>1.15){
+    IM.u.copy(IM.v).divideScalar(sp);
+    if(IM.h.lengthSq()>.5&&adt>1e-5){
+      var turnAngle=Math.atan2(IM.n.dot(IM.x.crossVectors(IM.h,IM.u)),IM.h.dot(IM.u));
+      rate=THREE.MathUtils.clamp(turnAngle/adt,-1.25,1.25);
+    }
+    IM.h.lerp(IM.u,1-Math.exp(-adt*7)).addScaledVector(IM.n,-IM.h.dot(IM.n));
+    if(IM.h.lengthSq()>.01)IM.h.normalize();else IM.h.copy(IM.u);
+  }
+  IM.turn+=(rate-IM.turn)*(1-Math.exp(-adt*4));
   IM.f.copy(BODY_F).applyQuaternion(Q);IM.f.addScaledVector(IM.n,-IM.f.dot(IM.n)).normalize();
   /* Flips: the pose controller below re-uprights the displayed body (and eases out over seconds), which swallowed backflips / front-flips.
      While a pitch key is down, he is still spinning, or he is tipped over, it lets go almost instantly so the real rotation shows. */
   IM.fl=(flightInput.pitch||FLIPB.t>0)?.5:Math.max(0,(IM.fl||0)-dt);
   IM.u.set(0,1,0).applyQuaternion(Q);var flipping=IM.fl>0||W.length()>.9||Math.acos(THREE.MathUtils.clamp(IM.u.dot(IM.n),-1,1))>.75;
-  if(sp>.01&&!flipping&&!landReq&&!MD.on&&!flightInput.pitch&&!flightInput.backward&&!(LP.tti<touchT+LEAD+.4)&&Pc.distanceTo(C)-D0>.8){
-    var c=IM.f.dot(IM.v)/sp;
-    if(c>-.35){
-      face=THREE.MathUtils.smoothstep(sp,.6,3.5);                      /* turns to face the way he is drifting */
-      want=THREE.MathUtils.smoothstep(sp,IRON.slow,IRON.fast);         /* upright when slow, flat out when fast */
-      yawT=Math.atan2(IM.n.dot(IM.x.crossVectors(IM.f,IM.v)),IM.f.dot(IM.v));
-    }
+  if(sp>1.15&&!flipping&&!landReq&&!MD.on&&!flightInput.pitch&&!flightInput.backward&&!(LP.tti<touchT+LEAD+.4)&&Pc.distanceTo(C)-D0>.8){
+    face=THREE.MathUtils.smoothstep(sp,.6,3.5);
+    want=THREE.MathUtils.smoothstep(sp,IRON.slow,IRON.fast);
   }
-  /* Ease into the complete Iron Man silhouette over several seconds rather than snapping into a flight pose. Let the return be a little quicker, while facing alignment and yaw follow the same deliberate transition. */
-  IM.s+=(want-IM.s)*Math.min(1,dt*(want>IM.s?IRON.poseIn:(flipping?9:IRON.poseOut)));
-  IM.face+=(face-IM.face)*Math.min(1,dt*(flipping?9:IRON.faceEase));
-  IM.yaw+=Math.atan2(Math.sin(yawT-IM.yaw),Math.cos(yawT-IM.yaw))*Math.min(1,dt*IRON.yawEase);
+  /* Ease attitude with a capped step so frame hitches cannot cause a snap. */
+  IM.s+=(want-IM.s)*Math.min(1,adt*(want>IM.s?IRON.poseIn:(flipping?9:IRON.poseOut)));
+  IM.face+=(face-IM.face)*Math.min(1,adt*(flipping?9:IRON.faceEase));
   IM.on=IM.s>.002||IM.face>.002;
   if(!IM.on)return;
-  var lead=THREE.MathUtils.clamp(IM.turn*IRON.yawLead,-.3,.3)*IM.s,bank=THREE.MathUtils.clamp(-IM.turn*IRON.bank,-.55,.55)*IM.s;
-  /* 1) face the travel direction (plus a little extra into the turn)  2) pitch head-first  3) bank */
-  IM.q.setFromAxisAngle(IM.n,IM.yaw*IM.face+lead).multiply(Q);
-  IM.f.copy(BODY_F).applyQuaternion(IM.q);IM.f.addScaledVector(IM.n,-IM.f.dot(IM.n)).normalize();
-  IM.x.crossVectors(IM.n,IM.f).normalize();
-  /* first take out whatever lean the thrusters left on Q, so the pitch depends on speed alone */
-  IM.u.set(0,1,0).applyQuaternion(IM.q);IM.r.setFromUnitVectors(IM.u,IM.n);IM.t.identity().slerp(IM.r,IM.face);IM.q.premultiply(IM.t);
-  IM.q.premultiply(IM.r.setFromAxisAngle(IM.x,IM.s*IRON.pitch));
-  IM.q.premultiply(IM.r.setFromAxisAngle(IM.f,bank));
-  astro.quaternion.copy(IM.q);astro.position.copy(Pc).sub(tmp.copy(Y).applyQuaternion(astro.quaternion));
+
+  /*
+   * Superman / Iron Man flight frame:
+   * local +Y = head-to-feet axis, aligned with travel;
+   * local +Z = chest/visor direction, facing the surface;
+   * local +X = anatomical right.
+   *
+   * The whole body does not bank. The shoulder line alone dips into turns.
+   */
+  if(IM.h.lengthSq()<.5){
+    IM.f.copy(BODY_F).applyQuaternion(Q);
+    IM.f.addScaledVector(IM.n,-IM.f.dot(IM.n));
+    if(IM.f.lengthSq()<1e-6)return;
+    IM.f.normalize();
+  }else IM.f.copy(IM.h);
+  IM.u.copy(IM.n).negate();
+  IM.x.crossVectors(IM.f,IM.u).normalize();
+  IM.m.makeBasis(IM.x,IM.f,IM.u);
+  IM.t.setFromRotationMatrix(IM.m);
+
+  /* Preserve smooth blending from the current flight attitude. */
+  IM.q.copy(Q).slerp(IM.t,IM.s*IM.face).normalize();
+  astro.quaternion.copy(IM.q);
+  astro.position.copy(Pc).sub(tmp.copy(Y).applyQuaternion(astro.quaternion));
 }
 function ironPose(){
   var w=IM.s*(1-Math.min(1,A.lw||0));if(w<.002||!poseBones.length)return;
@@ -3631,9 +3647,12 @@ function ironPose(){
     IM.r.setFromAxisAngle(IM.x,-.55*w);
     IM.t.copy(IM.p).invert().multiply(IM.r).multiply(IM.p).multiply(p.fly);p.b.quaternion.slerp(IM.t,w);});
   /* At full-thrust speed, bank the shoulder line into the turn: the inside shoulder dips while the outside shoulder rises. Apply the same small world-space roll to both clavicles so the torso/arms stay anatomically connected. */
-  var shoulderBank=THREE.MathUtils.clamp(-IM.turn*.11,-.22,.22)*w;
+  var shoulderBank=THREE.MathUtils.clamp(-IM.turn*.18,-.24,.24)*w;
   if(Math.abs(shoulderBank)>.001){
-    IM.f.copy(BODY_F).applyQuaternion(astro.quaternion).normalize();
+    /* Dip the inside shoulder while the chest stays aimed at the surface. */
+    IM.f.copy(IM.h);
+    if(IM.f.lengthSq()<.5)IM.f.copy(BODY_F).applyQuaternion(astro.quaternion);
+    IM.f.normalize();
     IM.r.setFromAxisAngle(IM.f,shoulderBank);
     poseBones.forEach(function(p){if(!/CC_Base_[LR]_Clavicle/.test(p.b.name))return;
       p.b.parent.updateWorldMatrix(true,false);p.b.parent.getWorldQuaternion(IM.p);
@@ -5538,7 +5557,7 @@ var RECORD=(function(){
    Pc.copy(GLOBE.center).addScaledVector(n,GLOBE.radius+1.0+h);
    Q.premultiply(q).normalize();V.applyQuaternion(q);W.applyQuaternion(q);
    MR=GLOBE.radius;R0=GLOBE.radius;MU=G*R0*R0;D0=MR+1.0;C.copy(GLOBE.center);
-   landscapeMode='globe';ZONES.setSpread(1);secretMenu.setViewMode('globe');if(window.__southPolePhraseLight)window.__southPolePhraseLight.visible=false;
+   landscapeMode='globe';ZONES.setSpread(1);secretMenu.setViewMode('globe');
    if(landscapeMoon)landscapeMoon.visible=true;if(floor)floor.visible=false;
    topTx=topTy=0;if(boot)setZoom(1);GR.w=globeWide()?1:0;GV.reset(true);
   }else{
@@ -5550,7 +5569,7 @@ var RECORD=(function(){
    inv.copy(q).invert();Pc.set(_globeAxis.x*ZSPREAD,1.0+h,_globeAxis.z*ZSPREAD);ZONES.setSpread(ZSPREAD);
    Q.premultiply(inv).normalize();V.applyQuaternion(inv);W.applyQuaternion(inv);
    MR=10000;R0=15.289;MU=G*R0*R0;D0=MR+1.0;C.set(0,-MR,0);
-   landscapeMode='surface';secretMenu.setViewMode('surface');if(window.__southPolePhraseLight)window.__southPolePhraseLight.visible=true;if(landscapeMoon)landscapeMoon.visible=false;if(floor)floor.visible=true;if(window.__globeCursorOff)window.__globeCursorOff();
+   landscapeMode='surface';secretMenu.setViewMode('surface');if(landscapeMoon)landscapeMoon.visible=false;if(floor)floor.visible=true;if(window.__globeCursorOff)window.__globeCursorOff();
    if(wasWide)setZoom(surfaceZoomBeforeGlobe);
   }
   /* A latched thrust heading belongs to the coordinate frame in which it was
