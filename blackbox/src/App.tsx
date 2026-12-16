@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, Line, Html } from '@react-three/drei';
 import * as THREE from 'three';
@@ -67,7 +67,7 @@ function Topology({selected,setSelected}:{selected:string;setSelected:(v:string)
  </div>;
 }
 function Node({node,active,onClick}:{node:{id:string;p:[number,number,number];kind:string};active:boolean;onClick:()=>void}) {
- const ref = React.useRef<THREE.Mesh>(null);
+ const ref = useRef<THREE.Mesh>(null);
  useFrame(({clock})=>{if(ref.current && node.kind==='core') ref.current.scale.setScalar(1+Math.sin(clock.elapsedTime*1.8)*.07)});
  const color = node.kind==='core'?'#b4c9ae':node.kind==='agent'?'#7fae9b':node.kind==='model'?'#83aab5':'#c4a36e';
  return <group position={node.p}>
@@ -148,10 +148,10 @@ function CommandView(p:any) {
   <div className="agents-strip"><div className="agents-title"><div className="section-kicker">DEPLOYED AGENTS</div><span>04 / 08 ACTIVE</span></div>{agents.map(a=><button className={'agent-card '+(selected===a.id?'agent-selected':'')} key={a.id} onClick={()=>setSelected(a.id)}><div className="agent-card-top"><span className="agent-icon"><Bot size={15}/></span><span className={'agent-state '+(a.state==='EXECUTING'?'state-live':a.state==='REVIEW'?'state-review':'')}>{a.state}</span></div><b>{a.id}</b><small>{a.role}</small><div className="agent-task">{a.task}</div><div className="agent-load"><span style={{width:a.load+'%'}}/></div><div className="agent-card-bottom"><span>RESOURCE LOAD</span><b>{a.load}%</b></div></button>)}</div>
  </>;
 }
-function Metric({label,value,delta,sub,icon,spark,warn=false}:{label:string;value:string;delta:string;sub:string;icon:React.ReactNode;spark:number[];warn?:boolean}) {
+function Metric({label,value,delta,sub,icon,spark,warn=false}:{label:string;value:string;delta:string;sub:string;icon:ReactNode;spark:number[];warn?:boolean}) {
  return <div className="metric-card"><div className="metric-top"><span>{label}</span><i>{icon}</i></div><div className="metric-main"><strong>{value}</strong><span className={warn?'metric-warn':'metric-delta'}>{delta}</span></div><div className="metric-bottom"><small>{sub}</small><MiniChart values={spark}/></div></div>;
 }
-function PanelHead({title,meta,right}:{title:string;meta:string;right?:React.ReactNode}) {return <div className="panel-head"><div><h3>{title}</h3><span>{meta}</span></div>{right}</div>}
+function PanelHead({title,meta,right}:{title:string;meta:string;right?:ReactNode}) {return <div className="panel-head"><div><h3>{title}</h3><span>{meta}</span></div>{right}</div>}
 function SectionView({section,ops,setSection,openOperation}:{section:string;ops:Operation[];setSection:(s:string)=>void;openOperation:(s:string)=>void}) {
  const [tab,setTab]=useState('ALL');
  const [query,setQuery]=useState('');
