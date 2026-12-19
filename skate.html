@@ -12320,8 +12320,13 @@ var ASTRO_GLB_B64="Z2xURgIAAAAAyg8AwG8AAEpTT057ImFzc2V0Ijp7ImdlbmVyYXRvciI6ImdsV
   var mats=makeMaterials(),theme=THEME.current,mat=mats[theme]||mats['default'];
   var mesh=new THREE.Mesh(geo,mat);mesh.name='AstronautCape';mesh.matrixAutoUpdate=false;mesh.frustumCulled=false;mesh.castShadow=true;mesh.renderOrder=-1;scene.add(mesh);   /* before the see-through neon suit */
   function cap(a,b,r){var A=B(a),C2=B(b);return A&&C2?{a:A,b:C2,r:r,p:new THREE.Vector3(),q:new THREE.Vector3()}:null;}
+  /* Cape/body self-collision.  The hood/helmet and neck need their own volumes:
+     without them the cloth can fold through the collar and emerge inside the helmet.
+     Head is represented as a generous capsule around the head-bone origin; the
+     neck capsule bridges the collar to the helmet so there is no gap between them. */
   var caps=[cap('L_Upperarm_9','L_Forearm_8',.085),cap('L_Forearm_8','L_Hand_7',.075),cap('R_Upperarm_15','R_Forearm_14',.085),cap('R_Forearm_14','R_Hand_13',.075),
-            cap('L_Thigh_2','L_Calf_1',.13),cap('L_Calf_1','L_Foot_0',.11),cap('R_Thigh_5','R_Calf_4',.13),cap('R_Calf_4','R_Foot_3',.11),cap('Pelvis_6','Waist_19',.19)].filter(Boolean);
+            cap('L_Thigh_2','L_Calf_1',.13),cap('L_Calf_1','L_Foot_0',.11),cap('R_Thigh_5','R_Calf_4',.13),cap('R_Calf_4','R_Foot_3',.11),cap('Pelvis_6','Waist_19',.19),
+            cap('NeckTwist01_12','Head_11',.125),cap('Head_11','Head_11',.225)].filter(Boolean);
   S={sk:sk,spine:spine,K:K,nodes:nodes,links:links,pins:pins,pinP:top.map(function(t){return t.clone();}),mesh:mesh,geo:geo,mats:mats,theme:theme,caps:caps,
      field:field,back:B3,GX:GX,GY:GY,X0:X0,X1:X1,Y0:Y0,Y1:Y1,prevM:null,N:N};
  }
@@ -12438,7 +12443,10 @@ var ASTRO_GLB_B64="Z2xURgIAAAAAyg8AwG8AAEpTT057ImFzc2V0Ijp7ImdlbmVyYXRvciI6ImdsV
    for(c=0;c<COLS;c++){i=r*COLS+c;k=i*3;v.copy(S.rest[i]).add(S.pinP[c]).sub(S.rest[c]).applyMatrix4(M);
     var mx=(v.x-x[k])*g,my=(v.y-x[k+1])*g,mz=(v.z-x[k+2])*g;
     x[k]+=mx;x[k+1]+=my;x[k+2]+=mz;old[k]+=mx;old[k+1]+=my;old[k+2]+=mz;}}
-  collide(u);
+  /* Final self-collision projection after the yoke correction. A second pass
+     prevents the neck/helmet volumes being penetrated when the cloth is folded
+     sharply back toward the rider at high speed. */
+  collide(u);collide(u);
   for(i=COLS*3;i<S.N*3;i++)vl[i]=(x[i]-old[i])/h;
  }
  function step(dt){
