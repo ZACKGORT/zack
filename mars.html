@@ -590,67 +590,8 @@ floorMat.onBeforeCompile=function(sh){
       ].join('\n')).replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\nnormal=procBump(-vViewPosition,normal,gH,1.0);');
     
 };
-/* ================= LUNAR LANDSCAPE (replaces the flat 4000x4000 plane; ported from lunar_landscape.html) =================
-   Same ground-plane contract as before: the whole play disc (radius PF) is dead flat at y=0, so physics, pads, decals, flags and
-   landing prediction are untouched. Beyond it the lunar relief (rolling regolith + craters) blends in. Heights are computed on the
-   GPU from one world-space function (mirrored in JS for the rocks), the mesh follows him snapped to its cell size so nothing swims.
-   Regolith detail (pebbles, micro-craters, bump) is still floorMat's shader, now anchored to world coordinates. */
-var LUNAR=(function(){
- var PF=95,PB=45,N=COARSE?280:420,SIZE=840,CELL=SIZE/N;
- /* lunar_landscape.html crater set, pushed out beyond the flat play disc (centres x3.5 + 100 radially, radius x3, depth x2.5) */
- var CR=[[7,-9,4.5,.5],[-12,6,6,.7],[16,14,8,.9],[-22,-18,10,1.1],[3,24,5,.5],[-6,-28,7,.8],[30,-6,9,1]].map(function(c){var d=Math.hypot(c[0],c[1])||1;return [c[0]*3.5+c[0]/d*100,c[1]*3.5+c[1]/d*100,c[2]*3,c[3]*2.5];});
- function ss(a,b,x){var t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);}
- function H(x,z){var r=Math.hypot(x,z),pm=ss(PF,PF+PB,r);if(pm<=0)return 0;
-  var h=(Math.sin(x*.11)*Math.cos(z*.09)*.8+Math.sin(x*.23+z*.17)*.35+Math.sin(z*.41-x*.13)*.12)*(1+4*ss(140,300,r));
-  for(var i=0;i<CR.length;i++){var c=CR[i],t=Math.hypot(x-c[0],z-c[1])/c[2];if(t<1)h-=c[3]*(1-t*t);else if(t<1.3)h+=c[3]*.35*(1-(t-1)/.3);}
-  return h*pm;}
- function f(n){return n.toFixed(4);}
- var glsl='float lSS(float a,float b,float x){float t=clamp((x-a)/(b-a),0.,1.);return t*t*(3.-2.*t);}\n'+
-  'float lunarH(vec2 p){float r=length(p);float pm=lSS('+f(PF)+','+f(PF+PB)+',r);if(pm<=0.)return 0.;'+
-  'float h=(sin(p.x*.11)*cos(p.y*.09)*.8+sin(p.x*.23+p.y*.17)*.35+sin(p.y*.41-p.x*.13)*.12)*(1.+4.*lSS(140.,300.,r));'+
-  CR.map(function(c){return '{float t=length(p-vec2('+f(c[0])+','+f(c[1])+'))/'+f(c[2])+';if(t<1.)h-='+f(c[3])+'*(1.-t*t);else if(t<1.3)h+='+f(c[3]*.35)+'*(1.-(t-1.)/.3);}';}).join('')+
-  'return h*pm;}';
- var mat=new THREE.MeshStandardMaterial({color:0x7a7a7a,roughness:.95,metalness:.02,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:4});
- mat.onBeforeCompile=function(sh){
-  floorMat.onBeforeCompile(sh);
-  sh.vertexShader=sh.vertexShader
-   .replace('#include <common>','#include <common>\nvarying float vLH;\n'+glsl)
-   .replace('#include <beginnormal_vertex>','#include <beginnormal_vertex>\n{vec2 q=(modelMatrix*vec4(position,1.)).xz;float e=.75;objectNormal=normalize(vec3(-(lunarH(q+vec2(e,0.))-lunarH(q-vec2(e,0.)))/(2.*e),1.,-(lunarH(q+vec2(0.,e))-lunarH(q-vec2(0.,e)))/(2.*e)));}')
-   .replace('vObj=vec3(position.x,0.0,position.y);','vec2 lq=(modelMatrix*vec4(position,1.)).xz;float lh=lunarH(lq);transformed.y+=lh;vLH=lh;vObj=vec3(lq.x,0.0,lq.y);');
-  sh.fragmentShader=sh.fragmentShader
-   .replace('#include <common>','#include <common>\nvarying float vLH;')
-   .replace('#include <map_fragment>','#include <map_fragment>\ndiffuseColor.rgb*=.80+.32*clamp(.5+.5*vLH,0.,1.);');
- };
- var g=new THREE.PlaneGeometry(SIZE,SIZE,N,N);g.rotateX(-Math.PI/2);
- var mesh=new THREE.Mesh(g,mat);mesh.receiveShadow=true;mesh.frustumCulled=false;mesh.name='LunarTerrain';
-
- var root=new THREE.Group();root.name='LunarScenery';
- /* scattered rocks, outside the play disc, sitting on the relief */
- var seed=1234567;function rnd(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;}
- var RN=COARSE?220:420,rocks=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,0),new THREE.MeshStandardMaterial({color:0x4a4947,roughness:1,flatShading:true}),RN),d=new THREE.Object3D();
- for(var i=0;i<RN;i++){var a=rnd()*Math.PI*2,r=PF+8+Math.sqrt(rnd())*(400-PF-8),x=Math.cos(a)*r,z=Math.sin(a)*r,sc=.35+Math.pow(rnd(),3)*3.6;
-  d.position.set(x,H(x,z)+sc*.3,z);d.scale.set(sc,sc*.7,sc);d.rotation.set(rnd()*3,rnd()*3,0);d.updateMatrix();rocks.setMatrixAt(i,d.matrix);}
- rocks.frustumCulled=false;root.add(rocks);
-
- /* sky: starfield + Earth, carried with the camera so they sit at infinity */
- var sky=new THREE.Group();sky.name='LunarSky';
- var n=1800,sa=new Float32Array(n*3),v=new THREE.Vector3();
- for(var k=0;k<n;k++){v.set(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize().multiplyScalar(500);sa.set([v.x,Math.abs(v.y)*.9+8,v.z],k*3);}
- var sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.BufferAttribute(sa,3));
- var stars=new THREE.Points(sg,new THREE.PointsMaterial({size:1.4,sizeAttenuation:false,color:0xcfd6ff,fog:false,transparent:true,opacity:.85}));stars.frustumCulled=false;sky.add(stars);
- var cv=document.createElement('canvas');cv.width=512;cv.height=256;var cx=cv.getContext('2d');cx.fillStyle='#1f4f9a';cx.fillRect(0,0,512,256);
- for(var m=0;m<70;m++){cx.fillStyle=Math.random()<.45?'rgba(70,130,70,.55)':'rgba(255,255,255,.35)';cx.beginPath();cx.ellipse(Math.random()*512,30+Math.random()*196,12+Math.random()*50,6+Math.random()*16,Math.random()*3,0,7);cx.fill();}
- var et=new THREE.CanvasTexture(cv);et.encoding=THREE.sRGBEncoding;
- var earth=new THREE.Mesh(new THREE.SphereGeometry(34,48,32),new THREE.MeshStandardMaterial({map:et,emissiveMap:et,emissive:0xffffff,emissiveIntensity:.55,roughness:1,fog:false}));
- earth.position.set(150,95,-330);earth.rotation.z=.4;earth.name='earth';
- var halo=new THREE.Mesh(new THREE.SphereGeometry(37.5,32,24),new THREE.MeshBasicMaterial({color:0x4f8cff,transparent:true,opacity:.16,side:THREE.BackSide,fog:false,blending:THREE.AdditiveBlending,depthWrite:false}));
- halo.position.copy(earth.position);earth.frustumCulled=halo.frustumCulled=false;sky.add(earth,halo);
- scene.add(mesh,root,sky);
- return {mesh:mesh,root:root,sky:sky,height:H,
-  follow:function(p,dt){mesh.position.set(Math.round(p.x/CELL)*CELL,0,Math.round(p.z/CELL)*CELL);sky.position.copy(camera.position);earth.rotation.y+=(dt||0)*.01;},
-  show:function(on){mesh.visible=root.visible=sky.visible=on;}};
-})();
-var floor=LUNAR.mesh;   /* legacy handle: the surface/globe toggles below still flip floor.visible */
+var floor=new THREE.Mesh(new THREE.PlaneGeometry(4000,4000),floorMat);
+floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
 scene.add(new THREE.AmbientLight(0x111111));
 var LIGHTLINES=false;   /* the spotlight cone lines; toggled from the debug console (.) */
 var SPOTS=[[0xFF7F00,15,40,45],[0x00FF7F,0,40,35],[0x7F00FF,-15,40,45]].map(function(d){
@@ -1984,7 +1925,7 @@ var ZONES=(function(){
    var inside=cur!==HOME&&(landscapeMode==='globe'?Math.acos(THREE.MathUtils.clamp(_globeV.copy(Pc).sub(GLOBE.center).normalize().dot(flatToGlobeNormal(cur.x,cur.z,_globeN)),-1,1))*GLOBE.radius<R*1.6:Math.hypot(Pc.x-cur.x,Pc.z-cur.z)<R*1.6);
    if(landscapeMode==='globe'){if(inside)flatToGlobeNormal(cur.x,cur.z,_globeN);else _globeN.copy(Pc).sub(GLOBE.center).normalize();goal.copy(GLOBE.center).addScaledVector(_globeN,GLOBE.radius+1.1);}else goal.set(inside?cur.x:Pc.x,0,inside?cur.z:Pc.z);rig.lerp(goal,Math.min(1,dt*3));
    secretMenu.L.visible=true;secretMenu.aim(rig);
-   if(landscapeMode!=='globe')LUNAR.follow(Pc,dt);LUNAR.root.visible=LUNAR.sky.visible=(landscapeMode!=='globe');
+   if(landscapeMode!=='globe')floor.position.set(Pc.x,0,Pc.z);
    /* Stable luminance: the zone he is on is brighter, the rest stay legible. */
    ALL.forEach(function(q){var on=q===HOME?Math.hypot(Pc.x-HOME.x,Pc.z-HOME.z)<R+.5:q===cur,level=on?1:.72;q.lv=(q.lv==null?level:q.lv+(level-q.lv)*Math.min(1,dt*6));q.mats.forEach(function(m){m.opacity=m.userData.o*q.lv;});});
   }
