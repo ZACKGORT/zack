@@ -6236,8 +6236,31 @@ var D={"cruise":{"fps":30,"n":79,"dur":2.633,"board":true,"f":[0.927,0.0,0.032,0
   var T = THREE, V = T.Vector3, PI = Math.PI;
   var reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  var renderer = new T.WebGLRenderer({antialias:true, stencil:true}); var COARSE = matchMedia("(pointer:coarse)").matches; renderer.setPixelRatio(Math.min(devicePixelRatio||1, COARSE ? 1.05 : 1.25)); renderer.setSize(innerWidth,innerHeight);
+  var renderer = new T.WebGLRenderer({antialias:true, stencil:true}); var COARSE = matchMedia("(pointer:coarse)").matches;
+  // Adaptive render resolution changes only the 3D framebuffer workload. Simulation,
+  // animation sampling, character posing, cape physics and camera motion remain untouched.
+  var SX_BASE_PIXEL_RATIO = Math.min(devicePixelRatio||1, COARSE ? 1.05 : 1.25);
+  var SX_RENDER_SCALE = 1, SX_RECORDING_QUALITY = false;
+  renderer.setPixelRatio(SX_BASE_PIXEL_RATIO); renderer.setSize(innerWidth,innerHeight);
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap; document.body.prepend(renderer.domElement);
+  var SX_PERF = (function(){
+    var enabled = /[?&]perf=1(?:&|$)/.test(location.search), el = null, fps = 60, sampleN = 0, sampleT = 0, slowT = 0, fastT = 0, lastScaleT = 0;
+    if (enabled) { el = document.createElement('div'); el.id='sxPerf'; el.style.cssText='position:fixed;left:10px;top:10px;z-index:99999;padding:6px 9px;border:1px solid rgba(255,255,255,.22);border-radius:8px;background:rgba(4,10,20,.72);color:#dff8ff;font:600 11px/1.4 ui-monospace,monospace;letter-spacing:.02em;pointer-events:none;backdrop-filter:blur(8px)'; document.body.appendChild(el); }
+    function frame(now){
+      if(sampleT){var ms=now-sampleT;if(ms>0&&ms<250){var instant=1000/ms;fps+=(instant-fps)*.12;}}
+      sampleT=now; sampleN++;
+      if(now-lastScaleT<500)return; lastScaleT=now;
+      if(!SX_RECORDING_QUALITY && !document.hidden){
+        if(fps<53){slowT+=.5;fastT=0;} else if(fps>58){fastT+=.5;slowT=0;} else {slowT=Math.max(0,slowT-.25);fastT=Math.max(0,fastT-.25);}
+        var next=SX_RENDER_SCALE;
+        if(slowT>=1.5) next=Math.max(COARSE?.72:.78, SX_RENDER_SCALE-.06);
+        else if(fastT>=3) next=Math.min(1, SX_RENDER_SCALE+.04);
+        if(next!==SX_RENDER_SCALE){SX_RENDER_SCALE=next;renderer.setPixelRatio(Math.max(.5,SX_BASE_PIXEL_RATIO*SX_RENDER_SCALE));renderer.setSize(innerWidth,innerHeight,false);slowT=fastT=0;}
+      }
+      if(el){var msNow=1000/Math.max(1,fps);el.textContent='FPS '+Math.round(fps)+'  ·  '+msNow.toFixed(1)+' ms  ·  RENDER '+Math.round(SX_RENDER_SCALE*100)+'%';}
+    }
+    return {frame:frame, enabled:enabled};
+  })();
   var scene = new T.Scene(), cam = new T.PerspectiveCamera(60, innerWidth/innerHeight, .1, 3000); scene.fog = new T.Fog(0xf5b880, 55, 520);
   addEventListener("resize", function(){ renderer.setSize(innerWidth,innerHeight); cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); });
   var sunDir = new V(-.5,.35,-.8).normalize();
@@ -9206,10 +9229,20 @@ function sim(dt) {
   }
   S.rcWas = slamKey;
   if (S.slam) S.slamAmt = Math.min(1, Math.max(S.slamAmt, S.slamPow) + dt * 6); else S.slamAmt = Math.max(0, S.slamAmt - dt * 4);
-  // tuck: long hold of push / right-click at speed. Boost (Shift / very fast) also tucks, as sand_skate already did.
-  var wantAero = !stopNow && S.mode === "ride" && !S.crouch && S.tuckBreak <= 0 && !S.slam && ((rc && S.rcT > .4 && sp > (S.aeroOn ? 10 : 15)) || (forwardHeld && S.pkT > .3 && sp >= CRUISE_TOP_SPEED));
+  // Tuck is a downhill-only aerodynamic pose. S.slopeY is signed in the
+  // direction of travel: positive = climbing, near zero = level, negative = descending.
+  // A small deadband prevents tiny terrain noise from repeatedly switching the pose.
+  var descendingRun = grounded && S.slopeY < -0.12;
+  var tuckEligible = descendingRun && !stopNow && S.mode === "ride" && !S.crouch &&
+                     S.tuckBreak <= 0 && !S.slam;
+  // Long push / right-click at speed (or boost) can request a tuck, but only
+  // while the board is actually descending. On level ground and uphill the
+  // normal velocity-matched cruise animation remains in control.
+  var wantAero = tuckEligible &&
+    (((rc && S.rcT > .4 && sp > (S.aeroOn ? 10 : 15)) ||
+      (forwardHeld && S.pkT > .3 && sp >= CRUISE_TOP_SPEED)));
   S.aeroOn = wantAero;
-  var aeroT = (wantAero || (boostOn && S.tuckBreak <= 0 && S.mode === "ride")) ? 1 : 0;
+  var aeroT = (wantAero || (boostOn && tuckEligible)) ? 1 : 0;
   S.aero += (aeroT - S.aero) * Math.min(1, dt * (aeroT ? 6 : (S.fly ? 22 : 9)));
   // hard push: push held but not (yet) tucked -> the strained lean + faster strokes
   var hard = (rc || pk) && !stopNow && S.mode === "ride" && !S.crouch && !S.aeroOn && grounded;
@@ -9371,7 +9404,11 @@ function sim(dt) {
   // drive the rig state
   sp = vel.length(); S.v = sp;
   S.animSpeed = damp(S.animSpeed || 0, sp, 8.5, dt);
-  var cruiseTuckWanted = S.mode === "ride" && grounded && !S.fly && !S.crouch && !stopNow && !S.slam && S.tuckBreak <= 0 && sp >= CRUISE_TOP_SPEED && forwardHeld;
+  // The sustained cruise tuck follows the same downhill-only rule as the
+  // input-driven aero tuck; uphill and level travel stay in the cruise cycle.
+  var cruiseTuckWanted = S.mode === "ride" && grounded && !S.fly &&
+    S.slopeY < -0.12 && !S.crouch && !stopNow && !S.slam &&
+    S.tuckBreak <= 0 && sp >= CRUISE_TOP_SPEED && forwardHeld;
   S.cruiseTuck = damp(S.cruiseTuck || 0, cruiseTuckWanted ? 1 : 0, cruiseTuckWanted ? 8.5 : 7.0, dt);
   S.cruiseT += dt * (0.8 + Math.min(sp, 22) / 22 * 0.55); S.spin += vel.dot(fT)*dt/.03;
   var slideBodyLean = S.slideCarve * S.slide * .20;
@@ -12496,6 +12533,7 @@ function sxAtmosphere(){var k=ENV.nightK||0,e=Math.max(0,Math.min(1,(sunDir.y-.0
   _fc.setRGB(.60,.68,.82); _fw.setRGB(.98,.55,.30); _fd.copy(_fw).lerp(_fc,e*e*(3-2*e)); _fd.lerp(_fn,k); scene.fog.color.copy(_fd);}
 (function frame(now) {
   requestAnimationFrame(frame);
+  SX_PERF.frame(now);
   var dt = Math.min((now - last)/1000, 1/30); last = now;
   if (dt <= 0 || document.hidden) return;
   if (SX_SESSION.started && !SX_SESSION.paused) {
@@ -12521,6 +12559,7 @@ function sxAtmosphere(){var k=ENV.nightK||0,e=Math.max(0,Math.min(1,(sunDir.y-.0
     if (!renderer || !renderer.setPixelRatio || !renderer.setSize) return;
     if (on && !recordingQualityActive) {
       normalPixelRatio = renderer.getPixelRatio ? renderer.getPixelRatio() : normalPixelRatio;
+      SX_RECORDING_QUALITY = true;
       // Keep capture to a practical 1080p ceiling and avoid full device-pixel
       // rendering while the video encoder is working.
       var captureRatio = Math.min(normalPixelRatio, 1.25, 1920 / Math.max(1, innerWidth), 1080 / Math.max(1, innerHeight));
@@ -12531,6 +12570,9 @@ function sxAtmosphere(){var k=ENV.nightK||0,e=Math.max(0,Math.min(1,(sunDir.y-.0
       renderer.setPixelRatio(normalPixelRatio);
       renderer.setSize(innerWidth, innerHeight, false);
       recordingQualityActive = false;
+      SX_RECORDING_QUALITY = false;
+      SX_BASE_PIXEL_RATIO = Math.min(devicePixelRatio||1, COARSE ? 1.05 : 1.25);
+      SX_RENDER_SCALE = Math.max(.5, normalPixelRatio / SX_BASE_PIXEL_RATIO);
     }
   }
 
