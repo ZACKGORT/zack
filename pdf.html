@@ -1,1034 +1,172 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Zack Gort — Wolfgang & Co.</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Fraunces:opsz,wght@9..144,300;9..144,600;9..144,900&display=swap" rel="stylesheet" />
-  <style>
-    * { box-sizing: border-box; }
-    :root {
-      --bg: #0a0a0a;
-      --panel: #111111;
-      --border: #232323;
-      --text: #f2f1ed;
-      --muted: #7d7c78;
-      --guide: #242423;
-      --row-hover: #161616;
-      --row-selected: #1a1a1a;
-      --accent: #e8a672;
-    }
-    body {
-      margin: 0;
-      background: #000;
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      display: flex;
-      justify-content: center;
-      padding: 40px 16px;
-      min-height: 100vh;
-    }
-    .card {
-      background: var(--bg);
-      border-radius: 16px;
-      padding: 28px 8px 8px;
-      max-width: 720px;
-      width: 100%;
-    }
-    .card-head {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      padding: 0 20px 20px;
-      flex-wrap: wrap;
-      gap: 12px;
-    }
-    .card-title { font-family: Fraunces, serif; font-size: 20px; font-weight: 500; color: var(--text); margin: 0 0 3px; }
-    .card-sub { font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: var(--muted); }
-    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-    .btn {
-      font-family: inherit;
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--text);
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 14px;
-      cursor: pointer;
-      transition: border-color 0.2s, background 0.2s;
-    }
-    .btn:hover { border-color: #555; background: #1a1a1a; }
-    .btn .pdf-badge {
-      background: var(--accent);
-      color: #1a1206;
-      border-radius: 20px;
-      padding: 0 10px;
-      font-size: 11px;
-      font-weight: 700;
-      margin-left: 6px;
-      display: inline-block;
-      line-height: 1.6;
-    }
-    .tree {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 8px 4px;
-      position: relative;
-    }
-    .row {
-      display: flex;
-      align-items: center;
-      height: 38px;
-      cursor: pointer;
-      position: relative;
-      border-radius: 6px;
-      outline: none;
-      transition: background 0.1s;
-    }
-    .row:hover { background: var(--row-hover); }
-    .row.selected { background: var(--row-selected); }
-    .row-main {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex: 1;
-      min-width: 0;
-    }
-    .chevron {
-      width: 16px;
-      height: 16px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-      color: var(--muted);
-      transition: transform 0.12s;
-    }
-    .chevron.open { transform: rotate(90deg); }
-    .type-icon {
-      display: flex;
-      align-items: center;
-      flex-shrink: 0;
-      color: var(--muted);
-    }
-    .name {
-      font-size: 14px;
-      color: var(--text);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .name.folder { font-weight: 500; }
-    .meta {
-      font-size: 12.5px;
-      color: var(--muted);
-      padding-right: 16px;
-      flex-shrink: 0;
-      font-variant-numeric: tabular-nums;
-    }
-    .hint {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 14px 20px 4px;
-      font-size: 12px;
-      color: var(--muted);
-      font-family: 'IBM Plex Mono', monospace;
-    }
-    .folder-color-dot {
-      display: inline-block;
-      width: 10px;
-      height: 10px;
-      border-radius: 4px;
-      margin-left: 6px;
-      flex-shrink: 0;
-      border: 1px solid rgba(255,255,255,0.08);
-    }
-    .checkbox-select {
-      margin-right: 4px;
-      width: 14px;
-      height: 14px;
-      accent-color: var(--accent);
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-
-    /* context menu */
-    .context-menu {
-      position: fixed;
-      z-index: 9999;
-      background: #1a1a1a;
-      border: 1px solid #333;
-      border-radius: 10px;
-      padding: 6px 0;
-      min-width: 180px;
-      box-shadow: 0 16px 48px rgba(0,0,0,0.8);
-      display: none;
-      backdrop-filter: blur(4px);
-    }
-    .context-menu .cm-item {
-      padding: 8px 18px;
-      font-size: 13px;
-      color: #ddd;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      transition: background 0.1s;
-      font-family: 'Inter', sans-serif;
-    }
-    .context-menu .cm-item:hover { background: #2a2a2a; color: #fff; }
-    .context-menu .cm-item .color-swatch {
-      display: inline-block;
-      width: 16px;
-      height: 16px;
-      border-radius: 4px;
-      border: 1px solid rgba(255,255,255,0.1);
-    }
-    .context-menu .cm-divider {
-      height: 1px;
-      background: #2a2a2a;
-      margin: 4px 12px;
-    }
-    .context-menu .cm-item .check {
-      margin-left: auto;
-      color: var(--accent);
-    }
-
-    @media (max-width: 640px) {
-      .row { height: 46px; }
-      .name { font-size: 14.5px; }
-      .context-menu { min-width: 160px; }
-    }
-  </style>
-</head>
-<body>
-
-<div class="card">
-  <div class="card-head">
-    <div>
-      <p class="card-title">zack.cx</p>
-      <p class="card-sub">thinker & maker &middot; in/zackgort</p>
-    </div>
-    <div class="actions">
-      <button class="btn" id="expandAllBtn">Expand all</button>
-      <button class="btn" id="collapseAllBtn">Collapse all</button>
-      <button class="btn" id="exportPdfBtn">📄 Export selected as PDF</button>
-    </div>
-  </div>
-  <div class="tree" id="tree" role="tree"></div>
-  <div class="hint">
-    <span>&uarr;&darr; move &middot; &rarr; open / into &middot; &larr; close / up &middot; right-click for color &amp; select</span>
-  </div>
-</div>
-
-<!-- context menu -->
-<div class="context-menu" id="contextMenu">
-  <div class="cm-item" data-action="select"><span>☑ Select</span></div>
-  <div class="cm-item" data-action="deselect"><span>☐ Deselect</span></div>
-  <div class="cm-divider"></div>
-  <div class="cm-item" data-action="color" data-color="#e8a672"><span class="color-swatch" style="background:#e8a672;"></span> Amber</div>
-  <div class="cm-item" data-action="color" data-color="#6ab0e8"><span class="color-swatch" style="background:#6ab0e8;"></span> Sky</div>
-  <div class="cm-item" data-action="color" data-color="#7ae87a"><span class="color-swatch" style="background:#7ae87a;"></span> Mint</div>
-  <div class="cm-item" data-action="color" data-color="#e87a7a"><span class="color-swatch" style="background:#e87a7a;"></span> Rose</div>
-  <div class="cm-item" data-action="color" data-color="#c97ae8"><span class="color-swatch" style="background:#c97ae8;"></span> Lavender</div>
-  <div class="cm-item" data-action="color" data-color="#f0c060"><span class="color-swatch" style="background:#f0c060;"></span> Gold</div>
-  <div class="cm-divider"></div>
-  <div class="cm-item" data-action="reset-color"><span>↺ Reset color</span></div>
-</div>
-
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Blackpage</title>
+<meta name="claude:search" content="A dark-theme word processor like Google Docs or Word, with white text on black paper. Write and format documents, open .docx files, and save to Word, HTML or plain text.">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:#1c1c20;color:#fff;font:13px system-ui,sans-serif;display:flex;flex-direction:column}
+header{background:#0c0c0e;border-bottom:1px solid #333;padding:8px 12px}
+.row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:4px 0}
+button,select,input{font:inherit;color:#fff;background:#1c1c20;border:1px solid #3a3a42;border-radius:4px;height:30px;padding:0 8px}
+button{cursor:pointer;min-width:30px}button:hover{background:#303038}button.on{background:#fff;color:#000}
+:focus-visible{outline:2px solid #8ab4ff}
+#title{font-size:17px;flex:1;min-width:140px;background:none}
+i.sep{width:1px;height:20px;background:#3a3a42;margin:0 3px}
+.sw{width:22px;min-width:22px;height:22px;border-radius:50%;padding:0}
+#bar{display:none}#bar.open{display:flex}
+main{flex:1;overflow:auto;padding:24px 8px}
+#sheet{background:#000;color:#fff;width:8.5in;max-width:100%;min-height:11in;margin:auto;padding:.5in min(var(--m,1in),7vw);outline:1px solid #38383f;font:11pt/1.5 Arial,sans-serif;caret-color:#fff;overflow-wrap:break-word;display:flex;flex-direction:column;gap:.3in}
+#page{flex:1;outline:0}#hd,#ft{color:#aaa;font-size:9pt;white-space:pre-wrap;min-height:1.5em}#hd:empty::before{content:'Header';color:#555}#ft:empty::before{content:'Footer';color:#555}
+#sheet.exp{width:8.5in;max-width:none;outline:0;padding:.5in var(--m,1in)}.exp #hd:empty::before,.exp #ft:empty::before{content:''}
+#notes{max-height:22vh;overflow:auto;padding:0 12px;background:#0c0c0e}#notes div{display:flex;gap:6px;align-items:center;margin:4px 0}#notes span{flex:1}
+#page p{margin:0 0 8pt}#page h1{font-size:20pt}#page h2{font-size:16pt}#page h3{font-size:13pt}
+#page .t{font-size:28pt;margin:0 0 10pt}
+#page blockquote{border-left:3px solid #777;margin:0 0 8pt;padding-left:12pt;color:#ccc}
+#page a{color:#8ab4ff}#page img{max-width:100%}
+#page table{border-collapse:collapse;width:100%;margin-bottom:8pt}#page td{border:1px solid #888;padding:4pt 6pt;vertical-align:top}
+#page hr{border:0;border-top:1px dashed #666;margin:24pt 0}
+footer{display:flex;gap:14px;justify-content:space-between;align-items:center;padding:4px 12px;background:#0c0c0e;border-top:1px solid #333}
+@media print{@page{margin:0}:root{padding:0}html,body{height:auto;display:block;background:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+header,footer,#notes{display:none}main{overflow:visible;padding:0}#sheet{width:auto;outline:0;min-height:100vh;zoom:1!important;padding:.8in;-webkit-box-decoration-break:clone;box-decoration-break:clone}#page hr{break-after:page;border:0;margin:0}}
+</style></head><body>
+<header>
+<div class="row"><input id="title" aria-label="Document title"><select id="docs" aria-label="Open a saved document"></select><button id="new">New</button><button id="del">Delete</button><button id="open">Open file</button>
+<select id="save" aria-label="Download"><option value="">Download as…</option><option value="pdf">PDF (single page)</option><option value="docx">Word (.docx)</option><option value="html">Web page (.html)</option><option value="txt">Plain text (.txt)</option></select></div>
+<div class="row" id="tools">
+<button data-c="undo" title="Undo">↶</button><button data-c="redo" title="Redo">↷</button><i class="sep"></i>
+<select id="block" aria-label="Paragraph style"><option value="p">Normal</option><option value="t">Title</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option><option value="blockquote">Quote</option></select>
+<select id="font" aria-label="Font"><option>Arial</option><option>Calibri</option><option>Georgia</option><option>Times New Roman</option><option>Verdana</option><option>Courier New</option></select>
+<select id="size" aria-label="Font size"></select><i class="sep"></i>
+<button data-c="bold" title="Bold"><b>B</b></button><button data-c="italic" title="Italic"><em>I</em></button><button data-c="underline" title="Underline"><u>U</u></button><button data-c="strikeThrough" title="Strikethrough"><s>S</s></button><button data-c="superscript" title="Superscript">x²</button><button data-c="subscript" title="Subscript">x₂</button><i class="sep"></i>
+<span id="colors" class="row"></span><i class="sep"></i>
+<button data-c="justifyLeft">Left</button><button data-c="justifyCenter">Center</button><button data-c="justifyRight">Right</button><button data-c="justifyFull">Justify</button><i class="sep"></i>
+<button data-c="insertUnorderedList">• List</button><button data-c="insertOrderedList">1. List</button><button data-c="outdent" title="Decrease indent">⇤</button><button data-c="indent" title="Increase indent">⇥</button><i class="sep"></i>
+<button id="link">Link</button><button id="image">Image</button><button id="table">Table</button><button id="break">Page break</button><button data-c="removeFormat">Clear format</button><button id="find">Find</button><button id="note">Comment</button><i class="sep"></i><select id="lh" aria-label="Line spacing"><option value="">Line spacing</option><option value="1">Single</option><option value="1.15">1.15</option><option value="1.5">1.5</option><option value="2">Double</option><option value="2.5">2.5</option><option value="3">Triple</option></select><select id="mt" aria-label="Space before paragraph"><option value="">Space before</option><option>0</option><option>6</option><option>12</option><option>18</option><option>24</option></select><select id="mb" aria-label="Space after paragraph"><option value="">Space after</option><option>0</option><option>6</option><option>8</option><option>12</option><option>18</option><option>24</option></select><select id="margin" aria-label="Page margins"><option value=".5in">Narrow margins</option><option value="1in" selected>Normal margins</option><option value="1.5in">Wide margins</option></select></div>
+<div class="row" id="bar"><input id="a"><input id="b"><button id="go"></button><button id="all">Replace all</button><button id="x">Close</button></div>
+</header>
+<main><div id="sheet"><div id="hd" contenteditable="plaintext-only" aria-label="Header"></div><div id="page" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Document"></div><div id="ft" contenteditable="plaintext-only" aria-label="Footer"></div></div></main>
+<div id="notes"></div>
+<footer><span id="count"></span><span id="status" role="status"></span><select id="zoom" aria-label="Zoom"><option value=".75">75%</option><option value="1" selected>100%</option><option value="1.25">125%</option><option value="1.5">150%</option></select></footer>
+<input type="file" id="file" hidden>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
-  (function() {
-    // ─── FULL TREE DATA (preserved from original spec) ───
-    const TREE = [
-      {
-        id: 'root', name: 'craft.experience', type: 'folder',
-        children: [
-          {
-            id: 'work', name: 'work ', type: 'folder',
-            children: [
-              {
-                id: 'bny', name: 'bny', type: 'folder',
-                children: [
-                  {
-                    id: 'bny-main', name: 'BNY Mellon — Pershing X', type: 'file', size: '2.4 KB',
-                    projectMeta: {
-                      title: 'BNY Mellon — Pershing X',
-                      sub: 'Principal UX Lead · Publicis Sapient · 2022–23',
-                      location: '📍 Remote · Publicis Sapient',
-                      desc: 'De facto Team Lead and Product Owner on the Direct Indexing workstream.',
-                      factoids: ['Team Lead & Product Owner', 'Contract extension secured', 'Shipped · live'],
-                      tags: ['Enterprise UX', 'Fintech', 'Design system'],
-                      size: '2.4 KB',
-                      thumb: 'https://i.ibb.co/B2V4Skt5/1-Oen-HCQm-Ga10wp-Cz-R8o9-Pt-A.webp',
-                      caseSteps: [
-                        { step: '01', title: 'Org Structure', desc: 'Org-structure mapping used to drive stakeholder alignment.' },
-                        { step: '02', title: 'Data Re-Org & Dashboard Design', desc: 'Dashboard redesign — data re-organized around advisor workflows.' }
-                      ],
-                      caseHero: 'https://i.ibb.co/B2V4Skt5/1-Oen-HCQm-Ga10wp-Cz-R8o9-Pt-A.webp'
-                    }
-                  },
-                  {
-                    id: 'bny-outcomes', name: 'CONTEXT.md', type: 'file', size: '1.8 KB',
-                    projectMeta: {
-                      title: 'Context, not a brag sheet',
-                      sub: 'Sourced context · filed 2022–2023',
-                      location: '📍 Remote',
-                      desc: 'Pershing X (the unit behind Wove) stood up in late 2021.',
-                      factoids: ['Pershing X founded late 2021', 'Wove launched June 2023', '$20.08B FY25 revenue (BNY)'],
-                      tags: ['Context', 'Fintech'],
-                      size: '1.8 KB',
-                      thumb: 'https://i.ibb.co/ZR7Tb6YW/1-b-Q-s-X24b-Qk-Utx50-Q5j-MZNg.webp'
-                    }
-                  },
-                  {
-                    id: 'bny-gallery', name: 'gallery', type: 'folder',
-                    children: [
-                      { id: 'bny-g-1', name: 'org-structure.webp', type: 'file', size: '1.2 MB',
-                        projectMeta: { title: 'Org Structure', sub: 'discovery · 2022–23', location: '📍 Remote',
-                          desc: 'Org-structure mapping used to drive stakeholder alignment.',
-                          factoids: ['discovery', 'org mapping'], tags: ['discovery', 'org structure'], size: '1.2 MB',
-                          thumb: 'https://i.ibb.co/XfXGRWZ5/1-RTEI5a-Ccw31fj-Fzqj-Bg-FEg.webp' } }
-                    ]
-                  }
-                ]
-              },
-              {
-                id: 'gnc', name: 'gnc', type: 'folder',
-                children: [
-                  {
-                    id: 'gnc-main', name: 'GNC — Shopify Plus Redesign', type: 'file', size: '2.4 KB',
-                    projectMeta: {
-                      title: 'GNC — Shopify Plus Redesign',
-                      sub: 'Lead UX Designer · Elva Design Group · 2021',
-                      location: '📍 Remote · Elva Design Group',
-                      desc: 'Post-bankruptcy, every UX decision carried real weight.',
-                      factoids: ['Mobile-first nav', 'Shopify Plus', 'Post-bankruptcy rebrand'],
-                      tags: ['E-commerce UX', 'Navigation', 'Shopify Plus'],
-                      size: '2.4 KB',
-                      thumb: 'https://i.ibb.co/7N2rDqrN/8.webp',
-                      caseSteps: [
-                        { step: '01', title: 'Discovery & Research', desc: 'Deep-dive into post-bankruptcy user needs.' },
-                        { step: '02', title: 'Mobile-First Design', desc: 'Navigation built mobile-first.' }
-                      ],
-                      caseHero: 'https://i.ibb.co/7N2rDqrN/8.webp'
-                    }
-                  },
-                  {
-                    id: 'gnc-outcomes', name: 'CONTEXT.md', type: 'file', size: '1.6 KB',
-                    projectMeta: {
-                      title: 'Context, not a brag sheet',
-                      sub: 'Sourced context · filed 2021',
-                      location: '📍 Remote',
-                      desc: 'GNC has filed no public financials since its 2020 bankruptcy sale.',
-                      factoids: ['Private since 2020', '2018→2019 revenue: $2.35B → $2.07B'],
-                      tags: ['Context', 'E-commerce'],
-                      size: '1.6 KB',
-                      thumb: 'https://i.ibb.co/0pSDhFCY/gnc-case-B1.jpg'
-                    }
-                  }
-                ]
-              },
-              {
-                id: 'hardinge', name: 'hardinge', type: 'folder',
-                children: [
-                  {
-                    id: 'hardinge-main', name: 'Hardinge — B2B E-Commerce', type: 'file', size: '2.4 KB',
-                    projectMeta: {
-                      title: 'Hardinge — B2B E-Commerce',
-                      sub: 'UX Manager · LiveArea · 2020–21',
-                      location: '📍 Remote · PFSweb / LiveArea',
-                      desc: 'Board-level pressure, zero-to-one B2B commerce build.',
-                      factoids: ['Zero-to-one build', '3 accounts in parallel', 'Board-level visibility'],
-                      tags: ['B2B E-commerce', 'SAP Hybris', 'Navigation'],
-                      size: '2.4 KB',
-                      thumb: 'https://i.ibb.co/ynyPWk7k/herohardinge-Plbu-Hi-Swg-Qd-Ruqc-Ni-Ulf.webp'
-                    }
-                  }
-                ]
-              },
-              {
-                id: 'dana', name: 'dana', type: 'folder',
-                children: [
-                  {
-                    id: 'dana-main', name: 'Dana Foundation — Mobile-First Redesign', type: 'file', size: '2.4 KB',
-                    projectMeta: {
-                      title: 'Dana Foundation — Mobile-First Redesign',
-                      sub: 'Senior UX Designer · FlightPath NYC · 2018',
-                      location: '📍 Remote · FlightPath NYC',
-                      desc: 'A decade without a refresh, and a near 1:1 desktop-to-mobile experience.',
-                      factoids: ['$20K project', '2-week deadline', 'Two brands, one card system'],
-                      tags: ['Non-profit', 'Mobile-first', 'Design system'],
-                      size: '2.4 KB',
-                      thumb: 'https://i.ibb.co/ksTFbcm5/bawhero-Gha-St-Gjf-XDz-DZBv-URFWHFiw-Lj.webp'
-                    }
-                  }
-                ]
-              },
-              {
-                id: 'kent', name: 'kent', type: 'folder',
-                children: [
-                  {
-                    id: 'kent-main', name: 'Kent State — .EDU Overhaul', type: 'file', size: '2.4 KB',
-                    projectMeta: {
-                      title: 'Kent State — .EDU Overhaul',
-                      sub: 'Interaction Designer · 160over90 · 2016',
-                      location: '📍 Remote · 160over90',
-                      desc: 'Eight regional campuses, dozens of international locations.',
-                      factoids: ['8 campuses + international', 'WCAG 2.0 compliant', 'Proprietary nav system'],
-                      tags: ['IA', 'Navigation', '.EDU'],
-                      size: '2.4 KB',
-                      thumb: 'https://i.ibb.co/ZRzNg8sJ/Kj-EBo-DCXRUz-HHVRZBx-TQSEQu-Tv-Blfn-MT.webp'
-                    }
-                  }
-                ]
-              },
-              {
-                id: 'power', name: 'power', type: 'folder',
-                children: [
-                  {
-                    id: 'power-main', name: 'Power Home Remodeling — Campaign', type: 'file', size: '2.4 KB',
-                    projectMeta: {
-                      title: 'Power Home Remodeling — Campaign',
-                      sub: 'Designer · 160over90 · 2015',
-                      location: '📍 Remote · 160over90',
-                      desc: '"Power is a _____ company." Rather than a singular brand statement.',
-                      factoids: ['5 primary deliverables', 'Video + animation + photography'],
-                      tags: ['Brand Campaign', 'Video', 'Photography'],
-                      size: '2.4 KB',
-                      thumb: 'https://i.ibb.co/P79T6ft/powerhero-LTYm-Wh-GAv-Pyjom-OCDFp-EBRF.webp'
-                    }
-                  }
-                ]
-              },
-              {
-                id: 'start-up', name: 'start-up', type: 'folder',
-                children: [
-                  {
-                    id: 'wovn-main', name: 'AmericanMuscle.com — Turn5 Inc.', type: 'file', size: '2.4 KB',
-                    projectMeta: {
-                      title: 'AmericanMuscle.com — Turn5 Inc.',
-                      sub: 'Web Designer · UX · Turn5 Inc. · 2007–11',
-                      location: '📍 Great Valley, PA · Turn5 Inc.',
-                      desc: 'Full Throttle, Homepage to Doorstep. Custom UI/UX through iterative A/B testing.',
-                      factoids: ['Full-funnel A/B testing', 'Raxiom brand + photography'],
-                      tags: ['E-commerce', 'A/B testing', 'UX'],
-                      size: '2.4 KB',
-                      thumb: 'https://i.ibb.co/xyz2BHf/mustangtom-BPa-YSw-BXft-NHQCVEkp-IGb-O.webp'
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            id: 'life', name: 'life', type: 'folder',
-            children: [
-              {
-                id: 'life-academia', name: 'Academia', type: 'folder',
-                children: [
-                  { id: 'life-art-school', name: 'Art School "Stop Out"', type: 'file', size: '1.2 KB',
-                    projectMeta: {
-                      title: 'Art School "Stop Out"',
-                      sub: 'Pratt Institute of Art, Brooklyn · 2002–03; 2004–05',
-                      location: '📍 Brooklyn, NY',
-                      desc: 'I didn\'t graduate from college. I couldn\'t afford it.',
-                      factoids: ['Pratt', 'self-taught'],
-                      tags: ['Education', 'Art'],
-                      size: '1.2 KB',
-                      thumb: 'https://miro.medium.com/v2/resize:fit:4466/format:webp/1*kY6yg0chz7Puu-WgrlYNMA.jpeg'
-                    }
-                  },
-                  { id: 'life-autodidact', name: 'Doings of an Autodidact', type: 'file', size: '1.4 KB',
-                    projectMeta: {
-                      title: 'Doings of an Autodidact',
-                      sub: 'Pennsylvania suburbia · 2005–06',
-                      location: '📍 Pennsylvania',
-                      desc: 'Built my first computer, immediately installed pirated Adobe.',
-                      factoids: ['self-taught', 'Adobe', 'typography'],
-                      tags: ['Self-taught', 'Design'],
-                      size: '1.4 KB',
-                      thumb: 'https://miro.medium.com/v2/resize:fit:4096/format:webp/1*ZpyOMlmzMa0rPlNY--3KXA.png'
-                    }
-                  }
-                ]
-              },
-              {
-                id: 'life-startup', name: 'That Startup Life', type: 'folder',
-                children: [
-                  { id: 'life-turn5', name: 'Turn5 Inc. · Multi-vertical E-commerce', type: 'file', size: '2.1 KB',
-                    projectMeta: {
-                      title: 'Found On Road Designing',
-                      sub: 'Omni-channel, Multi-vertical E-commerce Startup · 2007–11',
-                      location: '📍 Great Valley, PA',
-                      desc: 'A budding home-grown startup HQ\'d in a warehouse office.',
-                      factoids: ['startup', 'e-commerce', 'photography'],
-                      tags: ['Startup', 'E-commerce', 'Photography'],
-                      size: '2.1 KB',
-                      thumb: 'https://miro.medium.com/v2/resize:fit:4000/format:webp/1*dtGgrSm7amTRi_5jQMVeIw.png'
-                    }
-                  },
-                  { id: 'life-leadnomics', name: 'Leadnomics · Design by Data', type: 'file', size: '1.8 KB',
-                    projectMeta: {
-                      title: 'Design by Data',
-                      sub: 'Lead Generation Startup · 2011–14',
-                      location: '📍 Philadelphia, PA',
-                      desc: 'Leadnomics was shifty — paradigm shifty.',
-                      factoids: ['lead generation', 'startup'],
-                      tags: ['Startup', 'Lead generation'],
-                      size: '1.8 KB',
-                      thumb: 'https://miro.medium.com/v2/resize:fit:4800/format:webp/1*6CxwkYwhhn5Z-FHINfdpWA.png'
-                    }
-                  }
-                ]
-              },
-              {
-                id: 'life-phi', name: 'The Philadelphia Experience', type: 'folder',
-                children: [
-                  { id: 'life-160over90', name: '160over90 · Full-Service Agency', type: 'file', size: '2.0 KB',
-                    projectMeta: {
-                      title: 'Enter #AgencyLife',
-                      sub: 'One Sixty Over Ninety · 2014–2016',
-                      location: '📍 Philadelphia, PA',
-                      desc: 'My heart rate when I was offered a full-time gig.',
-                      factoids: ['agency', '.EDU', 'branding'],
-                      tags: ['Agency', '.EDU', 'Branding'],
-                      size: '2.0 KB',
-                      thumb: 'https://miro.medium.com/v2/resize:fit:4096/format:webp/1*mnDJgS7abSiPjlzk2BxkTA.png'
-                    }
-                  },
-                  { id: 'life-o3', name: 'O3 World · Digital Product Shop', type: 'file', size: '1.9 KB',
-                    projectMeta: {
-                      title: 'Gaining XP in UX',
-                      sub: 'O3 World · 2017–18',
-                      location: '📍 Philadelphia, PA',
-                      desc: 'Wireframing at O3 World was a different beast.',
-                      factoids: ['agile', 'scrum', 'iOS'],
-                      tags: ['Agile', 'Product', 'iOS'],
-                      size: '1.9 KB',
-                      thumb: 'https://miro.medium.com/v2/resize:fit:3962/format:webp/1*TutCePQB0bSCoMfMTWJb-Q.png'
-                    }
-                  },
-                  { id: 'life-workarea', name: 'WebLinc / Workarea · SaaS E-commerce', type: 'file', size: '1.7 KB',
-                    projectMeta: {
-                      title: 'Life at Workarea',
-                      sub: 'SaaS E-commerce Platform · 2017–18',
-                      location: '📍 Philadelphia, PA',
-                      desc: 'Senior Visual and UX Designer at a proprietary SaaS e-commerce platform.',
-                      factoids: ['SaaS', 'e-commerce', 'embedded in dev'],
-                      tags: ['SaaS', 'E-commerce', 'Development'],
-                      size: '1.7 KB',
-                      thumb: 'https://miro.medium.com/v2/resize:fit:3044/format:webp/1*lEJetjUt85CTbb24dBTFkA.png'
-                    }
-                  }
-                ]
-              },
-              {
-                id: 'life-nyc', name: 'PHI ↔ NYC', type: 'folder',
-                children: [
-                  { id: 'life-flightpath', name: 'FlightPath {PHI~NYC} · Pharma & Philanthropy', type: 'file', size: '2.2 KB',
-                    projectMeta: {
-                      title: 'PHI > NYC; Rinse and Repeat',
-                      sub: 'Foot-in-the-door to the NYC agency scene · 2018–2019',
-                      location: '📍 PHI ↔ NYC',
-                      desc: 'FlightPath had recently emerged from the brink of bankruptcy.',
-                      factoids: ['pharma', 'non-profit'],
-                      tags: ['Pharma', 'Non-profit'],
-                      size: '2.2 KB',
-                      thumb: 'https://miro.medium.com/v2/resize:fit:4800/format:webp/1*XT2eaL5pv1yb49r_oJqAoA.png'
-                    }
-                  },
-                  { id: 'life-code-theory', name: 'Code & Theory · Social Media Client', type: 'file', size: '2.0 KB',
-                    projectMeta: {
-                      title: 'Long Way to the Top',
-                      sub: '62nd Floor of the World One Trade Center Tower · 2021',
-                      location: '📍 New York, NY',
-                      desc: 'Hired as a freelance Senior Designer, transitioned to full-time.',
-                      factoids: ['social media client', 'ACD-track'],
-                      tags: ['Social Media', 'Content', 'Strategy'],
-                      size: '2.0 KB',
-                      thumb: 'https://miro.medium.com/v2/resize:fit:1100/format:webp/1*RTEI5aCcw31fjFzqjBgFEg.png'
-                    }
-                  },
-                  { id: 'life-huge', name: 'HUGE Inc. · Contract', type: 'file', size: '1.5 KB',
-                    projectMeta: {
-                      title: 'Small cog, HUGE Wheel',
-                      sub: 'Freelance with HUGE Inc. · 2021',
-                      location: '📍 New York, NY',
-                      desc: 'At LiveArea, UX Manager on a $1.2m contract, billing $235/hr.',
-                      factoids: ['contract', 'IA', 'flow'],
-                      tags: ['Contract', 'IA', 'UX'],
-                      size: '1.5 KB',
-                      thumb: 'https://i.ibb.co/4RksMzw/Browse-Location-List.png'
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            id: 'balance', name: 'balance', type: 'folder',
-            children: [
-              {
-                id: 'balance-music', name: 'music', type: 'folder',
-                children: [
-                  { id: 'balance-waiting', name: 'waiting on the world to change', type: 'file', size: '1.8 KB',
-                    projectMeta: {
-                      title: 'waiting on the world to change',
-                      sub: 'guitar cover',
-                      location: '📍 NYC',
-                      desc: 'A reimagining of John Mayer\'s single-string solo.',
-                      factoids: ['guitar', 'cover', 'John Mayer'],
-                      tags: ['Music', 'Guitar', 'Cover'],
-                      size: '1.8 KB'
-                    }
-                  },
-                  { id: 'balance-nothing', name: 'Nothing Else Mattered', type: 'file', size: '1.6 KB',
-                    projectMeta: {
-                      title: 'Nothing Else Mattered',
-                      sub: 'my sweet Wolfgang',
-                      location: '📍 NYC',
-                      desc: 'A Metallica cover, dedicated to Wolfgang.',
-                      factoids: ['guitar', 'Wolfgang'],
-                      tags: ['Music', 'Guitar'],
-                      size: '1.6 KB'
-                    }
-                  }
-                ]
-              },
-              {
-                id: 'balance-words', name: 'words', type: 'folder',
-                children: [
-                  { id: 'balance-manifesto', name: 'Frankly, a manifesto', type: 'file', size: '1.4 KB',
-                    projectMeta: {
-                      title: 'Frankly, a manifesto',
-                      sub: 'a do or die doctrine',
-                      location: '📍 NYC',
-                      desc: '1. Don\'t be an asshole. 2. Don\'t be other genitalia either.',
-                      factoids: ['manifesto', 'rules'],
-                      tags: ['Manifesto', 'Doctrine'],
-                      size: '1.4 KB',
-                      thumb: 'https://i.ibb.co/BHKQwjNL/life.webp'
-                    }
-                  },
-                  { id: 'balance-zebra', name: 'I once chased a Zebra', type: 'file', size: '1.7 KB',
-                    projectMeta: {
-                      title: 'I once chased a Zebra through the streets of West Philadelphia.',
-                      sub: 'a scene straight from Jumanji',
-                      location: '📍 Philadelphia, PA',
-                      desc: 'You might assume the authorities had this situation under control.',
-                      factoids: ['zebra', 'Philly', 'story'],
-                      tags: ['Story', 'Philly'],
-                      size: '1.7 KB',
-                      thumb: 'https://i.ibb.co/ZzdZ0kyx/zebra1.webp'
-                    }
-                  },
-                  { id: 'balance-parallel', name: 'Unparalleled & Unbothered', type: 'file', size: '1.5 KB',
-                    projectMeta: {
-                      title: 'Unparalleled & Unbothered.',
-                      sub: 'a parallel paradigm',
-                      location: '📍 Philadelphia, PA',
-                      desc: 'When you think of a "perfect fit," do you picture a static result?',
-                      factoids: ['parallel', 'paradigm'],
-                      tags: ['Philosophy', 'Parallel'],
-                      size: '1.5 KB',
-                      thumb: 'https://i.ibb.co/5hJTV5sh/philly-laundry-g35.jpg'
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      {
-        id: 'public', name: 'public', type: 'folder',
-        children: [
-          {
-            id: 'prototypes', name: 'prototypes', type: 'folder',
-            children: [
-              { id: 'foundry', name: 'foundry.html', type: 'file', size: 'live',
-                projectMeta: { title: 'Foundry', sub: 'prototype · live', location: '📍 zack.cx/foundry',
-                  desc: 'Live prototype, embedded inline.', factoids: ['live', 'prototype'], tags: ['prototyping'],
-                  size: 'live', iframeUrl: 'https://zack.cx/foundry' } },
-              { id: 'cv', name: 'cv.html', type: 'file', size: 'live',
-                projectMeta: { title: 'CV', sub: 'prototype · live', location: '📍 zack.cx/cv',
-                  desc: 'Live prototype, embedded inline.', factoids: ['live', 'prototype'], tags: ['prototyping'],
-                  size: 'live', iframeUrl: 'https://zack.cx/cv' } },
-              { id: 'haiku', name: 'haiku.html', type: 'file', size: 'live',
-                projectMeta: { title: 'Haiku', sub: 'prototype · live', location: '📍 zack.cx/haiku',
-                  desc: 'Live prototype, embedded inline.', factoids: ['live', 'prototype'], tags: ['prototyping'],
-                  size: 'live', iframeUrl: 'https://zack.cx/haiku' } }
-            ]
-          },
-          { id: 'robots', name: 'robots.txt', type: 'file', size: '0.1 KB',
-            projectMeta: { title: 'robots.txt', sub: 'SEO · 2024', location: '📍 NYC',
-              desc: 'Allows crawling for staging and production.', factoids: ['0.1 KB', 'SEO'], tags: ['SEO', 'devops'],
-              size: '0.1 KB' } }
-        ]
-      },
-      {
-        id: 'private', name: 'private', type: 'folder',
-        children: [
-          {
-            id: 'life-ventilation', name: 'Ventilation', type: 'folder',
-            children: [
-              { id: 'life-cards', name: 'Cards Against Bad UX', type: 'file', size: '1.6 KB',
-                projectMeta: {
-                  title: 'Cards Against Bad UX',
-                  sub: 'PFSweb, LiveArea · 2020–21',
-                  location: '📍 Philadelphia, PA',
-                  desc: 'Gamified client workshopping to humanize requirements gathering.',
-                  factoids: ['gamification', 'workshop'],
-                  tags: ['Innovation', 'Workshop', 'Gamification'],
-                  size: '1.6 KB',
-                  thumb: 'https://miro.medium.com/v2/resize:fit:4466/format:webp/1*mZdgz7yElh7nWKuuS8XZ2g.png'
-                }
-              },
-              { id: 'life-twist', name: 'Do the Twist!', type: 'file', size: '1.3 KB',
-                projectMeta: {
-                  title: 'Do the Twist!',
-                  sub: '"Independent Contractor" · 2023–Present',
-                  location: '📍 NYC / PHI',
-                  desc: 'Low-voltage data installation and networking.',
-                  factoids: ['networking', 'cabling', 'hands-on'],
-                  tags: ['Networking', 'Cabling', 'Hands-on'],
-                  size: '1.3 KB',
-                  thumb: 'https://miro.medium.com/v2/resize:fit:720/format:webp/1*KF8S3mjG-LyygktGkM10Kg.jpeg'
-                }
-              }
-            ]
-          },
-          {
-            id: 'risk', name: 'risk profile', type: 'folder',
-            children: [
-              { id: 'format', name: 'format.ts', type: 'file', size: '1.4 KB',
-                projectMeta: { title: 'Risk Profile · formatter', sub: 'compliance', location: '📍 NYC',
-                  desc: 'Formats risk assessment data for regulatory reporting.', factoids: ['compliance', 'reporting'],
-                  tags: ['compliance', 'risk'], size: '1.4 KB' } },
-              { id: 'fetcher', name: 'fetcher.ts', type: 'file', size: '2.0 KB',
-                projectMeta: { title: 'Risk Profile · fetcher', sub: 'data pipeline', location: '📍 NYC',
-                  desc: 'Retrieves risk scores from internal systems.', factoids: ['pipeline', 'risk'],
-                  tags: ['data', 'risk'], size: '2.0 KB' } }
-            ]
-          },
-          { id: 'robots', name: 'robots.txt', type: 'file', size: '0.1 KB',
-            projectMeta: { title: 'private robots', sub: 'internal', location: '📍 NYC',
-              desc: 'Disallows all crawlers for private environment.', factoids: ['0.1 KB', 'private'],
-              tags: ['devops', 'private'], size: '0.1 KB' } }
-        ]
-      },
-      { id: 'readme', name: 'README.md', type: 'file', size: '6.2 KB',
-        projectMeta: {
-          title: 'README · craft.experience',
-          sub: 'documentation',
-          location: '📍 NYC',
-          desc: 'Overview of the craft.experience design system.',
-          factoids: ['6.2 KB', 'contribution guide'],
-          tags: ['documentation', 'design system'],
-          size: '6.2 KB'
-        }
-      }
-    ];
-
-    // ─── STATE ───
-    const nodeIndex = {};
-    const parentIndex = {};
-    (function indexAll(nodes, parentId) {
-      nodes.forEach(n => {
-        nodeIndex[n.id] = n;
-        parentIndex[n.id] = parentId;
-        if (n.type === 'folder' && n.children) indexAll(n.children, n.id);
-      });
-    })(TREE, null);
-
-    const expanded = new Set(['root', 'work', 'bny', 'life', 'public', 'private', 'balance']);
-    let focusedId = 'root';
-    let selectedId = null;
-    const treeEl = document.getElementById('tree');
-
-    // folder colors & export selection
-    const folderColors = new Map();
-    const selectedForExport = new Set();
-
-    // ─── RENDER ───
-    function visibleRows() {
-      const out = [];
-      (function walk(nodes, depth) {
-        nodes.forEach(n => {
-          out.push({ node: n, depth });
-          if (n.type === 'folder' && n.children && expanded.has(n.id)) {
-            walk(n.children, depth + 1);
-          }
-        });
-      })(TREE, 0);
-      return out;
-    }
-
-    function render() {
-      const rows = visibleRows();
-      treeEl.innerHTML = '';
-      rows.forEach(({ node, depth }) => {
-        const folder = node.type === 'folder';
-        const open = folder && expanded.has(node.id);
-        const color = folderColors.get(node.id) || null;
-        const isSelected = selectedForExport.has(node.id);
-
-        const row = document.createElement('div');
-        row.className = 'row' + (selectedId === node.id ? ' selected' : '');
-        row.setAttribute('data-id', node.id);
-        row.setAttribute('data-type', node.type);
-        row.tabIndex = focusedId === node.id ? 0 : -1;
-
-        // guides
-        for (let i = 0; i < depth; i++) {
-          const guide = document.createElement('span');
-          guide.className = 'guide';
-          guide.style.left = (12 + i * 22 + 9) + 'px';
-          row.appendChild(guide);
-        }
-
-        const main = document.createElement('div');
-        main.className = 'row-main';
-        main.style.paddingLeft = (12 + depth * 22) + 'px';
-
-        // checkbox
-        const cb = document.createElement('input');
-        cb.type = 'checkbox';
-        cb.className = 'checkbox-select';
-        cb.checked = isSelected;
-        cb.addEventListener('change', (e) => {
-          e.stopPropagation();
-          if (cb.checked) selectedForExport.add(node.id);
-          else selectedForExport.delete(node.id);
-          updateExportBadge();
-        });
-        cb.addEventListener('click', (e) => e.stopPropagation());
-        main.appendChild(cb);
-
-        // chevron
-        const chevron = document.createElement('span');
-        chevron.className = 'chevron' + (open ? ' open' : '');
-        chevron.innerHTML = folder ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>` : '';
-        main.appendChild(chevron);
-
-        // icon
-        const icon = document.createElement('span');
-        icon.className = 'type-icon';
-        icon.innerHTML = folder
-          ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-9l-2-3H4Z"/></svg>`
-          : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg>`;
-        main.appendChild(icon);
-
-        const nameSpan = document.createElement('span');
-        nameSpan.className = 'name' + (folder ? ' folder' : '');
-        nameSpan.textContent = node.name;
-        main.appendChild(nameSpan);
-
-        if (folder && color) {
-          const dot = document.createElement('span');
-          dot.className = 'folder-color-dot';
-          dot.style.background = color;
-          main.appendChild(dot);
-        }
-
-        row.appendChild(main);
-
-        const meta = document.createElement('div');
-        meta.className = 'meta';
-        if (folder) {
-          const count = node.children ? node.children.length : 0;
-          meta.textContent = count + ' item' + (count === 1 ? '' : 's');
-        } else {
-          meta.textContent = node.size || '';
-        }
-        row.appendChild(meta);
-
-        // click
-        row.addEventListener('click', (e) => {
-          if (e.target.type === 'checkbox') return;
-          selectedId = node.id;
-          focusedId = node.id;
-          if (folder) {
-            if (expanded.has(node.id)) expanded.delete(node.id);
-            else expanded.add(node.id);
-            render();
-          } else {
-            render();
-          }
-          focusRow(node.id);
-        });
-
-        // right-click
-        row.addEventListener('contextmenu', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          selectedId = node.id;
-          focusedId = node.id;
-          render();
-          showContextMenu(e.clientX, e.clientY, node.id);
-        });
-
-        treeEl.appendChild(row);
-      });
-
-      requestAnimationFrame(() => {
-        const el = treeEl.querySelector('[data-id="' + CSS.escape(focusedId) + '"]');
-        if (el) el.focus();
-      });
-      updateExportBadge();
-    }
-
-    function focusRow(id) {
-      focusedId = id;
-      render();
-      requestAnimationFrame(() => {
-        const el = treeEl.querySelector('[data-id="' + CSS.escape(id) + '"]');
-        if (el) el.focus();
-      });
-    }
-
-    function updateExportBadge() {
-      const count = selectedForExport.size;
-      const btn = document.getElementById('exportPdfBtn');
-      if (count > 0) {
-        btn.innerHTML = `📄 Export selected as PDF <span class="pdf-badge">${count}</span>`;
-      } else {
-        btn.innerHTML = `📄 Export selected as PDF`;
-      }
-    }
-
-    // ─── CONTEXT MENU ───
-    const contextMenu = document.getElementById('contextMenu');
-    let contextNodeId = null;
-
-    function showContextMenu(x, y, nodeId) {
-      contextNodeId = nodeId;
-      const w = 200, h = 340;
-      if (x + w > window.innerWidth) x = window.innerWidth - w - 8;
-      if (y + h > window.innerHeight) y = window.innerHeight - h - 8;
-      if (x < 8) x = 8;
-      if (y < 8) y = 8;
-      contextMenu.style.left = x + 'px';
-      contextMenu.style.top = y + 'px';
-      contextMenu.style.display = 'block';
-    }
-
-    function hideContextMenu() {
-      contextMenu.style.display = 'none';
-      contextNodeId = null;
-    }
-
-    document.addEventListener('click', (e) => {
-      if (!contextMenu.contains(e.target)) hideContextMenu();
-    });
-
-    contextMenu.addEventListener('click', (e) => {
-      const item = e.target.closest('.cm-item');
-      if (!item) return;
-      const action = item.dataset.action;
-      const nodeId = contextNodeId;
-      if (!nodeId) return;
-      const node = nodeIndex[nodeId];
-      if (!node) return;
-
-      if (action === 'select') {
-        selectedForExport.add(nodeId);
-        render();
-        hideContextMenu();
-      } else if (action === 'deselect') {
-        selectedForExport.delete(nodeId);
-        render();
-        hideContextMenu();
-      } else if (action === 'color') {
-        const color = item.dataset.color;
-        if (node.type === 'folder') {
-          folderColors.set(nodeId, color);
-          render();
-        }
-        hideContextMenu();
-      } else if (action === 'reset-color') {
-        if (node.type === 'folder') {
-          folderColors.delete(nodeId);
-          render();
-        }
-        hideContextMenu();
-      }
-    });
-
-    // ─── EXPORT PDF ───
-    document.getElementById('exportPdfBtn').addEventListener('click', () => {
-      const count = selectedForExport.size;
-      if (count === 0) {
-        alert('No items selected. Use checkboxes or right-click → Select.');
-        return;
-      }
-      const names = [];
-      selectedForExport.forEach(id => {
-        const n = nodeIndex[id];
-        if (n) names.push(n.name);
-      });
-      alert(`📦 Exporting ${count} item(s) as PDF (simulated):\n\n${names.join('\n')}\n\n(Actual PDF generation would happen here.)`);
-    });
-
-    // ─── EXPAND / COLLAPSE ───
-    document.getElementById('expandAllBtn').addEventListener('click', () => {
-      Object.keys(nodeIndex).forEach(id => {
-        if (nodeIndex[id].type === 'folder') expanded.add(id);
-      });
-      render();
-    });
-    document.getElementById('collapseAllBtn').addEventListener('click', () => {
-      expanded.clear();
-      render();
-    });
-
-    // ─── KEYBOARD ───
-    treeEl.addEventListener('keydown', (e) => {
-      const rows = visibleRows();
-      const idx = rows.findIndex(r => r.node.id === focusedId);
-      if (idx === -1) return;
-      const { node } = rows[idx];
-      const folder = node.type === 'folder';
-      const isOpen = folder && expanded.has(node.id);
-
-      switch (e.key) {
-        case 'ArrowDown': e.preventDefault(); if (rows[idx+1]) focusRow(rows[idx+1].node.id); break;
-        case 'ArrowUp': e.preventDefault(); if (rows[idx-1]) focusRow(rows[idx-1].node.id); break;
-        case 'ArrowRight': {
-          e.preventDefault();
-          if (folder) {
-            if (!isOpen) { expanded.add(node.id); render(); }
-            else if (rows[idx+1] && parentIndex[rows[idx+1].node.id] === node.id) focusRow(rows[idx+1].node.id);
-          }
-          break;
-        }
-        case 'ArrowLeft': {
-          e.preventDefault();
-          if (folder && isOpen) { expanded.delete(node.id); render(); }
-          else { const pid = parentIndex[node.id]; if (pid) focusRow(pid); }
-          break;
-        }
-        case 'Home': e.preventDefault(); if (rows[0]) focusRow(rows[0].node.id); break;
-        case 'End': e.preventDefault(); if (rows[rows.length-1]) focusRow(rows[rows.length-1].node.id); break;
-        case 'Enter':
-        case ' ':
-          e.preventDefault();
-          if (folder) {
-            if (expanded.has(node.id)) expanded.delete(node.id);
-            else expanded.add(node.id);
-            render();
-          }
-          break;
-        default: break;
-      }
-    });
-
-    // ─── INIT ───
-    render();
-    updateExportBadge();
-  })();
-</script>
-</body>
-</html>
+const $=i=>document.getElementById(i),P=$('page'),say=m=>$('status').textContent=m;
+const cmd=(c,v)=>{P.focus();restore();document.execCommand(c,false,v);keep();changed()};
+let range,docs=[],cur,timer,downloads=null,armed;
+document.execCommand('defaultParagraphSeparator',false,'p');
+function keep(){const s=getSelection();if(s.rangeCount&&P.contains(s.anchorNode))range=s.getRangeAt(0).cloneRange()}
+function restore(){if(range){const s=getSelection();s.removeAllRanges();s.addRange(range)}}
+/* keep only safe markup; foreign colors are dropped so nothing turns black on black */
+function clean(html,colors){const d=new DOMParser().parseFromString(html,'text/html');
+d.querySelectorAll('script,style,iframe,object,meta,link,title,svg,form').forEach(e=>e.remove());
+const ok=/^(P|DIV|BR|H[1-3]|B|STRONG|I|EM|U|S|STRIKE|SUB|SUP|SPAN|FONT|UL|OL|LI|BLOCKQUOTE|A|IMG|TABLE|TBODY|THEAD|TR|TD|TH|HR)$/;
+[...d.body.querySelectorAll('*')].forEach(e=>{if(!ok.test(e.tagName)){e.replaceWith(...e.childNodes);return}
+const st=e.style,keepS=['text-align','font-weight','font-style','text-decoration','font-size','font-family','margin-left','line-height','margin-top','margin-bottom'].concat(colors?['color','background-color']:[]).map(k=>[k,st.getPropertyValue(k)]).filter(x=>x[1]);
+[...e.attributes].forEach(a=>{const n=a.name,v=a.value;if(!((n=='href'&&/^(https?:|mailto:)/i.test(v))||(n=='src'&&/^data:image\//.test(v))||(n=='class'&&v=='t')||['colspan','face','size'].includes(n)||(colors&&n=='color')))e.removeAttribute(n)});
+keepS.forEach(([k,v])=>e.style.setProperty(k,v))});return d.body.innerHTML}
+function notes(){$('notes').replaceChildren(...(cur.notes||[]).map((n,i)=>{const d=document.createElement('div'),s=document.createElement('span'),g=document.createElement('button'),r=document.createElement('button');s.textContent=(n.q?'“'+n.q.slice(0,60)+'”: ':'')+n.text;g.textContent='Show';g.disabled=!n.q;g.onclick=()=>{getSelection().removeAllRanges();const x=document.createRange();x.setStart(P,0);x.collapse(true);getSelection().addRange(x);if(!(window.find&&window.find(n.q,true,false,true)))say('That text has changed')};r.textContent='Resolve';r.onclick=()=>{cur.notes.splice(i,1);notes();changed()};d.append(s,g,r);return d}))}
+function store(){cur.title=$('title').value;cur.html=P.innerHTML;cur.hd=$('hd').innerText.trim();cur.ft=$('ft').innerText.trim();try{localStorage.setItem('blackpage',JSON.stringify({docs,cur:cur.id}));say('Saved in this browser')}catch(e){say('Not saved: browser storage is full or off. Download a copy.')}}
+function changed(){count();say('Saving…');clearTimeout(timer);timer=setTimeout(store,400)}
+function count(){const t=P.innerText.trim();$('count').textContent=(t?t.split(/\s+/).length:0)+' words, '+t.length+' characters'}
+function list(){$('docs').replaceChildren(...docs.map(d=>new Option(d.title||'Untitled',d.id,false,d==cur)))}
+function show(d){cur=d;range=null;$('title').value=d.title;P.innerHTML=clean(d.html,true)||'<p><br></p>';$('hd').textContent=d.hd||'';$('ft').textContent=d.ft||'';$('margin').value=d.m||'1in';$('sheet').style.setProperty('--m',$('margin').value);list();count();notes()}
+function add(title,html){clearTimeout(timer);if(cur)store();const d={id:'d'+Date.now(),title,html};docs.push(d);show(d);store()}
+try{const s=JSON.parse(localStorage.getItem('blackpage'));docs=s.docs;show(docs.find(d=>d.id==s.cur)||docs[0])}catch(e){docs=[];add('Untitled document','')}
+P.oninput=()=>{keep();changed()};$('hd').oninput=$('ft').oninput=changed;$('title').oninput=()=>{changed();cur.title=$('title').value;list()};
+document.addEventListener('selectionchange',()=>{keep();document.querySelectorAll('[data-c]').forEach(b=>{let on=false;try{on=document.queryCommandState(b.dataset.c)}catch(e){}b.classList.toggle('on',on&&!/undo|redo/.test(b.dataset.c))})});
+document.querySelectorAll('header button').forEach(b=>b.onmousedown=e=>e.preventDefault());
+document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>cmd(b.dataset.c));
+['#ffffff','#a0a0a8','#ff6b6b','#ffd166','#6ee7a0','#8ab4ff','#d7a6ff'].forEach(c=>{const b=document.createElement('button');b.className='sw';b.style.background=c;b.title='Text color '+c;b.onmousedown=e=>e.preventDefault();b.onclick=()=>cmd('foreColor',c);$('colors').append(b)});
+[['Highlight','#5c4a00'],['No highlight','transparent']].forEach(([n,c])=>{const b=document.createElement('button');b.textContent=n;b.onmousedown=e=>e.preventDefault();b.onclick=()=>cmd('hiliteColor',c);$('colors').append(b)});
+[8,9,10,11,12,14,18,24,30,36,48,72].forEach(n=>$('size').add(new Option(n,n,n==11,n==11)));
+$('size').onchange=e=>{cmd('fontSize',7);P.querySelectorAll('font[size="7"]').forEach(f=>{f.removeAttribute('size');f.style.fontSize=e.target.value+'pt'});changed()};
+$('font').onchange=e=>cmd('fontName',e.target.value);
+$('block').onchange=e=>{const v=e.target.value;cmd('formatBlock',v=='t'?'h1':v);let n=getSelection().anchorNode;while(n&&n!=P&&!/^H1$/.test(n.nodeName))n=n.parentNode;if(n&&n!=P)n.className=v=='t'?'t':'';changed()};
+/* paragraph spacing applies to every paragraph the selection touches */
+function blocksInSelection(){restore();const r=range;return r?[...P.querySelectorAll('p,div,h1,h2,h3,li,blockquote')].filter(e=>r.intersectsNode(e)&&!e.querySelector('p,div,h1,h2,h3,li,blockquote')):[]}
+[['lh','lineHeight',''],['mt','marginTop','pt'],['mb','marginBottom','pt']].forEach(([id,prop,unit])=>$(id).onchange=e=>{const v=e.target.value;e.target.value='';if(!v)return;P.focus();let list=blocksInSelection();if(!list.length){document.execCommand('formatBlock',false,'p');keep();list=blocksInSelection()}if(!list.length){say('Click inside a paragraph first');return}list.forEach(el=>el.style[prop]=v+unit);changed()});
+$('margin').onchange=e=>{cur.m=e.target.value;$('sheet').style.setProperty('--m',cur.m);changed()};
+$('zoom').onchange=e=>$('sheet').style.zoom=e.target.value;
+$('new').onclick=()=>add('Untitled document','');
+$('docs').onchange=e=>{clearTimeout(timer);store();show(docs.find(d=>d.id==e.target.value));store()};
+$('del').onclick=e=>{const b=e.target;if(!armed){b.textContent='Confirm delete';armed=setTimeout(()=>{armed=0;b.textContent='Delete'},3000);return}
+clearTimeout(armed);armed=0;b.textContent='Delete';clearTimeout(timer);docs=docs.filter(d=>d!=cur);cur=null;if(docs.length){show(docs[0]);store()}else add('Untitled document','')};
+function pick(accept,fn){const f=$('file');f.accept=accept;f.value='';f.onchange=()=>f.files[0]&&fn(f.files[0]);f.click()}
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const textHtml=t=>t.split(/\r?\n/).map(l=>'<p>'+(esc(l)||'<br>')+'</p>').join('');
+$('open').onclick=()=>pick('.docx,.html,.htm,.txt,.md',async f=>{try{let h;
+if(/\.docx$/i.test(f.name))h=(await mammoth.convertToHtml({arrayBuffer:await f.arrayBuffer()})).value;else{h=await f.text();if(!/\.html?$/i.test(f.name))h=textHtml(h)}
+add(f.name.replace(/\.\w+$/,''),clean(h))}catch(e){say('That file could not be opened. Try .docx, .html or .txt.')}});
+$('image').onclick=()=>pick('image/*',f=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{const k=Math.min(1,1200/i.width),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);cmd('insertHTML','<img alt="" src="'+c.toDataURL(f.type=='image/jpeg'?'image/jpeg':'image/png')+'">')};i.onerror=()=>say('That image could not be read.');i.src=u});
+$('table').onclick=()=>cmd('insertHTML','<table><tbody>'+('<tr>'+'<td><br></td>'.repeat(3)+'</tr>').repeat(3)+'</tbody></table><p><br></p>');
+$('break').onclick=()=>cmd('insertHTML','<hr><p><br></p>');
+function bar(mode){$('bar').className='row open';$('bar').dataset.m=mode;const l=mode=='link';const m=mode=='note';$('a').placeholder=l?'https://…':m?'Your comment':'Find';$('a').value='';$('b').hidden=$('all').hidden=l||m;$('b').placeholder='Replace with';$('go').textContent=l?'Add link':m?'Add comment':'Find next';$('a').focus()}
+let quote='';$('note').onclick=()=>{quote=range?range.toString().trim():'';bar('note')};$('link').onclick=()=>bar('link');$('find').onclick=()=>bar('find');$('x').onclick=()=>{$('bar').className='row';P.focus();restore()};
+$('go').onclick=()=>{const v=$('a').value.trim();if(!v)return;
+if($('bar').dataset.m=='note'){(cur.notes=cur.notes||[]).push({q:quote.split('\n')[0],text:v});$('bar').className='row';notes();changed();return}
+if($('bar').dataset.m=='link'){const u=/^(https?:|mailto:)/i.test(v)?v:'https://'+v;$('bar').className='row';P.focus();restore();if(getSelection().isCollapsed)cmd('insertHTML','<a href="'+esc(u)+'">'+esc(u)+'</a>');else cmd('createLink',u);return}
+P.focus();restore();if(window.find&&window.find(v,false,false,true)&&P.contains(getSelection().anchorNode)){keep();say('Found')}else say('No match')};
+$('all').onclick=()=>{const v=$('a').value;if(!v)return;let n=0,w=document.createTreeWalker(P,4),t;while(t=w.nextNode()){const p=t.data.split(v);if(p.length>1){n+=p.length-1;t.data=p.join($('b').value)}}changed();say(n+' replaced')};
+$('a').onkeydown=e=>{if(e.key=='Enter')$('go').click()};
+P.onpaste=e=>{e.preventDefault();const h=e.clipboardData.getData('text/html');document.execCommand('insertHTML',false,h?clean(h):textHtml(e.clipboardData.getData('text/plain')))};
+P.ondrop=e=>e.preventDefault();
+document.onkeydown=e=>{if(!(e.ctrlKey||e.metaKey))return;const k=e.key.toLowerCase();if(k=='f'){e.preventDefault();bar('find')}if(k=='k'){e.preventDefault();bar('link')}if(k=='s'){e.preventDefault();store()}};
+/* Word export: black page background, explicit white text */
+const hex=c=>{const m=c&&c.match(/\d+(\.\d+)?/g);if(c&&c[0]=='#')return c.slice(1);return m&&m[3]!=='0'?m.slice(0,3).map(x=>(+x).toString(16).padStart(2,'0')).join(''):null};
+function docx(){const rels=[],media=[];
+const rel=(type,target,ext)=>{rels.push(`<Relationship Id="r${rels.length+10}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${esc(target)}"${ext?' TargetMode="External"':''}/>`);return'r'+(rels.length+9)};
+function run(n,s){if(n.nodeType==3){const c=n.data.replace(/\n/g,' ');if(!c)return'';return`<w:r><w:rPr><w:rFonts w:ascii="${esc(s.f)}" w:hAnsi="${esc(s.f)}"/>${s.b?'<w:b/>':''}${s.i?'<w:i/>':''}${s.s?'<w:strike/>':''}<w:color w:val="${s.c}"/><w:sz w:val="${s.z}"/>${s.u?'<w:u w:val="single"/>':''}${s.h?`<w:shd w:val="clear" w:fill="${s.h}"/>`:''}${s.v?`<w:vertAlign w:val="${s.v}"/>`:''}</w:rPr><w:t xml:space="preserve">${esc(c)}</w:t></w:r>`}
+if(n.nodeName=='BR')return n.nextSibling?'<w:r><w:br/></w:r>':'';
+if(n.nodeName=='IMG'){const m=n.src.match(/^data:image\/(\w+);base64,(.*)/);if(!m)return'';const k=media.length+1,name=`media/i${k}.${m[1]}`;media.push(['word/'+name,Uint8Array.from(atob(m[2]),c=>c.charCodeAt(0))]);const id=rel('image',name),w=Math.min(n.naturalWidth||400,620),h=Math.round(w*(n.naturalHeight/n.naturalWidth||.75)),ext=`cx="${w*9525}" cy="${h*9525}"`;
+return`<w:r><w:drawing><wp:inline><wp:extent ${ext}/><wp:docPr id="${k}" name="i${k}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${k}" name="i${k}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${ext}/></a:xfrm><a:prstGeom prst="rect"/></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`}
+const c=getComputedStyle(n),t=n.nodeName,x={...s,f:c.fontFamily.split(',')[0].replace(/"/g,''),z:Math.round(parseFloat(c.fontSize)*1.5),c:hex(c.color)||'FFFFFF',b:+c.fontWeight>500,i:c.fontStyle=='italic',u:s.u||c.textDecorationLine.includes('underline'),s:s.s||c.textDecorationLine.includes('line-through'),h:hex(c.backgroundColor)||s.h,v:t=='SUP'?'superscript':t=='SUB'?'subscript':s.v};
+const inner=[...n.childNodes].map(k=>run(k,x)).join('');
+return t=='A'&&n.href?`<w:hyperlink r:id="${rel('hyperlink',n.href,1)}">${inner}</w:hyperlink>`:inner}
+const base={f:'Arial',z:22,c:'FFFFFF'};
+function para(nodes,el,list,depth){const c=getComputedStyle(el),a={center:'center',right:'right',end:'right',justify:'both'}[c.textAlign],h=el.className=='t'?'Title':/^H[1-3]$/.test(el.nodeName)?'Heading'+el.nodeName[1]:'',ind=el==P?0:parseFloat(c.marginLeft)||0;
+const style=el==P?base:{...base,f:c.fontFamily.split(',')[0].replace(/"/g,''),z:Math.round(parseFloat(c.fontSize)*1.5),c:hex(c.color)||'FFFFFF',b:+c.fontWeight>500,i:c.fontStyle=='italic'};
+return`<w:p><w:pPr>${h?`<w:pStyle w:val="${h}"/>`:''}${list?`<w:numPr><w:ilvl w:val="${depth}"/><w:numId w:val="${list}"/></w:numPr>`:''}${el==P?'':`<w:spacing w:before="${Math.round((parseFloat(c.marginTop)||0)*15)}" w:after="${Math.round((parseFloat(c.marginBottom)||0)*15)}" w:line="${Math.round((parseFloat(el.style.lineHeight)||1.15)*240/1.15)}" w:lineRule="auto"/>`}${!list&&(ind||el.nodeName=='BLOCKQUOTE')?`<w:ind w:left="${Math.round(ind*15)+(el.nodeName=='BLOCKQUOTE'?360:0)}"/>`:''}${a?`<w:jc w:val="${a}"/>`:''}</w:pPr>${nodes.map(n=>run(n,style)).join('')}</w:p>`}
+const blocky=n=>/^(P|DIV|H[1-3]|UL|OL|LI|BLOCKQUOTE|TABLE|HR)$/.test(n.nodeName);
+function blocks(el,list=0,depth=-1){let out='',inl=[];const flush=()=>{if(inl.some(n=>n.nodeName!='#text'||n.data.trim()))out+=para(inl,el,el.nodeName=='LI'?list:0,Math.max(depth,0));inl=[]};
+for(const n of el.childNodes){if(!blocky(n)){inl.push(n);continue}flush();const t=n.nodeName;
+if(t=='HR')out+='<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+else if(t=='UL'||t=='OL')out+=blocks(n,t=='UL'?1:2,depth+1);
+else if(t=='TABLE'){const bd=['top','left','bottom','right','insideH','insideV'].map(k=>`<w:${k} w:val="single" w:sz="4" w:color="888888"/>`).join('');out+=`<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${bd}</w:tblBorders></w:tblPr>${[...n.rows].map(r=>'<w:tr>'+[...r.cells].map(d=>`<w:tc><w:tcPr>${d.colSpan>1?`<w:gridSpan w:val="${d.colSpan}"/>`:''}</w:tcPr>${blocks(d)||'<w:p/>'}</w:tc>`).join('')+'</w:tr>').join('')}</w:tbl><w:p/>`}
+else if(![...n.childNodes].some(blocky))out+=para([...n.childNodes],n,t=='LI'?list:0,Math.max(depth,0));
+else out+=blocks(n,list,depth)}
+flush();return out}
+const W='xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"',R='http://schemas.openxmlformats.org/officeDocument/2006/relationships',body=blocks(P);
+const lvl=o=>[0,1,2,3,4,5].map(i=>`<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${o?'decimal':'bullet'}"/><w:lvlText w:val="${o?'%'+(i+1)+'.':'•'}"/><w:pPr><w:ind w:left="${720*(i+1)}" w:hanging="360"/></w:pPr><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:lvl>`).join('');
+const styles=['Title','Heading1','Heading2','Heading3'].map((s,i)=>`<w:style w:type="paragraph" w:styleId="${s}"><w:name w:val="${s.replace('Heading','heading ')}"/>${i?`<w:pPr><w:outlineLvl w:val="${i-1}"/></w:pPr>`:''}</w:style>`).join('');
+const part=(tag,text)=>`<w:${tag} ${W}>${(text||'').split('\n').map(l=>`<w:p><w:r><w:rPr><w:color w:val="AAAAAA"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(l)}</w:t></w:r></w:p>`).join('')}</w:${tag}>`;
+const hid=rel('header','header1.xml'),fid=rel('footer','footer1.xml');
+rel('styles','styles.xml');rel('numbering','numbering.xml');rel('settings','settings.xml');
+const ct=(p,t)=>`<Override PartName="/word/${p}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${t}+xml"/>`;
+return zip([['[Content_Types].xml',`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="webp" ContentType="image/webp"/>${ct('document','document.main')}${ct('styles','styles')}${ct('numbering','numbering')}${ct('settings','settings')}${ct('header1','header')}${ct('footer1','footer')}</Types>`],
+['_rels/.rels',`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`],
+['word/document.xml',`<w:document ${W} xmlns:r="${R}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:background w:color="000000"/><w:body>${body}<w:sectPr><w:headerReference w:type="default" r:id="${hid}"/><w:footerReference w:type="default" r:id="${fid}"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="${parseFloat($('margin').value)*1440}" w:bottom="1440" w:left="${parseFloat($('margin').value)*1440}"/></w:sectPr></w:body></w:document>`],
+['word/styles.xml',`<w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:color w:val="FFFFFF"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>${styles}</w:styles>`],
+['word/numbering.xml',`<w:numbering ${W}><w:abstractNum w:abstractNumId="0">${lvl(0)}</w:abstractNum><w:abstractNum w:abstractNumId="1">${lvl(1)}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>`],
+['word/header1.xml',part('hdr',$('hd').innerText.trim())],['word/footer1.xml',part('ftr',$('ft').innerText.trim())],
+['word/settings.xml',`<w:settings ${W}><w:displayBackgroundShape/></w:settings>`],
+['word/_rels/document.xml.rels',`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join('')}</Relationships>`],...media])}
+function zip(files){const out=[],dir=[];let off=0;const le=(...a)=>new Uint8Array(a.flatMap(([v,n])=>Array.from({length:n},(_,i)=>v>>>8*i&255)));
+for(const[name,data]of files){const d=typeof data=='string'?new TextEncoder().encode(data):data,n=new TextEncoder().encode(name);let c=-1;for(const b of d){c^=b;for(let k=0;k<8;k++)c=c>>>1^(c&1?0xedb88320:0)}c=~c>>>0;
+const m=[[20,2],[0,2],[0,2],[0,2],[33,2],[c,4],[d.length,4],[d.length,4],[n.length,2],[0,2]];
+out.push(le([0x04034b50,4],...m),n,d);dir.push(le([0x02014b50,4],[20,2],...m,[0,2],[0,2],[0,2],[0,4],[off,4]),n);off+=30+n.length+d.length}
+const size=dir.reduce((s,a)=>s+a.length,0);return new Blob([...out,...dir,le([0x06054b50,4],[0,4],[files.length,2],[files.length,2],[size,4],[off,4],[0,2])])}
+/* one tall page sized to the whole document */
+async function pdf(){const s=$('sheet'),z=s.style.zoom;s.style.zoom=1;s.classList.add('exp');
+try{const w=s.offsetWidth,h=s.offsetHeight,c=await html2canvas(s,{backgroundColor:'#000',scale:Math.min(2,16000/h)}),k=Math.min(.75,14400/h),W=w*k,H=h*k,doc=new jspdf.jsPDF({unit:'pt',format:[W,H],orientation:W>H?'l':'p'});
+doc.addImage(c.toDataURL('image/jpeg',.94),'JPEG',0,0,W,H);return doc.output('blob')}finally{s.classList.remove('exp');s.style.zoom=z}}
+$('save').onchange=async e=>{const k=e.target.value;e.target.value='';if(!k)return;
+const saver=downloads||{save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(data instanceof Blob?data:new Blob([data]));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}};
+try{store();say('Preparing…');const data=k=='pdf'?await pdf():k=='docx'?docx():k=='txt'?[cur.hd,P.innerText,cur.ft].filter(Boolean).join('\n\n'):`<!doctype html><meta charset="utf-8"><title>${esc(cur.title)}</title><style>html{background:#000;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{max-width:6.5in;margin:1in auto;font:11pt/1.5 Arial}a{color:#8ab4ff}img{max-width:100%}td{border:1px solid #888;padding:4pt}table{border-collapse:collapse;width:100%}.t{font-size:28pt}</style><body><header>${esc(cur.hd||'')}</header>${P.innerHTML}<footer>${esc(cur.ft||'')}</footer>`;
+await saver.save({filename:($('title').value.replace(/[\\/:*?"<>|]/g,'').trim()||'Untitled')+'.'+k,data});say('Downloaded')}catch(err){say('Download did not finish: '+(err.message||err.code))}};
+if(typeof window.claude?.use=='function')window.claude.use('downloads').then(d=>downloads=d);
+addEventListener('pagehide',store);
+</script></body></html>
