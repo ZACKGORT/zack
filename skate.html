@@ -6672,10 +6672,10 @@ function mix(a, b, w) {
       var low = fr(VCRUISE.slow, phase * VCRUISE.slow.dur, true);
       var mid = fr(VCRUISE.moderate, phase * VCRUISE.moderate.dur, true);
       blend = mix(low, mid, sm(cl((speed - 5.0) / 5.0, 0, 1)));
-    } else if (speed < CRUISE_TOP_SPEED) {
+    } else if (speed < PUSH_V + 1) {
       var moderate = fr(VCRUISE.moderate, phase * VCRUISE.moderate.dur, true);
       var fast = fr(VCRUISE.fast, phase * VCRUISE.fast.dur, true);
-      blend = mix(moderate, fast, sm(cl((speed - 10.0) / (CRUISE_TOP_SPEED - 10.0), 0, 1)));
+      blend = mix(moderate, fast, sm(cl((speed - 10.0) / (PUSH_V + 1 - 10.0), 0, 1)));
     } else {
       blend = fr(VCRUISE.fast, phase * VCRUISE.fast.dur, true);
     }
@@ -6901,7 +6901,12 @@ function myHead() {
     }
     var tk = S.mode === "ride" && !ol && !S.fly && grounded && S.switchT < 0 ? Math.max(sm(cl(S.cruiseTuck || 0, 0, 1)), sm(cl(S.aero, 0, 1))) * (1 - sm(cl(S.handBrace || 0, 0, 1))) : 0;
     S.tuckW = tk;
-    pelvis.position.set((ol ? ol.pdx : 0) - (S.mode === "ride" ? S.cb * 0.11 : 0), o[0] - tuck * 0.17 - dip - cdip - slamDip - sm(S.grabAmt) * .17 - sm(S.slide) * .12 - Math.sin(PI * S.revU) * .05, 0);
+    // Mid stance: the default cruise, between standing tall and the low tuck
+    var midT = S.mode === "ride" && !ol && !S.fly && grounded && S.switchT < 0
+      ? sm(cl((vel.length() - MID_IN) / (MID_FULL - MID_IN), 0, 1)) * (1 - sm(cl(S.wRide || 0, 0, 1))) : 0;
+    S.midW = lerp(S.midW || 0, midT, 0.08);
+    var mid = S.midW * (1 - Math.max(cl(S.cruiseTuck || 0, 0, 1), cl(S.aero, 0, 1), sm(S.cb)));
+    pelvis.position.set((ol ? ol.pdx : 0) - (S.mode === "ride" ? S.cb * 0.11 : 0), o[0] - tuck * 0.17 - mid * MID_DROP - dip - cdip - slamDip - sm(S.grabAmt) * .17 - sm(S.slide) * .12 - Math.sin(PI * S.revU) * .05, 0);
     pelvis.quaternion.set(o[2], o[3], o[4], o[5]);
     // Tuck: hips open toward travel so the rear knee can come in behind the front one
     if (tk > 0.001) pelvis.quaternion.premultiply(Q.setFromAxisAngle(new V(0, 1, 0), (S.tuckFace || 1) * 0.35 * tk));
@@ -6955,7 +6960,7 @@ function myHead() {
     if (S.mode === "ride") {
       // Forward fold shared by crouch + tuck (X-pitch). Crouch uses the same template as aero
       // so the body is already loaded for the ollie release instead of the old Z-lean.
-      var fold = S.cb * (0.55 + 0.35 * S.chargeV) + S.aero * 0.9 + S.strain * (1 - tw) * 0.22 + S.bdip * 0.16 + S.bfl * 0.12;
+      var fold = S.cb * (0.55 + 0.35 * S.chargeV) + S.aero * 0.9 + S.strain * (1 - tw) * 0.22 + S.bdip * 0.16 + S.bfl * 0.12 + mid * MID_FOLD;
       if (fold > 0.01) {
         Q.setFromAxisAngle(new V(1, 0, 0), fold * 0.5);
         spine.quaternion.premultiply(Q);
@@ -7047,7 +7052,7 @@ function myHead() {
     myHead();
     if (S.mode === "ride") {
       // Counter the forward fold on neck/head so the rider still looks down the line
-      var hl = S.cb * (0.55 + 0.35 * S.chargeV) + S.aero * 0.9 + S.strain * (1 - tw) * 0.22 + S.bdip * 0.16 + S.bfl * 0.12;
+      var hl = S.cb * (0.55 + 0.35 * S.chargeV) + S.aero * 0.9 + S.strain * (1 - tw) * 0.22 + S.bdip * 0.16 + S.bfl * 0.12 + mid * MID_FOLD;
       if (hl > 0.01) {
         neck.quaternion.multiply(Q.setFromAxisAngle(new V(1, 0, 0), -hl * 0.55));
         head.quaternion.multiply(Q.setFromAxisAngle(new V(1, 0, 0), -hl * 0.4));
@@ -8533,7 +8538,9 @@ function respawn() { RD = null; if (typeof CLK !== "undefined" && CLK) CLK.reset
   S.pushing = false; S.wRide = 0; S.cruiseTuck = 0; S.animSpeed = S.v || 0; S.slam = S.slamWas = S.slamArmed = false; S.slamAmt = S.slamPow = 0;
   S.switchT = -1; S.switchFlipped = false; S.requestedSwitchDir = 0; S.groundSwitchPending = false; S.groundSwitchAir = false; S.landT = 0; S.landBlend = 0; S.fly = false; S.airTime = 0; S.grabAmt = 0; S.grabLatch = false; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.slide = 0; S.slideCarve = 0; S.revU = 1; S.revOff = 0; S.revLead = 0; }
 var PUSH_V = 14;   // push strokes run below this speed; above it, holding push tucks (skate.html uses 9.4 / 8 on its slower track)
-var CRUISE_TOP_SPEED = PUSH_V + 1;   // top of the normal push band; forward-held tuck engages here
+var CRUISE_TOP_SPEED = 28;   // m/s (~63 mph): holding forward drops into the low tuck only from here
+var MID_IN = 6, MID_FULL = 13;   // m/s: stands tall below MID_IN, rides the mid stance from MID_FULL
+var MID_DROP = 0.13, MID_FOLD = 0.34;   // how low the hips sit and how far the trunk folds in the mid stance
 window.sxGoofy = function () { return !!S.goofy; };
 var TOP_ANIM_SPEED = PUSH_V + 1;   // speed at which the top-speed cruise clip takes over
 var MOON_GRAVITY = .85;      // moon-mode gravity as a fraction of normal
