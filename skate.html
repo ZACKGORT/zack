@@ -7308,6 +7308,20 @@ function myHead() {
       aL.z += 0.055 * flickSign * kfFlick;
       if (res && res[0]) res[0].pit = cl((res[0].pit || 0) + 0.20 * kfFlick, 0, 0.95);
     }
+    if (S.mode !== "bail") {
+      var HIP_MIN = 0.46;   // shortest hip-to-ankle distance (leg is 0.86 long)
+      for (var pass = 0; pass < 2; pass++) {
+        rig.updateMatrixWorld(true);
+        var lift = 0;
+        [aL, aR].forEach(function (foot, i) {
+          var d = rig.worldToLocal(legs[i].up.getWorldPosition(new V())).sub(foot);
+          var flat = d.x * d.x + d.z * d.z;
+          if (d.lengthSq() < HIP_MIN * HIP_MIN && flat < HIP_MIN * HIP_MIN) lift = Math.max(lift, Math.sqrt(HIP_MIN * HIP_MIN - flat) - d.y);
+        });
+        if (lift < 0.001) break;
+        pelvis.position.y += lift;
+      }
+    }
     [[0, aL, tL, kL], [1, aR, tR, kR]].forEach(function (e) {
       var Lg = legs[e[0]], a = e[1];
       var footPose = res || groundFeet;
@@ -7349,7 +7363,17 @@ function myHead() {
           lock.x -= 0.09; lock.y -= 0.05; lock.z -= face * 0.02;   // just behind and under the front knee
           kneePl = lock.sub(H.clone().add(a).multiplyScalar(0.5));
         }
-        pl.normalize().lerp(kneePl.normalize(), kw).normalize();
+        kneePl.normalize();
+        if (e[0] === 1) {
+          kneePl.x = Math.max(kneePl.x, 0.55);                 // always bends toward the nose
+          kneePl.y = Math.max(kneePl.y, -0.25);                // never down through the deck
+          kneePl.z = cl(kneePl.z, -0.45, 0.45);                // no sideways kink
+          kneePl.normalize();
+          kw *= sm(cl((H.distanceTo(a) - 0.46) / 0.16, 0, 1));  // little room to fold: fall back to the natural bend
+          var prev = S.rearPole || (S.rearPole = kneePl.clone());
+          kneePl.copy(prev.lerp(kneePl, 0.2)).normalize();
+        }
+        pl.normalize().lerp(kneePl, kw).normalize();
       }
       ik(Lg.up, Lg.lo, 0.43, 0.43, a, pl);
       var X, Y;
