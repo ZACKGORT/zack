@@ -6825,6 +6825,8 @@ function ollieDur() { return S.preT + S.airT + (OL.end - OL.land); }
 /* --- extra 4-axis hooks injected into the original pose() --- */
 function myTorso() {
   var z = S.dlZ, X1 = new V(1,0,0), Y1 = new V(0,1,0), Z1 = new V(0,0,1), a;
+  var carveTw = -(S.goofy ? -1 : 1) * cl(S.roll, -0.48, 0.48) * (S.tuckW || 0);
+  spine.quaternion.multiply(Q.setFromAxisAngle(Y1, carveTw * 0.25)); chest.quaternion.multiply(Q.setFromAxisAngle(Y1, carveTw * 0.45));
   // Axis 3 · signed delta lean: breakdown pose (torso twists/rolls against the new direction, root stays)
   spine.quaternion.multiply(Q.setFromAxisAngle(Y1, z * 0.30)); chest.quaternion.multiply(Q.setFromAxisAngle(Y1, z * 0.50));
   spine.quaternion.multiply(Q.setFromAxisAngle(X1, -z * 0.10)); chest.quaternion.multiply(Q.setFromAxisAngle(X1, -z * 0.16));
@@ -6897,8 +6899,12 @@ function myHead() {
       slamDip = 0.12 * S.slamAmt * spPose;
       tuck = Math.max(tuck, 0.7 * S.slamAmt * spPose);
     }
-    pelvis.position.set((ol ? ol.pdx : 0) - (S.mode === "ride" ? S.cb * 0.11 : 0), o[0] - tuck * 0.07 - dip - cdip - slamDip - sm(S.grabAmt) * .17 - sm(S.slide) * .12 - Math.sin(PI * S.revU) * .05, 0);
+    var tk = S.mode === "ride" && !ol && !S.fly && grounded && S.switchT < 0 ? Math.max(sm(cl(S.cruiseTuck || 0, 0, 1)), sm(cl(S.aero, 0, 1))) * (1 - sm(cl(S.handBrace || 0, 0, 1))) : 0;
+    S.tuckW = tk;
+    pelvis.position.set((ol ? ol.pdx : 0) - (S.mode === "ride" ? S.cb * 0.11 : 0), o[0] - tuck * 0.17 - dip - cdip - slamDip - sm(S.grabAmt) * .17 - sm(S.slide) * .12 - Math.sin(PI * S.revU) * .05, 0);
     pelvis.quaternion.set(o[2], o[3], o[4], o[5]);
+    // Tuck: hips open toward travel so the rear knee can come in behind the front one
+    if (tk > 0.001) pelvis.quaternion.premultiply(Q.setFromAxisAngle(new V(0, 1, 0), (S.tuckFace || 1) * 0.35 * tk));
     if (top) { pelvis.position.x += top[1] * tw; pelvis.position.z += top[2] * tw; }
     pelvis.position.x += S.idle*0.03*Math.sin(S.t*1.3) + S.aero*0.006*Math.sin(S.t*77); pelvis.position.y += S.idle*0.012*Math.sin(S.t*3.1+S.rip); pelvis.position.z -= S.slopeY*0.03; if (S.mode === "ride") { pelvis.position.x += S.F.px + S.lagH*.08; pelvis.position.y += S.F.py; }
     // The brace is a low, committed hand plant, not an arm-only reach. Drop the
@@ -6911,17 +6917,17 @@ function myHead() {
     var braceUpLocal = rig.worldToLocal(pos.clone().add(upS)).sub(braceOrigin).normalize();
     var braceAxisLocal = braceUpLocal.clone().cross(braceSideLocal).normalize();
     // Upright torso: regular stance, hard right turn. Eased so stance switches don't pop.
-    var upT = 0;
-    if (S.mode === "ride" && grounded && !S.fly && !S.goofy) {
-      upT = Math.max(sm(cl((S.roll - 0.16) / 0.20, 0, 1)), S.handBraceSide > 0 ? handBrace : 0);
+    var upT = 0, toeSide = S.goofy ? -1 : 1;   // +1: inside of the turn is to the right
+    if (S.mode === "ride" && grounded && !S.fly) {
+      upT = Math.max(sm(cl((S.roll * toeSide - 0.10) / 0.18, 0, 1)), (S.handBraceSide || 0) * toeSide > 0 ? handBrace : 0);
       if (S.switchT >= 0) upT *= 1 - sm(cl(S.switchT / 0.2, 0, 1));
     }
     S.uprightW = lerp(S.uprightW || 0, upT, 0.14);
-    var upW = S.goofy ? 0 : S.uprightW;
+    var upW = S.uprightW;
     if (handBrace > 0.001) {
-      pelvis.position.y -= (0.22 + 0.05 * upW) * handBrace;
+      pelvis.position.y -= (0.22 - 0.04 * upW) * handBrace;
       pelvis.position.addScaledVector(braceSideLocal, 0.055 * handBrace);
-      pelvis.quaternion.multiply(Q.setFromAxisAngle(braceAxisLocal, 0.16 * handBrace));
+      pelvis.quaternion.multiply(Q.setFromAxisAngle(braceAxisLocal, 0.16 * handBrace * (1 - upW)));
     }
     // ---- Slalom / carve angulation ----
     // Hips drive into the turn, torso stays more upright and counters (classic "C" shape),
@@ -7062,30 +7068,31 @@ function myHead() {
 
     if (upW > 0.001) {
       // Low hips, trunk reaching out over the planted arm. Angles are radians from vertical.
-      var LEAN_TURN = 0.60;   // most the trunk tips in a hard turn without the hand down (~34 deg)
-      var LEAN_BRACE = 0.85;  // trunk angle with the hand on the road (~49 deg)
-      var TORSO_TWIST = 0.35; // chest opening toward travel (~20 deg)
+      var LEAN_TURN = 0.38;    // most the trunk tips from vertical, toe side (~22 deg)
+      var LEAN_BRACE = 0.55;   // with the hand down (~31 deg)
+      var LEAN_TUCK = 0.90;    // a tuck is meant to be folded
+      var TORSO_TWIST = 0.30;  // chest opening toward travel
       var hb = sm(handBrace);
-      var spP = spine.getWorldPosition(new V());
-      var axis = neck.getWorldPosition(new V()).sub(spP).normalize();
-      var vert = new V(0, 1, 0), tilt = axis.angleTo(vert);
-      var out = axis.clone().addScaledVector(vert, -axis.dot(vert)).normalize();
-      out.lerp(rtV.clone().addScaledVector(fwV, 0.30).normalize(), hb).normalize();
+      var toRig = function (d) { return rig.worldToLocal(pos.clone().add(d)).sub(rig.worldToLocal(pos.clone())).normalize(); };
+      var spP = rig.worldToLocal(spine.getWorldPosition(new V()));
+      var axis = rig.worldToLocal(neck.getWorldPosition(new V())).sub(spP).normalize();
+      var vert = toRig(new V(0, 1, 0)), tilt = axis.angleTo(vert);
       var lean = lerp(Math.min(tilt, LEAN_TURN), LEAN_BRACE, hb);
+      lean = lerp(lean, Math.min(tilt, LEAN_TUCK), S.tuckW || 0);
+      var out = axis.clone().addScaledVector(vert, -axis.dot(vert)).normalize();
+      out.lerp(toRig(rtV.clone().multiplyScalar(toeSide).addScaledVector(fwV, 0.30)), hb).normalize();
       var goal = vert.clone().multiplyScalar(Math.cos(lean)).addScaledVector(out, Math.sin(lean)).normalize();
       var fix = new T.Quaternion().setFromUnitVectors(axis, goal);
       fix.slerp(new T.Quaternion(), 1 - upW);
-      var newAxis = axis.clone().applyQuaternion(fix);
       var lift = fix.clone();
-      fix.premultiply(new T.Quaternion().setFromAxisAngle(newAxis, TORSO_TWIST * upW));
-      var parentQ = spine.parent.getWorldQuaternion(new T.Quaternion());
-      var worldQ = spine.getWorldQuaternion(new T.Quaternion()).premultiply(fix);
-      spine.quaternion.copy(parentQ.invert().multiply(worldQ));
-      rig.updateMatrixWorld(true);
-      // Head stays quieter than the trunk and keeps looking down the road
-      var neckP = neck.parent.getWorldQuaternion(new T.Quaternion());
-      var neckW = neck.getWorldQuaternion(new T.Quaternion()).premultiply(lift.invert().slerp(new T.Quaternion(), 0.4));
-      neck.quaternion.copy(neckP.invert().multiply(neckW));
+      fix.premultiply(new T.Quaternion().setFromAxisAngle(axis.clone().applyQuaternion(fix), TORSO_TWIST * upW));
+      var parentQ = pelvis.quaternion.clone();
+      var rigQ = parentQ.clone().multiply(spine.quaternion).premultiply(fix);
+      spine.quaternion.copy(parentQ.clone().invert().multiply(rigQ));
+      // Head keeps looking down the road
+      var neckP = pelvis.quaternion.clone().multiply(spine.quaternion).multiply(chest.quaternion);
+      var neckR = neckP.clone().multiply(neck.quaternion).premultiply(lift.invert().slerp(new T.Quaternion(), 0.4));
+      neck.quaternion.copy(neckP.invert().multiply(neckR));
       rig.updateMatrixWorld(true);
     }
 
@@ -7326,6 +7333,19 @@ function myHead() {
         }
       }
       else { pl = e[3].clone().sub(H.clone().add(a).multiplyScalar(0.5)); if (pl.lengthSq() < 1e-6) pl.set(1, 0, 0); }
+      var kw = (S.tuckW || 0) * (1 - pw);
+      if (footPose && kw > 0.001) {
+        var face = Math.sin(footPose[1].yaw) < 0 ? -1 : 1; S.tuckFace = face;
+        var kneePl;
+        if (e[0] === 0) kneePl = new V(1, 0, face * 0.30);   // front knee: forward, over the toes
+        else {
+          rig.updateMatrixWorld(true);
+          var lock = rig.worldToLocal(legs[0].lo.getWorldPosition(new V()));
+          lock.x -= 0.09; lock.y -= 0.05; lock.z -= face * 0.02;   // just behind and under the front knee
+          kneePl = lock.sub(H.clone().add(a).multiplyScalar(0.5));
+        }
+        pl.normalize().lerp(kneePl.normalize(), kw).normalize();
+      }
       ik(Lg.up, Lg.lo, 0.43, 0.43, a, pl);
       var X, Y;
       if (footPose) {
@@ -7490,14 +7510,14 @@ function myHead() {
       A.up.position.copy(shBase);
       if (braceHand) {
         var braceSideWorld = (S.handBraceSide > 0 ? 1 : -1);
-        braceWorld = pos.clone().addScaledVector(rtV, braceSideWorld * (0.48 + 0.05 * (S.goofy ? 0 : S.uprightW || 0))).addScaledVector(fwV, -0.16);
+        braceWorld = pos.clone().addScaledVector(rtV, braceSideWorld * (0.48 + 0.05 * (S.uprightW || 0))).addScaledVector(fwV, -0.16);
         braceWorld.y = terrH(braceWorld.x, braceWorld.z) + 0.085;
         var braceW = rig.worldToLocal(braceWorld.clone());
         var braceE = Sh.clone().lerp(braceW, 0.48).add(new V(side * 0.13, 0.025, -0.10));
         rig.updateMatrixWorld(true);
         var shoulderWorld = A.up.getWorldPosition(new V());
         // Shoulder drops and reaches toward the contact point before the hips have to
-        var shGive = Math.min(0.11, Math.max(0, shoulderWorld.distanceTo(braceWorld) - 0.515)) * braceMix * (S.goofy ? 0 : S.uprightW || 0);
+        var shGive = Math.min(0.11, Math.max(0, shoulderWorld.distanceTo(braceWorld) - 0.515)) * braceMix * (S.uprightW || 0);
         if (shGive > 0.001) {
           var shNew = shoulderWorld.clone().addScaledVector(braceWorld.clone().sub(shoulderWorld).normalize(), shGive);
           A.up.position.copy(A.up.parent.worldToLocal(shNew));
@@ -7508,7 +7528,7 @@ function myHead() {
         }
         var reachError = shoulderWorld.distanceTo(braceWorld) - 0.515;
         if (reachError > 0) {
-          pelvis.position.y -= Math.min(0.28, reachError * 0.78) * braceMix;
+          pelvis.position.y -= Math.min(0.28 - 0.10 * (S.uprightW || 0), reachError * 0.78) * braceMix;
           rig.updateMatrixWorld(true);
           Sh.copy(rig.worldToLocal(A.up.getWorldPosition(new V())));
           braceW.copy(rig.worldToLocal(braceWorld.clone()));
@@ -7518,11 +7538,11 @@ function myHead() {
         eT.lerp(braceE, braceMix);
       }
       // Free arm goes up and back to balance the planted one
-      var freeMix = e[0] !== braceArmIndex && S.mode === "ride" && !S.fly && !S.goofy ? sm(handBrace) * (S.uprightW || 0) : 0;
+      var freeMix = e[0] !== braceArmIndex && S.mode === "ride" && !S.fly ? sm(handBrace) * (S.uprightW || 0) : 0;
       if (freeMix > 0.001) {
         var freeSh = A.up.getWorldPosition(new V());
-        var freeW = rig.worldToLocal(freeSh.clone().addScaledVector(rtV, -0.30).addScaledVector(fwV, -0.30).add(new V(0, 0.16, 0)));
-        var freeE = rig.worldToLocal(freeSh.clone().addScaledVector(rtV, -0.20).addScaledVector(fwV, -0.12).add(new V(0, 0.10, 0)));
+        var freeW = rig.worldToLocal(freeSh.clone().addScaledVector(rtV, -0.30 * (S.goofy ? -1 : 1)).addScaledVector(fwV, -0.30).add(new V(0, 0.16, 0)));
+        var freeE = rig.worldToLocal(freeSh.clone().addScaledVector(rtV, -0.20 * (S.goofy ? -1 : 1)).addScaledVector(fwV, -0.12).add(new V(0, 0.10, 0)));
         wT.lerp(freeW, freeMix);
         eT.lerp(freeE, freeMix);
       }
@@ -8095,7 +8115,8 @@ function progStep(dt) {
 }
 function progSetUI() {
   var b = document.getElementById("bProg");
-  if (b) { b.classList.toggle("on", PROG.on); b.setAttribute("aria-pressed", PROG.on ? "true" : "false"); }
+  var po = PROG.on && !CANYON.on;
+  if (b) { b.classList.toggle("on", po); b.setAttribute("aria-pressed", po ? "true" : "false"); }
   var t = document.getElementById("bTopo");
   if (t) { t.classList.toggle("on", TOPO.on); t.setAttribute("aria-pressed", TOPO.on ? "true" : "false"); }
   var bm = document.getElementById("bMoon");
@@ -8109,6 +8130,7 @@ function progSetUI() {
   window.__sxFlat = flat; if (window.sxOnMode) window.sxOnMode();
 }
 window.sxProgToggle = function (on) {
+  if (CANYON.on && typeof on !== "boolean") { CANYON.on = false; PROG.on = false; tb.cacheCanyon = true; }   // Canyon -> Prog switches terrain instead of turning it off
   PROG.on = typeof on === "boolean" ? on : !PROG.on;
   if (PROG.on) { MOON.on = false; CANYON.on = false; }
   if (PROG.on && TOPO.on) TOPO.on = false;
@@ -8474,7 +8496,7 @@ renderer.domElement.addEventListener("pointerdown", function (e) {
 addEventListener("pointerup", function (e) { if (e.pointerType !== "mouse") return; if (e.button === 0) KEY.Mouse0 = 0; if (e.button === 2) KEY.Mouse2 = 0; });
 addEventListener("contextmenu", function (e) { e.preventDefault(); });
 var pos = new V(), vel = new V(), upS = new V(0,1,0), nv = new V(0,1,0), fwV = new V(), rtV = new V(), fT = new V(), rT = new V(), yV = new V(), zV = new V(), m4 = new T.Matrix4(), UPV = new V(0,1,0);
-var yaw = 0, X = 0, dl = 0, Ss = 0, boostB = 0, boostOn = false, grounded = false, popped = false, camYaw = 0, camVel = new V(), camFov = 60, camZoom = 0, camHold = false, camMode = "chase", camModeT = 0;
+var yaw = 0, X = 0, dl = 0, Ss = 0, boostB = 0, boostOn = false, grounded = false, popped = false, camYaw = 0, camVel = new V(), camFov = 60, camZoom = 0, camHold = false, camMode = "chase", camModeT = 0, camHandT = 0, camShakeOff = null;
 var progSingularityActive = false;
 function respawn() { RD = null; if (typeof CLK !== "undefined" && CLK) CLK.reset();
   // High start + true downhill facing for every landscape:
@@ -9787,6 +9809,9 @@ function camUpdate(dt) {
   // Blend 0 = chase, 1 = iso (rear 45° elevated follow)
   camModeT = damp(camModeT, camMode === "iso" ? 1 : 0, 4.5, dt);
   var iso = camModeT;
+  camHandT = damp(camHandT, camMode === "hand" ? 1 : 0, 4.5, dt);
+  var hh = camHandT;
+  if (camShakeOff) { cam.position.sub(camShakeOff); camShakeOff = null; }   // shake never feeds back into the follow spring
 
   // Chase: tight third-person behind. Iso: further back, higher, fixed rear-elevated angle (~45°).
   // Spacebar hold: tighten the chase framing around the rider without changing
@@ -9798,7 +9823,11 @@ function camUpdate(dt) {
   var dist = chaseDist + (isoDist - chaseDist) * iso;
   var height = chaseH + (isoH - chaseH) * iso;
   var lead = .09*Ss * (1 - .7*iso);      // less lead in iso so framing stays stable
+  dist = lerp(dist, (3.1 + Ss*.25 + boostB*.3) * (1 - .25*zk), hh);
+  height = lerp(height, 1.65, hh);
 
+  var spring = lerp(90 - 35*iso, 130, hh), dampK = lerp(14 - 4*iso, 18, hh);
+  lead = lerp(lead, .9 * dampK / spring, hh);   // cancel most of the spring lag so it stays close at speed
   var want = new V(
     pos.x - Math.sin(camYaw)*dist + vel.x*lead,
     pos.y + height,
@@ -9810,19 +9839,29 @@ function camUpdate(dt) {
     S.shake = Math.max(0, S.shake - dt * 1.6);
   }
   // Slightly softer spring in iso so the elevated view doesn't jitter
-  var spring = 90 - 35*iso, dampK = 14 - 4*iso;
   camVel.addScaledVector(want.sub(cam.position), spring*dt).addScaledVector(camVel, -dampK*dt);
   cam.position.addScaledVector(camVel, dt);
-  cam.position.y = Math.max(cam.position.y, terrH(cam.position.x, cam.position.z) + 1.2 + 2.5*iso);
+  cam.position.y = Math.max(cam.position.y, terrH(cam.position.x, cam.position.z) + 1.2 - .5*hh + 2.5*iso);
 
   cam.up.set(0,1,0);
   // Chase looks slightly ahead at board height; iso looks down toward the rider from the elevated rear angle
-  var lookY = 1.1 + 0.35*iso;
-  var lookLead = 5 - 2.2*iso;
+  var lookY = lerp(1.1 + 0.35*iso, .95, hh);
+  var lookLead = lerp(5 - 2.2*iso, 2.2, hh);
   cam.lookAt(pos.x + Math.sin(yaw)*lookLead, pos.y + lookY, pos.z + Math.cos(yaw)*lookLead);
   // Bank only in chase; iso stays level for a cleaner top-down read
   if (iso < 0.85) cam.rotateZ(-X*.06 * (1 - iso));
   var targetFov = (60 + boostB*14 + Ss*5 - 7*zk) * (1 - iso) + (48 + Ss*2) * iso;
+  targetFov = lerp(targetFov, 64 + Ss*6 + boostB*10 - 6*zk, hh);
+  if (hh > .001 && !reduce) {
+    // Operator's hands: slow drift plus a faster jitter that grows with speed
+    var ht = S.t, k = hh * (.55 + .75 * cl(vel.length() / 30, 0, 1));
+    var wob = function (a, b, c) { return Math.sin(ht*a) * .6 + Math.sin(ht*b + 1.7) * .3 + Math.sin(ht*c + 4.1) * .1; };
+    camShakeOff = new V(wob(2.1, 5.3, 17) * .05 * k, wob(2.7, 7.1, 23) * .045 * k, 0).applyQuaternion(cam.quaternion);
+    cam.position.add(camShakeOff);
+    cam.rotateX(wob(1.9, 6.7, 21) * .010 * k);
+    cam.rotateY(wob(1.3, 4.9, 15) * .012 * k);
+    cam.rotateZ(wob(1.1, 3.7, 13) * .016 * k);
+  }
   camFov = damp(camFov, targetFov, 4, dt); cam.fov = camFov; cam.updateProjectionMatrix();
   sky.position.copy(cam.position);
 }
@@ -9851,11 +9890,18 @@ window.sxOnMode = syncGroup;
 var camBtn = document.getElementById("bCam");
 var camAct = document.getElementById("bCamAct");
 function syncCamBtn() {
-  var iso = camMode === "iso", label = iso ? "ISO" : "CAM";
-  if (camBtn) { camBtn.classList.toggle("on", true); camBtn.setAttribute("aria-pressed", iso ? "true" : "false"); camBtn.setAttribute("aria-label", "Camera: " + (iso ? "isometric" : "chase")); camBtn.title = "Camera: " + (iso ? "isometric" : "chase") + " (Z)"; }
-  if (camAct) { camAct.classList.toggle("hot", iso); camAct.setAttribute("aria-pressed", iso ? "true" : "false"); camAct.textContent = label; camAct.title = iso ? "Camera: isometric (tap for chase)" : "Camera: chase (tap for isometric)"; }
+  var iso = camMode === "iso", hand = camMode === "hand";
+  var name = iso ? "isometric" : hand ? "handheld chase" : "chase";
+  if (camBtn) {
+    camBtn.classList.toggle("on", iso || hand); camBtn.setAttribute("aria-pressed", iso || hand ? "true" : "false");
+    camBtn.setAttribute("aria-label", "Camera: " + name); camBtn.title = "Camera: " + name + " (Z to cycle)";
+    if (!camBtn.sxIcon) camBtn.sxIcon = camBtn.innerHTML;
+    camBtn.innerHTML = hand ? '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="10" rx="2"/><circle cx="12" cy="9" r="2.5"/><path d="M12 14v6M9 20h6"/></svg>'
+      : iso ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg>' : camBtn.sxIcon;
+  }
+  if (camAct) { camAct.classList.toggle("hot", iso || hand); camAct.setAttribute("aria-pressed", iso || hand ? "true" : "false"); camAct.textContent = iso ? "ISO" : hand ? "HAND" : "CAM"; camAct.title = "Camera: " + name + " (tap to change)"; }
 }
-function toggleCamMode() { camMode = camMode === "iso" ? "chase" : "iso"; syncCamBtn(); }
+function cycleCamMode() { camMode = camMode === "chase" ? "iso" : camMode === "iso" ? "hand" : "chase"; syncCamBtn(); }
 var realBtn = document.getElementById("bReal");
 function syncRealMode() {
   if (!realBtn) return;
@@ -9870,17 +9916,17 @@ function toggleRealMode() { REALISTIC_SKATE = !REALISTIC_SKATE; syncRealMode(); 
 if (realBtn) realBtn.addEventListener("click", function () { toggleRealMode(); this.blur(); });
 
 function setCamMode(m) { if (camMode !== m) { camMode = m; syncCamBtn(); } }
-if (camBtn) camBtn.addEventListener("click", function () { toggleCamMode(); this.blur(); });
+if (camBtn) camBtn.addEventListener("click", function () { cycleCamMode(); this.blur(); });
 if (camAct) {
   camAct.addEventListener("pointerdown", function (e) {
     e.preventDefault(); e.stopPropagation();
-    toggleCamMode();
+    cycleCamMode();
   });
 }
 addEventListener("keydown", function (e) {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.code === "KeyM") { toggleRealMode(); e.preventDefault(); return; }
-  if (e.code === "KeyZ") { toggleCamMode(); e.preventDefault(); return; }
+  if (e.code === "KeyZ") { cycleCamMode(); e.preventDefault(); return; }
   if (e.code === "KeyC") { switchStance(); e.preventDefault(); }
 });
 syncCamBtn();
@@ -14370,6 +14416,8 @@ html body .rs .rs-item:active{transform:scale(.96)}
 html body .rs .rs-item:focus-visible{outline:1.5px solid #fafafa;outline-offset:5px}
 html body .rs .rs-item.is-recording{color:#ff5c6c!important;opacity:1}
 .rs-item svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+#wfRail .rs-thumb{display:none!important}
+html body #wfRail .rs-item[aria-pressed="true"]{background:#fafafa!important;color:#18181b!important;opacity:1}
 .rs-thumb{position:absolute;inset:4px;display:flex;background:#fafafa;pointer-events:none}
 #wfRail .rs-thumb{flex-direction:column}
 html body .rs .rs-thumb .rs-item{color:#18181b!important;opacity:1;transform:none}
@@ -14513,7 +14561,7 @@ html.zen body #wfTop,html.zen body #wfRail,html.zen body #hud#hud,html.zen body 
     track.appendChild(thumb);
     function pos(e){var r=track.getBoundingClientRect();return (vertical?e.clientY-r.top:e.clientX-r.left)-4}
     track.addEventListener('pointerdown',function(e){
-      e.stopPropagation();if(drag||e.button)return;var x=pos(e);swallow=false;
+      e.stopPropagation();if(!radio||drag||e.button)return;var x=pos(e);swallow=false;
       if(x>=a&&x<=b)drag={id:e.pointerId,x0:x,off:x-a,w:b-a,live:false,h:[[e.timeStamp,x]]};
     });
     track.addEventListener('pointermove',function(e){
