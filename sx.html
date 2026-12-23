@@ -9764,6 +9764,7 @@ function sim(dt) {
   var space = !!(KEY.Space || KEY.Mouse0), rc = !!KEY.Mouse2, pk = !!thr;
   if (grounded) S.airTime = 0; else S.airTime += dt;
   if (grounded) S.turnG = X;                                              // remember the steer while on the ground, for the run-off
+  sxGuard();
   var flyWas = S.fly;
   S.fly = S.mode === "ride" && !grounded && S.airTime > .12;          // off a dune lip: airborne outside an ollie
   if (S.fly && !flyWas) S.launchTurn = Math.abs(S.turnG) > .15 ? (S.turnG > 0 ? 1 : -1) : 0;   // steer held at run-off
@@ -11883,7 +11884,7 @@ var sxPortal = (function () {
       } catch (_) { colorNext = null; }
     }
     forward.set(Math.sin(yaw), 0, Math.cos(yaw));
-    if (vel.lengthSq() > 1) forward.set(vel.x, 0, vel.z).normalize();
+    if (vel.x * vel.x + vel.z * vel.z > 1) forward.set(vel.x, 0, vel.z).normalize();
     if (target) { entry.set(target.x, terrH(target.x, target.z), target.z); }
     else {
       // Spawn further out when moving fast so the open animation finishes before the rider arrives.
@@ -12121,7 +12122,8 @@ var sxPortal = (function () {
         pos.set(destination.x, groundY + EXIT_H, destination.z);
         // Launch along the tilted exit axis at the entry speed: horizontal heading kept, pitched up by EXIT_PITCH, speed carried through.
         if (savedHorizontal.length() < EXIT_VMIN) savedHorizontal.set(forward.x, 0, forward.z).normalize().multiplyScalar(EXIT_VMIN);
-        var vIn = savedHorizontal.length(), hx = savedHorizontal.x / vIn, hz = savedHorizontal.z / vIn;
+        if (!(savedHorizontal.lengthSq() > 1e-6)) savedHorizontal.set(Math.sin(yaw), 0, Math.cos(yaw)).multiplyScalar(EXIT_VMIN || 1);
+        var vIn = savedHorizontal.length() || 1, hx = savedHorizontal.x / vIn, hz = savedHorizontal.z / vIn;
         vel.x = hx * vIn * Math.cos(EXIT_PITCH); vel.z = hz * vIn * Math.cos(EXIT_PITCH); vel.y = vIn * Math.sin(EXIT_PITCH);
         yaw = Math.atan2(hx, hz);
         S.roll = 0; S.slide = 0; S.slideCarve = 0; S.slOn = false; S.slAng = 0;
@@ -12955,9 +12957,10 @@ return{variant:variant,apply:apply,bindAstro:bindAstro,setNight:function(k){suit
     old[k]+=(px-old[k])*.08;old[k+1]+=(py-old[k+1])*.08;old[k+2]+=(pz-old[k+2])*.08;}   /* cloth grips a little */
   }
  }
+ var AIRW=new THREE.Vector3();
  function substep(h,a,u){
   var x=S.x,vl=S.v,old=S.old,nm=S.nm,i,k,c,r;
-  var seg=LEN/(ROWS-1)*u,av=S.air,keep=Math.exp(-cfg.damp*h);
+  var seg=LEN/(ROWS-1)*u,av=AIRW.copy(S.air).sub(SXWIND),keep=Math.exp(-cfg.damp*h);
   /* Flutter is its own force, so easing the drag at speed never irons it flat. Faster = quicker, deeper waves. */
   var flat=Math.hypot(av.x,av.z),sf=Math.tanh(flat/18),sx=flat>1e-3?-av.z/flat:0,sz=flat>1e-3?av.x/flat:0;
   S.ph=(S.ph||0)+h*(8+7*sf);
@@ -12995,7 +12998,7 @@ return{variant:variant,apply:apply,bindAstro:bindAstro,setNight:function(k){suit
   collide(u);collide(u);
   for(i=COLS*3;i<S.N*3;i++)vl[i]=(x[i]-old[i])/h;
  }
- function step(dt){
+ function step(dt){if(S&&S.caps)sxWind(S,dt);
   if(!astro)return;
   if(!S){if(astro.scale.x<.0095)return;build();if(!S)return;initState();S.dirty=true;}
   var themeChanged=false;
@@ -13224,6 +13227,12 @@ var FOOT={st:'ride',t:0,still:0,clip:0,x:0,z:0,tr:null,push:false};
 var FOOT_T={off:.9,on:1.15};
 window.__foot=FOOT;
 function sxEase(a,b,x){x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2*x);}
+var GOOD={x:0,y:0,z:0,yaw:0};
+function sxGuard(){
+  if(isFinite(pos.x+pos.y+pos.z+vel.x+vel.y+vel.z+yaw)){GOOD.x=pos.x;GOOD.y=pos.y;GOOD.z=pos.z;GOOD.yaw=yaw;return;}
+  console.warn('rider state recovered');
+  pos.set(GOOD.x,GOOD.y,GOOD.z);vel.set(0,0,0);yaw=camYaw=GOOD.yaw;camVel.set(0,0,0);
+}
 function sxFootSim(dt,go,fwd){
   var F=FOOT;F.push=false;
   if(S.mode!=='ride'||!astroReady||!F.tr||(F.st!=='ride'&&Math.hypot(pos.x-F.x,pos.z-F.z)>3)){F.st='ride';F.still=0;return;}
@@ -13283,21 +13292,44 @@ function sxFootApply(){
   /* lean down to pick up or set down; front leg reaches for the deck */
   sxTurn(B('Waist_19'),side,-bend*(fwd.dot(new V3().crossVectors(side,up))<0?-1:1));
   sxTurn(B('L_Thigh_2'),side,-.75*step);sxTurn(B('L_Calf_1'),side,.95*step);
-  /* right arm clamps the deck against the hip */
-  sxAim(B('R_Upperarm_15'),B('R_Forearm_14'),up.clone().multiplyScalar(-1).addScaledVector(side,.46).addScaledVector(fwd,-.08),k);
-  sxAim(B('R_Forearm_14'),B('R_Hand_13'),fwd.clone().addScaledVector(up,-.55).addScaledVector(side,-.08),k);
+  /* right arm hangs relaxed, hand at the waist, holding the deck at its midpoint so it balances */
+  sxAim(B('R_Upperarm_15'),B('R_Forearm_14'),up.clone().negate().addScaledVector(side,.52).addScaledVector(fwd,-.22),k);
+  sxAim(B('R_Forearm_14'),B('R_Hand_13'),fwd.clone().addScaledVector(up,-1.05).addScaledVector(side,-.05),k);
   astro.updateMatrixWorld(true);
   if(k<=0)return;
   rig.updateMatrixWorld(true);
-  var c=P('R_Forearm_14').addScaledVector(side,-.02).addScaledVector(fwd,.04).addScaledVector(up,-.01);
-  var X=fwd.clone().addScaledVector(up,-.75).addScaledVector(side,.18).normalize(),Y=side.clone().negate().addScaledVector(X,side.dot(X)).normalize();
-  var held=new T.Matrix4().makeBasis(X,Y,new V3().crossVectors(X,Y)).setPosition(c);
+  if(!F.mid){ /* middle of the deck in board space */
+    var box=new T.Box3(),inv=new T.Matrix4().copy(board.matrixWorld).invert();
+    board.traverse(function(o){if(!o.isMesh)return;if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();box.union(o.geometry.boundingBox.clone().applyMatrix4(new T.Matrix4().multiplyMatrices(inv,o.matrixWorld)));});
+    F.mid=box.getCenter(new V3());
+  }
+  var c=P('R_Hand_13').addScaledVector(side,.05).addScaledVector(fwd,.02);
+  c.y=P('Hip_20').y+(c.y-P('Hip_20').y)*.35;   /* settle at waist height */
+  c.addScaledVector(side,Math.max(0,.31-c.clone().sub(P('Hip_20')).dot(side)));   /* outside the jacket and hip */
+  var X=fwd.clone().addScaledVector(up,-.04).normalize(),Y=side.clone().negate().addScaledVector(X,side.dot(X)).normalize();
+  var Z=new V3().crossVectors(X,Y);
+  c.addScaledVector(X,-F.mid.x).addScaledVector(Y,-F.mid.y).addScaledVector(Z,-F.mid.z);   /* put the midpoint in the hand */
+  var held=new T.Matrix4().makeBasis(X,Y,Z).setPosition(c);
   var cp=new V3(),cq=new Q4(),cs=new V3(),gp=new V3(),gq=new Q4(),gs=new V3();
   held.decompose(cp,cq,cs);board.matrixWorld.decompose(gp,gq,gs);
   var lift=Math.sin(Math.PI*k)*.12;gp.lerp(cp,k);gp.y+=lift;gq.slerp(cq,k);
   var m=new T.Matrix4().compose(gp,gq,new V3(1,1,1));
   m.premultiply(new T.Matrix4().copy(rig.matrixWorld).invert()).decompose(board.position,board.quaternion,board.scale);
   board.updateMatrixWorld(true);
+  if(k>.6){var at=c.clone().addScaledVector(X,F.mid.x).addScaledVector(Y,F.mid.y).addScaledVector(Z,F.mid.z);
+    [-.06,.06].forEach(function(h,i){BCAP[i*2].v.copy(at).addScaledVector(Z,h).addScaledVector(X,-.36);BCAP[i*2+1].v.copy(at).addScaledVector(Z,h).addScaledVector(X,.36);});
+    F.capOn=true;}
+}
+var BCAP=[0,1,2,3].map(function(){return{v:new T.Vector3(0,-1e4,0),getWorldPosition:function(o){return o.copy(this.v);}};});
+/* wind the cape feels while he is on foot: blows from ahead of him, gusting, so it streams out behind */
+var SXWIND=new T.Vector3(),SXWINDK=0;
+function sxWind(S0,dt){
+  var on=FOOT.st==='carry';
+  SXWINDK+=((on?1:0)-SXWINDK)*Math.min(1,dt*2.5);
+  if(!S0.boardCaps){S0.boardCaps=true;S0.caps.push({a:BCAP[0],b:BCAP[1],r:.085,p:new T.Vector3(),q:new T.Vector3()},{a:BCAP[2],b:BCAP[3],r:.085,p:new T.Vector3(),q:new T.Vector3()});}
+  if(!FOOT.capOn||FOOT.st==='ride')BCAP.forEach(function(b){b.v.set(0,-1e4,0);});
+  var t=performance.now()/1000,gust=17+5*Math.sin(t*1.3)+3*Math.sin(t*3.7+1),sway=.35*Math.sin(t*.8)+.15*Math.sin(t*2.3);
+  SXWIND.set(-Math.sin(yaw+sway)+.85*Math.cos(yaw+sway),.22+.1*Math.sin(t*2.1),-Math.cos(yaw+sway)-.85*Math.sin(yaw+sway)).multiplyScalar(gust*SXWINDK);   /* from ahead and his right, so the board stays uncovered */
 }
 function sxFootInit(clip){
   if(!clip)return;
