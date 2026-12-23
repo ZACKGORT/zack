@@ -6342,7 +6342,7 @@ var D={"cruise":{"fps":30,"n":79,"dur":2.633,"board":true,"f":[0.927,0.0,0.032,0
   });
   var legs = [1, -1].map(function (s) {
     var th = grp(pelvis, s * 0.09, -0.05, 0);
-    var sn = grp(th, 0, -0.43, 0);
+    var sn = grp(th, 0, -0.415, 0);
     var ft = grp(rig, 0, 0, 0), fore = grp(ft, BALL, 0, 0);
     return { up: th, lo: sn, ft: ft, fore: fore };
   });
@@ -6452,12 +6452,12 @@ var D={"cruise":{"fps":30,"n":79,"dur":2.633,"board":true,"f":[0.927,0.0,0.032,0
     for (var l = 0; l < 2; l++) {
       var sg = l ? "R" : "L", pl = "Bip001 " + sg + " ";
       var Pt = JP(pl + "Thigh"), Pc = JP(pl + "Calf"), Pfo = JP(pl + "Foot"), Pto = JP(pl + "Toe0_0");
-      var kth = 0.43 / Pt.distanceTo(Pc), ksh = 0.43 / Pc.distanceTo(Pfo);
+      var kth = 0.415 / Pt.distanceTo(Pc), ksh = 0.445 / Pc.distanceTo(Pfo);
       var Lg = legs[l];
       add(sg + "th", Lg.up, affine(Pt, QI, [F.leg, kth, F.leg], worldRest(Lg.up)));
       add(sg + "sh", Lg.lo, affine(Pc, QI, [F.leg, ksh, F.leg], worldRest(Lg.lo)));
       // rest placement of the foot groups: ft sits 0.09 under the ankle, fore at the ball
-      var ankle = worldRest(Lg.lo).add(new V(0, -0.43, 0));
+      var ankle = worldRest(Lg.lo).add(new V(0, -0.445, 0));
       var ftRest = ankle.clone().add(new V(0, -0.09, 0));
       var foRest = ftRest.clone().add(new V(BALL, 0, 0));
       var lenF = Math.abs(Pto.z - Pfo.z) || 0.106;
@@ -6975,7 +6975,7 @@ function myHead() {
     }
     var lb = sm(S.landBlend || 0); // smooth residual from air → coast
     var cdip = 0;
-    if (S.mode === "ride") cdip = S.cb * (0.20 + 0.18 * S.chargeV) + S.strain * (1 - tw) * 0.09 + S.aero * 0.22 + S.bdip * 0.06;
+    if (S.mode === "ride") cdip = S.cb * (0.20 + 0.18 * S.chargeV + 0.035 * sm(S.cb)) + S.strain * (1 - tw) * 0.09 + S.aero * (0.22 + 0.025 * sm(S.aero)) + S.bdip * 0.06;
     else if (ol) cdip = S.relDip * (1 - sm(Math.min(1, S.oT / 0.20)));
     // Air slam: body tucks hard, pelvis loads down — intensity follows charge power
     var slamDip = 0;
@@ -6989,7 +6989,7 @@ function myHead() {
     // Mid stance: the default cruise, between standing tall and the low tuck
     var midT = S.mode === "ride" && !ol && !S.fly && grounded && S.switchT < 0
       ? sm(cl((vel.length() - MID_IN) / (MID_FULL - MID_IN), 0, 1)) * (1 - sm(cl(S.wRide || 0, 0, 1))) : 0;
-    S.midW = lerp(S.midW || 0, midT, 0.08);
+    S.midW = damp(S.midW || 0, midT, 5.0, S.poseDt || (1 / 60)); // 5 Hz critically smooth, frame-rate independent
     var mid = S.midW * (1 - Math.max(cl(S.cruiseTuck || 0, 0, 1), cl(S.aero, 0, 1), sm(S.cb)));
     pelvis.position.set((ol ? ol.pdx : 0) - (S.mode === "ride" ? S.cb * 0.11 : 0), o[0] - tuck * 0.17 - mid * MID_DROP - dip - cdip - slamDip - sm(S.grabAmt) * .28 - sm(S.slide) * .12 - Math.sin(PI * S.revU) * .05, 0);
     pelvis.quaternion.set(o[2], o[3], o[4], o[5]);
@@ -7012,7 +7012,7 @@ function myHead() {
       upT = Math.max(sm(cl((S.roll * toeSide - 0.10) / 0.18, 0, 1)), (S.handBraceSide || 0) * toeSide > 0 ? handBrace : 0);
       if (S.switchT >= 0) upT *= 1 - sm(cl(S.switchT / 0.2, 0, 1));
     }
-    S.uprightW = lerp(S.uprightW || 0, upT, 0.14);
+    S.uprightW = damp(S.uprightW || 0, upT, 9.0, S.poseDt || (1 / 60)); // 9 Hz response preserves the quick but soft carve transition
     var upW = S.uprightW;
     if (handBrace > 0.001) {
       pelvis.position.y -= (0.22 - 0.04 * upW) * handBrace;
@@ -7045,7 +7045,8 @@ function myHead() {
     if (S.mode === "ride") {
       // Forward fold shared by crouch + tuck (X-pitch). Crouch uses the same template as aero
       // so the body is already loaded for the ollie release instead of the old Z-lean.
-      var fold = S.cb * (0.55 + 0.35 * S.chargeV) + S.aero * 0.9 + S.strain * (1 - tw) * 0.22 + S.bdip * 0.16 + S.bfl * 0.12 + mid * MID_FOLD;
+      var crouchDepth = sm(cl(S.cb, 0, 1)), aeroDepth = sm(cl(S.aero, 0, 1));
+      var fold = S.cb * (0.55 + 0.35 * S.chargeV + 0.12 * crouchDepth) + S.aero * (0.82 + 0.12 * aeroDepth) + S.strain * (1 - tw) * 0.22 + S.bdip * 0.16 + S.bfl * 0.12 + mid * MID_FOLD;
       if (fold > 0.01) {
         Q.setFromAxisAngle(new V(1, 0, 0), fold * 0.5);
         spine.quaternion.premultiply(Q);
@@ -7137,7 +7138,8 @@ function myHead() {
     myHead();
     if (S.mode === "ride") {
       // Counter the forward fold on neck/head so the rider still looks down the line
-      var hl = S.cb * (0.55 + 0.35 * S.chargeV) + S.aero * 0.9 + S.strain * (1 - tw) * 0.22 + S.bdip * 0.16 + S.bfl * 0.12 + mid * MID_FOLD;
+      var crouchDepth = sm(cl(S.cb, 0, 1)), aeroDepth = sm(cl(S.aero, 0, 1));
+      var hl = S.cb * (0.55 + 0.35 * S.chargeV + 0.12 * crouchDepth) + S.aero * (0.82 + 0.12 * aeroDepth) + S.strain * (1 - tw) * 0.22 + S.bdip * 0.16 + S.bfl * 0.12 + mid * MID_FOLD;
       if (hl > 0.01) {
         neck.quaternion.multiply(Q.setFromAxisAngle(new V(1, 0, 0), -hl * 0.55));
         head.quaternion.multiply(Q.setFromAxisAngle(new V(1, 0, 0), -hl * 0.4));
@@ -7261,6 +7263,13 @@ function myHead() {
       kL.x += AF.kx - S.lagH * .03; kR.x += AF.kx - S.lagH * .03; kL.y += AF.ky; kR.y += AF.ky;   // knees lead the hips into the turn
     }
     if (S.mode === "ride" && !ol) {   // cruise balance sway: slow, incommensurate arm oscillation, strongest at steady speed, fades for carves/slides/landings
+      var cruiseSettle = cl(vel.length() / 5, 0, 1) * (1 - sm(S.slide)) * (1 - sm(S.landBlend || 0)) * (1 - .78 * carveAmt) * (S.aeroOn ? .18 : 1);
+      // Keep the relaxed cruise silhouette just below shoulder height. Move the
+      // hand and elbow targets together by a few centimetres so the shoulder
+      // joints do not hike to create the balance pose; carve/air/trick layers
+      // remain free to lift the arms when the movement genuinely calls for it.
+      wL.y -= .055 * cruiseSettle; wR.y -= .055 * cruiseSettle;
+      eL.y -= .032 * cruiseSettle; eR.y -= .032 * cruiseSettle;
       var bal = cl(vel.length() / 6, 0, 1) * (1 - sm(S.slide)) * (1 - sm(S.landBlend || 0)) * (1 - .55 * carveAmt) * 3.4, bt = S.t;   // higher gain + slightly earlier onset for living balance
       wL.y += bal * (.042 * Math.sin(bt * 1.55 + .3) + .02 * Math.sin(bt * 2.9) + .01 * Math.sin(bt * 4.2)); wR.y += bal * (.042 * Math.sin(bt * 1.4 + 2.0) + .02 * Math.sin(bt * 2.6 + 1.2) + .01 * Math.sin(bt * 3.8 + .5));
       eL.y += bal * (.022 * Math.sin(bt * 1.55 + .55)); eR.y += bal * (.022 * Math.sin(bt * 1.4 + 2.3));
@@ -8687,8 +8696,8 @@ function respawn() { RD = null; if (typeof CLK !== "undefined" && CLK) CLK.reset
   S.switchT = -1; S.switchFlipped = false; S.requestedSwitchDir = 0; S.groundSwitchPending = false; S.groundSwitchAir = false; S.landT = 0; S.landBlend = 0; S.fly = false; S.airTime = 0; S.grabAmt = 0; S.grabLatch = false; S.slAng = 0; S.slAngV = 0; S.slOn = false; S.slWind = 0; S.slide = 0; S.slideCarve = 0; S.revU = 1; S.revOff = 0; S.revLead = 0; }
 var PUSH_V = 14;   // push strokes run below this speed; above it, holding push tucks (skate.html uses 9.4 / 8 on its slower track)
 var CRUISE_TOP_SPEED = 28;   // m/s (~63 mph): holding forward drops into the low tuck only from here
-var MID_IN = 6, MID_FULL = 13;   // m/s: stands tall below MID_IN, rides the mid stance from MID_FULL
-var MID_DROP = 0.13, MID_FOLD = 0.34;   // how low the hips sit and how far the trunk folds in the mid stance
+var MID_IN = 6, MID_FULL = 13;   // m/s: stands tall below MID_IN, eases into a modest mid-speed stance by MID_FULL
+var MID_DROP = 0.10, MID_FOLD = 0.26;   // moderate-speed stance stays taller; deep crouch progressively folds into the aerodynamic line
 window.sxGoofy = function () { return !!S.goofy; };
 var TOP_ANIM_SPEED = PUSH_V + 1;   // speed at which the top-speed cruise clip takes over
 var MOON_GRAVITY = .85;      // moon-mode gravity as a fraction of normal
@@ -9250,7 +9259,7 @@ function ragRead(out) {
   out[7].copy(rWP(arms[0].lo)); out[8].copy(rWP(arms[1].lo));
   out[9].copy(rLP(arms[0].lo, 0, -.27, 0)); out[10].copy(rLP(arms[1].lo, 0, -.27, 0));
   out[11].copy(rWP(legs[0].lo)); out[12].copy(rWP(legs[1].lo));
-  out[13].copy(rLP(legs[0].lo, 0, -.43, 0)); out[14].copy(rLP(legs[1].lo, 0, -.43, 0));
+  out[13].copy(rLP(legs[0].lo, 0, -.415, 0)); out[14].copy(rLP(legs[1].lo, 0, -.415, 0));
   return f;
 }
 /* torso frame from the hull: fy = hips→shoulders, fx = lateral (arms[0] side), fz = fx × fy */
@@ -9831,6 +9840,8 @@ function armSpr(dt) {
    remains authoritative and the existing foot/hand IK resolves the final limbs. */
 var SXPM={push:0,pop:0,land:0,turn:0,air:0,vel:0};
 function sxProceduralMotion(dt){
+  // Reference-video pass: keep the rider's load, airborne tuck and landing recovery
+  // on time-based springs so their response is consistent at variable render rates.
   if(!(dt>0)||!rig||S.mode==='bail')return;
   dt=Math.min(dt,.033);
   function chase(k,target,hz){var a=1-Math.exp(-hz*dt);SXPM[k]+=(target-SXPM[k])*a;return SXPM[k];}
@@ -9845,8 +9856,8 @@ function sxProceduralMotion(dt){
     // Distinct authored beats: pop/extension, compact apex, then feet-forward catch.
     var rise=sm(cl(u/.22,0,1)), tuck=sm(cl((u-.16)/.22,0,1))*(1-sm(cl((u-.68)/.25,0,1)));
     catchW=sm(cl((u-.72)/.20,0,1));popW=Math.max(0,rise*(1-sm(cl(u/.34,0,1))));
-    SXPM.air=lerp(SXPM.air,tuck,.28);
-  }else{SXPM.air+=(0-SXPM.air)*(1-Math.exp(-dt*8));}
+    SXPM.air=chase('air',tuck,8); // same time-based spring as the other motion channels
+  }else{chase('air',0,8);}
   var landing=ride&&grounded?cl(S.landBlend||0,0,1):0;
   var landW=chase('land',landing,landing> SXPM.land?15:6);
   var tuckW=air?SXPM.air:0;
@@ -10263,6 +10274,7 @@ function sim(dt) {
     Q.setFromAxisAngle(new V(0, 0, 1), -S.tumblePitch); rig.quaternion.multiply(Q);
   }
   rig.position.copy(pos).addScaledVector(upS, -(S.ol ? Math.max(0, S.ol.by - BH) : 0) + tumLift); rig.updateMatrixWorld(true);
+  S.poseDt = Math.min(dt, 0.05);
   pose();
   sxProceduralMotion(dt);
   rig.updateMatrixWorld(true);
@@ -13305,7 +13317,7 @@ function sxAstroBuildRetarget(){
  if(!isFinite(soleA)||soleA>.2||soleA<-.2)soleA=0;
  /* ---- rig rest layout (all rig group rotations are identity at rest) ---- */
  function rest(g){var p=new V3(),o=g;while(o&&o!==rig){p.add(o.position);o=o.parent;}return p;}
- var soleRest=rest(legs[0].up).y-0.43-0.43-SOLE;
+ var soleRest=rest(legs[0].up).y-0.415-0.445-SOLE;
  function fit(p){return new V3(p.x,p.y-soleA+soleRest,p.z);}
  var hands=[0,1].map(function(q){return arms[q].lo.children.filter(function(c){return c.isGroup;})[0]||null;});
  var anchors=[],AI={};
