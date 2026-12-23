@@ -6851,7 +6851,7 @@ function myHead() {
   neck.quaternion.multiply(Q.setFromAxisAngle(Y1, a * 0.45)); head.quaternion.multiply(Q.setFromAxisAngle(Y1, a * 0.7));
   var hv = (S.goofy ? -1 : 1) * (S.revLead * .3 - S.slAng * .3);
   neck.quaternion.multiply(Q.setFromAxisAngle(Y1, hv * .5)); head.quaternion.multiply(Q.setFromAxisAngle(Y1, hv * .9));
-  var gh = sm(S.grabAmt); if (gh > .01) { var Xh = new V(1,0,0); neck.quaternion.multiply(Q.setFromAxisAngle(Xh, -.22 * gh)); head.quaternion.multiply(Q.setFromAxisAngle(Xh, -.28 * gh)); }
+  var gh = sm(S.grabAmt); if (gh > .01) { var Xh = new V(1,0,0); neck.quaternion.multiply(Q.setFromAxisAngle(Xh, -.32 * gh)); head.quaternion.multiply(Q.setFromAxisAngle(Xh, -.38 * gh)); }
 }
 /* --- the original pose() from skate.cx, patched with the hooks above --- */
   function pose() {
@@ -6906,7 +6906,7 @@ function myHead() {
       ? sm(cl((vel.length() - MID_IN) / (MID_FULL - MID_IN), 0, 1)) * (1 - sm(cl(S.wRide || 0, 0, 1))) : 0;
     S.midW = lerp(S.midW || 0, midT, 0.08);
     var mid = S.midW * (1 - Math.max(cl(S.cruiseTuck || 0, 0, 1), cl(S.aero, 0, 1), sm(S.cb)));
-    pelvis.position.set((ol ? ol.pdx : 0) - (S.mode === "ride" ? S.cb * 0.11 : 0), o[0] - tuck * 0.17 - mid * MID_DROP - dip - cdip - slamDip - sm(S.grabAmt) * .17 - sm(S.slide) * .12 - Math.sin(PI * S.revU) * .05, 0);
+    pelvis.position.set((ol ? ol.pdx : 0) - (S.mode === "ride" ? S.cb * 0.11 : 0), o[0] - tuck * 0.17 - mid * MID_DROP - dip - cdip - slamDip - sm(S.grabAmt) * .28 - sm(S.slide) * .12 - Math.sin(PI * S.revU) * .05, 0);
     pelvis.quaternion.set(o[2], o[3], o[4], o[5]);
     // Tuck: hips open toward travel so the rear knee can come in behind the front one
     if (tk > 0.001) pelvis.quaternion.premultiply(Q.setFromAxisAngle(new V(0, 1, 0), (S.tuckFace || 1) * 0.35 * tk));
@@ -6991,7 +6991,7 @@ function myHead() {
     }
     // Indy / tail grab: fold into the board (same X-fold convention as the slam)
     if (S.grabAmt > .01 && (S.mode === "ollie" || S.fly)) {
-      Q.setFromAxisAngle(new V(1, 0, 0), (.46 - .14 * sm(S.gTail)) * sm(S.grabAmt)); spine.quaternion.premultiply(Q); chest.quaternion.premultiply(Q);
+      Q.setFromAxisAngle(new V(1, 0, 0), (.70 - .14 * sm(S.gTail)) * sm(S.grabAmt)); spine.quaternion.premultiply(Q); chest.quaternion.premultiply(Q);
     }
     // ---- Stance switch: torso leads, hips follow; board spins end-to-end with the hips ----
     // Board spin is quick but smooth (smootherstep). Feet stay planted on the deck.
@@ -7309,7 +7309,7 @@ function myHead() {
       if (res && res[0]) res[0].pit = cl((res[0].pit || 0) + 0.20 * kfFlick, 0, 0.95);
     }
     if (S.mode !== "bail") {
-      var HIP_MIN = 0.46;   // shortest hip-to-ankle distance (leg is 0.86 long)
+      var HIP_MIN = 0.46 - 0.13 * sm(S.grabAmt);   // shortest hip-to-ankle distance (leg is 0.86 long)
       for (var pass = 0; pass < 2; pass++) {
         rig.updateMatrixWorld(true);
         var lift = 0;
@@ -8188,7 +8188,7 @@ window.sxBowlToggle = function (on) {
 })();
 (function () {
   var f = document.getElementById("bFlat");
-  if (f) f.addEventListener("click", function () { TOPO.on = false; PROG.on = false; MOON.on = false; BOWL.on = false; tb.cacheProg = false;  progSetUI(); sxSyncLunarTheme(); f.blur(); });
+  if (f) f.addEventListener("click", function () { f.blur(); if (window.__sxFlat !== false) return; sxPortal.morph(function () { TOPO.on = false; PROG.on = false; MOON.on = false; BOWL.on = false; tb.cacheProg = false; TOPO.need = TOPO.busy = true; progSetUI(); sxSyncLunarTheme(); }); });
 })();
 window.sxTopoToggle = function (on) {
   TOPO.on = typeof on === "boolean" ? on : !TOPO.on;
@@ -8279,6 +8279,10 @@ window.sxMoonToggle = function (on) {
   if (MOON.on) { TOPO.on = false; PROG.on = false; BOWL.on = false; }
   progSetUI(); sxSyncLunarTheme();
 };
+["sxProgToggle", "sxBowlToggle", "sxTopoToggle", "sxMoonToggle"].forEach(function (n) {
+  var go = window[n];
+  window[n] = function (on) { sxPortal.morph(function () { go(on); }); };
+});
 (function () {
   var b = document.getElementById("bMoon");
   if (b) b.addEventListener("click", function () { window.sxMoonToggle(); b.blur(); });
@@ -9378,7 +9382,7 @@ function ragSim(dt) {
   for (i = 0; i < 6; i++) vel.add(_ra.subVectors(p[i], q[i]));
   vel.multiplyScalar(1 / (6 * RD_H));
   if (vel.length() < 1.4) R.still += dt; else R.still = 0;
-  if (!MOON.on && ((R.t > 1.1 && R.still > .4) || R.t > 4.6)) ragStartGetUp();   // on the moon he stays down until the portal
+  /* no get-up: every wipeout stays down until the portal takes him */
 }
 
 /* ---------- FLOW: landing parallel to the slope keeps / gains speed; a case scrubs it ---------- */
@@ -9669,8 +9673,8 @@ function grabAdjust(bq) {
   bq.multiply(Q.setFromAxisAngle(new V(1,0,0), -.5*g*(1 - tl))); bq.multiply(Q.setFromAxisAngle(new V(0,0,1), .08*g*(1 - tl) - .40*g*tl));
   var sh = rig.worldToLocal(arms[1].up.getWorldPosition(new V()));
   var gOff = new V(-.02 - .40*tl, .075 - .01*tl, .10 - .06*tl).applyQuaternion(bq);
-  var want = sh.clone().add(new V(-.04 - .18*tl, -.46 + .02*tl, .12 - .02*tl)).sub(gOff), bp = board.position;
-  bp.y += cl(want.y - bp.y, 0, .33)*g; bp.x += cl(want.x - bp.x, -.12, .12)*g; bp.z += cl(want.z - bp.z, -.10, .10)*g;
+  var want = sh.clone().add(new V(-.04 - .18*tl, -.34 + .02*tl, .12 - .02*tl)).sub(gOff), bp = board.position;
+  bp.y += cl(want.y - bp.y, 0, .46)*g; bp.x += cl(want.x - bp.x, -.12, .12)*g; bp.z += cl(want.z - bp.z, -.10, .10)*g;
   S.gHand.copy(bp).add(gOff);
 }
 /* Arm inertia layer: each arm is an under-damped spring (rig-local x fwd / y up / z lateral) driven by the body's real
@@ -11671,8 +11675,8 @@ var sxPortal = (function () {
   var wipe = document.getElementById("sxPortalWipe");
   var riderScale = 1, savedHorizontal = new V();
   var progEvent = null, progAnchor = new V(), progHeading = new V();
-  var MOON_RAG_MAX = 2.8;   // seconds of ragdoll on the moon before the portal
-  var PROG_RAG_MAX = .9;   // seconds of ragdoll before a PROG wipeout hands over to the singularity portal (it used to wait for the whole get-up)
+  var MOON_RAG_MAX = 4.5;   // seconds of ragdoll on the moon before the portal
+  var PROG_RAG_MAX = 3.2;   // seconds of ragdoll before a PROG wipeout hands over to the singularity portal (it used to wait for the whole get-up)
   var fxHold = null, evKey = "portal", themeNext = null, colorNext = null;   // colorNext: the character scheme a color portal will deliver   // evKey: which VFX row dresses the portal; themeNext: "night" | "day" | null
   function snd(name, arg) { try { if (SX.portal && SX.portal[name]) SX.portal[name](arg); } catch (_) {} }
   function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
@@ -11964,10 +11968,25 @@ var sxPortal = (function () {
     if (cursorGround(_gp)) open(_gp); else if (SX_SESSION.started && !SX_SESSION.paused) snd("fizzle");
   }
 
+  var morphJob = null, morphing = false, safeUntil = 0;
+  function morph(apply) {
+    if (morphing) { if (morphJob) { var prev = morphJob; morphJob = function () { prev(); apply(); }; } else apply(); return; }
+    if (!SX_SESSION.started || SX_SESSION.paused || progEvent || S.mode !== "ride" || phase === "collapse" || phase === "exit") { apply(); return; }
+    if (active) close();
+    FOOT.st = "ride"; FOOT.still = -4;
+    open(new V(pos.x, pos.y, pos.z));
+    if (!active) { apply(); return; }
+    destination.copy(entry); morphJob = apply; morphing = true;
+    phase = "collapse"; transferAt = performance.now(); swallowFrom = 1;
+    savedHorizontal.set(vel.x, 0, vel.z);
+    snd("swallow");
+  }
+
   function update(dt) {
     dt = Math.min(.05, Math.max(0, dt || 0));
     var now = performance.now(), t;
     SHOWER.update(dt);
+    if (now < safeUntil && phase !== "collapse" && pos.y < terrH(pos.x, pos.z)) { pos.y = terrH(pos.x, pos.z) + .05; if (vel.y < 0) vel.y = 0; }   // never end up under the mesh
     if (dropWatch) {   // keep the landing grace alive for as long as the rider is still coming down
       if (now > dropWatch || S.mode === "bail" || pos.y - terrH(pos.x, pos.z) < 2.5) dropWatch = 0;
       else if ((window.sxLandGrace || 0) < now + 1500) window.sxLandGrace = now + 1500;
@@ -12087,7 +12106,13 @@ var sxPortal = (function () {
       pos.lerp(capture, Math.min(.5, dt * (e < .32 ? 4 : 7))); vel.multiplyScalar(Math.pow(.035, dt));
       riderScale = e < .12 ? 1 : Math.max(.012, 1 - Math.pow(Math.min(1, (e - .12)/.7), 1.65));
       rig.scale.set(riderScale, riderScale, (S.goofy?-1:1)*riderScale);
+      if (morphing) {
+        if (morphJob && e >= .6) { var job = morphJob; morphJob = null; job(); }
+        if (e >= .6) { vel.set(0, 0, 0); pos.set(entry.x, terrH(entry.x, entry.z) + .9, entry.z); }
+        if (e >= .84 && (e < 1.6 || ((TOPO.need || TOPO.busy) && e < 3.5))) return;   // wait inside while the terrain settles
+      }
       if (e >= .84) {
+        if (morphing) { morphing = false; safeUntil = now + 8000; }
         hideSingularity(); dropHold(0);
         if (themeNext === "color") { themeNext = null; if (colorNext && typeof applyCharScheme === "function") applyCharScheme(colorNext); else if (typeof cycleCharScheme === "function") cycleCharScheme(); colorNext = null; }   // color portal: the rider changes color as they drop out
         else if (themeNext) { sxTheme.set(themeNext === "night"); themeNext = null; }   // theme portal: the world changes as you drop out
@@ -12125,7 +12150,7 @@ var sxPortal = (function () {
       }
     }
   }
-  return { fireShower:function (k) { SHOWER.fire(k); }, clearShower:function () { SHOWER.clear(); resetPortalLight(); }, toggle:function () { open(); }, placeAtCursor:placeAtCursor, cursorGround:function (m, out) { cur.x = m.x; cur.y = m.y; cur.has = true; return cursorGround(out); }, placeTheme:placeTheme, placeColor:placeColor, update:update, render:function () {}, close:close, startProgWipeout:startProgWipeout };
+  return { morph:morph, fireShower:function (k) { SHOWER.fire(k); }, clearShower:function () { SHOWER.clear(); resetPortalLight(); }, toggle:function () { open(); }, placeAtCursor:placeAtCursor, cursorGround:function (m, out) { cur.x = m.x; cur.y = m.y; cur.has = true; return cursorGround(out); }, placeTheme:placeTheme, placeColor:placeColor, update:update, render:function () {}, close:close, startProgWipeout:startProgWipeout };
 })();
 function sxPortalToggle() { sxPortal.toggle(); }
 function sxPortalPlaceAtCursor() { sxPortal.placeAtCursor(); }
