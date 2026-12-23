@@ -10032,6 +10032,7 @@ function sim(dt) {
   S.slopeY = damp(S.slopeY, cl(-(nv.x*fx + nv.z*fz) / nv.y * 2.2, -1, 1), 8, dt);
   upS.lerp(grounded ? nv : UPV, cl((grounded ? 10 : 1.2)*dt, 0, 1)).normalize();
   // drive the rig state
+  sxFootSim(dt, !!(thr || rc || shift || space), fT);
   sp = vel.length(); S.v = sp;
   S.animSpeed = damp(S.animSpeed || 0, sp, 8.5, dt);
   // The sustained cruise tuck follows the same downhill-only rule as the
@@ -10044,7 +10045,7 @@ function sim(dt) {
   S.cruiseTuck = damp(S.cruiseTuck || 0, cruiseTuckWanted ? 1 : 0, cruiseTuckWanted ? 8.5 : 7.0, dt);
   S.cruiseT += dt * (0.8 + Math.min(sp, 22) / 22 * 0.55); S.spin += vel.dot(fT)*dt/.03;
   var slideBodyLean = S.slideCarve * (S.carveAmt || 0) * .10;
-  S.roll = damp(S.roll, cl(X*.42 + slideBodyLean, -.48, .48), 8, dt); armSpr(dt); animDrive(dt); S.armRoll = S.cA; S.dlZ = dl;
+  S.roll = damp(S.roll, FOOT.st === 'ride' ? cl(X*.42 + slideBodyLean, -.48, .48) : 0, 8, dt); armSpr(dt); animDrive(dt); S.armRoll = S.cA; S.dlZ = dl;
   /* crouch: eased between the charge crouch (hold Space) and the passive speed stance sand_skate already had */
   var stanceCb = S.mode === "ride" ? cl(.55 * Ss + (thr ? 0 : .04), 0, .7) : 0;
   S.cb += ((S.mode === "ride" ? Math.max(S.cbC, stanceCb) : 0) - S.cb) * Math.min(1, dt * (S.crouch ? 12 : 8));
@@ -10052,7 +10053,7 @@ function sim(dt) {
   /* ---- push stroke / brake foot-drag (skate.html): one full stroke per cycle, brake freezes the ride clip at the dragging-foot frame ---- */
   S.stopping = stopNow && grounded && S.mode === "ride" && S.slide < .25;
   if (S.mode === "ride") {
-    var pwant = !S.fly && !S.crouch && !stopNow && ((pk && S.v < PUSH_V) || hard);
+    var pwant = FOOT.push || (FOOT.st === "ride" && !S.fly && !S.crouch && !stopNow && ((pk && S.v < PUSH_V) || hard));
     if (!S.pushing && pwant) { S.pushing = true; S.phase = 0; }
     if (S.crouch) { S.pushing = false; S.wRide = Math.max(0, S.wRide - dt / .1); }
     else if (S.stopping) { S.pushing = false; S.phase = .66; S.wRide = Math.min(1, S.wRide + dt / .12); }
@@ -13119,9 +13120,32 @@ function sxAstroBuildRetarget(){
   var al=(a*a-b*b+L*L)/(2*L),h=Math.sqrt(Math.max(a*a-al*al,0));
   Et.copy(S).addScaledVector(dd,al).addScaledVector(Pole,h);
  }
+ /* Upper-arm roll limit. The reference elbow direction is "back", carried along with the arm from a relaxed
+    hang (chest space). The mocap / IK elbow may rotate away from it only so far, counts for less as the arm
+    straightens (where its direction is noise), and can only change at a bounded rate. */
+ var hinge=new V3(),ref=new V3(),mo=new V3(),dc=new V3(),rest=new V3(),cr=new V3(),ci=new Q4(),sq=new Q4();
+ function sm01(a,b,x){x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2*x);}
+ function elbowLimit(a,j,pvec,chestQ,now){
+  var d=dd,al=tmpV.subVectors(Et,St).dot(d),h=cr.copy(tmpV).addScaledVector(d,-al).length();
+  ci.copy(chestQ).invert();dc.copy(d).applyQuaternion(ci);
+  rest.set(j===0?.5:-.5,-1,0).normalize();
+  ref.set(0,0,-1).applyQuaternion(sq.setFromUnitVectors(rest,dc)).applyQuaternion(chestQ);
+  ref.addScaledVector(d,-ref.dot(d)).normalize();
+  mo.copy(pvec).addScaledVector(d,-pvec.dot(d));
+  var bend=mo.length()/(pvec.length()||1),ang=0;
+  if(bend>1e-4){mo.normalize();ang=Math.atan2(cr.crossVectors(ref,mo).dot(d),ref.dot(mo));}
+  var raw=ang,fade=Math.min(1,(Math.PI-Math.abs(ang))/.9);
+  ang=Math.max(-1.05,Math.min(1.05,ang))*fade*sm01(.06,.4,bend);
+  var dt=a.at===undefined?1:Math.min(.05,(now-a.at)/1000);a.at=now;
+  if(a.tw===undefined||dt>=1)a.tw=ang;else a.tw+=Math.max(-4*dt,Math.min(4*dt,(ang-a.tw)*Math.min(1,dt*14)));
+  Pole.copy(ref).applyAxisAngle(d,a.tw);
+  Et.copy(St).addScaledVector(d,al).addScaledVector(Pole,h);
+  var st=window.__tw||(window.__tw={raw:0,out:0,n:0,over:0});st.n++;st.raw=Math.max(st.raw,Math.abs(raw));st.out=Math.max(st.out,Math.abs(a.tw));if(Math.abs(raw)>1.6)st.over++;
+ }
  AST={sync:function(){
   var rm=rig.matrixWorld;if(!(Math.abs(rm.determinant())>1e-12))return;
   rInv.copy(rm).invert();
+  var now=performance.now();
   var j,e,a,A;
   for(j=0;j<anchors.length;j++){A=anchors[j];mt.multiplyMatrices(rInv,A.g.matrixWorld);mt.decompose(A.P,A.Q,sc);}
   /* torso, neck, head: rig group rotation, rest-relative */
@@ -13133,12 +13157,15 @@ function sxAstroBuildRetarget(){
    Wt.sub(a.sh.P).multiplyScalar(a.k*ASTRO_FIT.armReach).add(St);
    pv.subVectors(a.el.P,a.sh.P);fb.set(0,0,-1).applyQuaternion(AI.chest.Q);
    solve(St,Wt,a.a,a.b,pv,fb,ASTRO_FIT.elbowBack);
+   elbowLimit(a,j,pv,AI.chest.Q,now);
    a.up.oP.copy(St);
    a.lo.oP.copy(Et);
    a.hd.oP.copy(Wt);
    pu.copy(Pole);
    frameQ(dd.subVectors(Et,St),pu,qa);a.up.oQ.copy(qa).multiply(FrArm).multiply(a.up.qd);
-   frameQ(dd.subVectors(Wt,Et),pu,qb);a.lo.oQ.copy(qb).multiply(FrArm).multiply(a.lo.qd);
+   /* forearm shares the elbow's hinge axis, so it can never roll against the upper arm */
+   hinge.set(1,0,0).applyQuaternion(qa);dd.subVectors(Wt,Et).normalize();
+   frameQ(dd,tmpV.crossVectors(hinge,dd),qb);a.lo.oQ.copy(qb).multiply(FrArm).multiply(a.lo.qd);
    /* hand: the forearm's rest-aligned frame, plus whatever wrist rotation the rig applies */
    qa.copy(qb).multiply(FrArm);
    if(a.hn){qb.copy(AI['el'+j].Q).invert().multiply(a.hn.Q);qa.multiply(qb);}
@@ -13167,8 +13194,97 @@ function sxAstroBuildRetarget(){
  astroBindings=ORDER;
  if(ORDER.length<18)throw Error('Retarget map incomplete: '+ORDER.length);
 }
-function sxAstroSync(){if(!astroReady||!AST)return;sxAstroSetRoot();rig.updateMatrixWorld(true);AST.sync();astro.updateMatrixWorld(true);}
-function sxAstronautLoad(){if(!T.GLTFLoader){console.error('GLTFLoader missing');return;}var raw=atob(ASTRO_GLB_B64),buf=new Uint8Array(raw.length);for(var i=0;i<raw.length;i++)buf[i]=raw.charCodeAt(i);new T.GLTFLoader().parse(buf.buffer,'',function(gltf){try{var model=gltf.scene,sk=null;model.traverse(function(o){if(!sk&&o.isSkinnedMesh)sk=o;});if(!sk)throw Error('No skinned mesh');model.updateMatrixWorld(true);astro=sk.parent&&sk.parent.parent?sk.parent.parent:model;scene.add(model);scene.attach(astro);scene.remove(model);astroSkinned=sk;astro.position.copy(rig.position);astro.quaternion.copy(rig.quaternion);astro.scale.set(.01*rig.scale.x,.01*rig.scale.y,.01*rig.scale.z);astro.visible=rig.visible;astro.updateMatrixWorld(true);sk.frustumCulled=false;sk.castShadow=true;sk.receiveShadow=true;var old=[];rig.traverse(function(o){if(o.userData&&o.userData.gwen)old.push(o);});old.forEach(function(o){if(o.parent)o.parent.remove(o);});if(typeof CLK!=='undefined'&&CLK&&CLK.mesh)CLK.mesh.visible=false;THEME.bindAstro(astro);rig.updateMatrixWorld(true);sxAstroBuildRetarget();astroReady=true;sxAstroSync();CAPE.step(1/60);window.__SX_ASTRONAUT_READY=true;window.__SX_ASTRONAUT_THEME=function(n){THEME.apply(n==='red'?'default':n==='white'?'lunar':n);};console.info('Astronaut loaded; '+astroBindings.length+' mapped bones.');}catch(e){console.error('Astronaut integration error:',e);}},function(e){console.error('GLB parse error:',e);});}sxAstronautLoad();
+/* ===== ON FOOT: stop -> pick up board -> idle/wander (GLB clip) -> drop, step on, push off ===== */
+var FOOT={st:'ride',t:0,still:0,clip:0,x:0,z:0,tr:null,push:false};
+var FOOT_T={off:.9,on:1.15};
+window.__foot=FOOT;
+function sxEase(a,b,x){x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2*x);}
+function sxFootSim(dt,go,fwd){
+  var F=FOOT;F.push=false;
+  if(S.mode!=='ride'||!astroReady||!F.tr||(F.st!=='ride'&&Math.hypot(pos.x-F.x,pos.z-F.z)>3)){F.st='ride';F.still=0;return;}
+  if(F.st==='ride'){
+    F.still=(grounded&&!go&&vel.length()<.8&&S.switchT<0)?F.still+dt:0;
+    if(F.still>.45){F.st='off';F.t=0;F.clip=0;F.x=pos.x;F.z=pos.z;}
+    else return;
+  }
+  F.t+=dt;F.clip+=dt;
+  if(F.st==='carry')yaw-=X*1.2*dt;
+  var d=yaw-(F.yaw===undefined||F.t<=dt?yaw:F.yaw),o=F.off;
+  if(o){F.x+=o.x-(o.x*Math.cos(d)+o.z*Math.sin(d));F.z+=o.z-(o.z*Math.cos(d)-o.x*Math.sin(d));}
+  F.yaw=yaw;
+  if(F.st==='off'&&F.t>=FOOT_T.off)F.st='carry';
+  if(F.st==='carry'&&go){F.st='on';F.t=0;}
+  S.crouch=false;S.armed=false;S.ollieReq=0;S.charge=S.chargeV=0;S.pushing=S.pushing&&F.st==='on';
+  if(F.st==='on'&&F.t/FOOT_T.on>.62){ /* front foot is on: hand over to the push stroke and roll */
+    F.st='ride';F.still=-1;F.push=true;vel.copy(fwd).multiplyScalar(4.5);S.phase=0;return;
+  }
+  vel.set(0,0,0);pos.x=F.x;pos.z=F.z;pos.y=terrH(F.x,F.z);
+}
+function sxAim(bone,child,dir,w){
+  var V3=T.Vector3,a=bone.getWorldPosition(new V3()),cur=child.getWorldPosition(new V3()).sub(a).normalize();
+  var q=new T.Quaternion().setFromUnitVectors(cur,dir.clone().normalize());
+  var bw=bone.getWorldQuaternion(new T.Quaternion()),pw=bone.parent.getWorldQuaternion(new T.Quaternion());
+  bone.quaternion.slerp(pw.invert().multiply(q.multiply(bw)),w);bone.updateMatrixWorld(true);
+}
+function sxTurn(bone,axis,ang){
+  if(!ang)return;
+  var bw=bone.getWorldQuaternion(new T.Quaternion()),pw=bone.parent.getWorldQuaternion(new T.Quaternion());
+  bone.quaternion.copy(pw.invert().multiply(new T.Quaternion().setFromAxisAngle(axis,ang).multiply(bw)));bone.updateMatrixWorld(true);
+}
+/* runs after the rig retarget: layers the clip and the board carry over the riding pose */
+function sxFootApply(){
+  var F=FOOT;if(!F.tr)return;
+  F.tr.forEach(function(r){if(!r.bound)r.o[r.p].copy(r.rest);});
+  board.scale.set(1,1,1);
+  if(F.st==='ride')return;
+  var V3=T.Vector3,Q4=T.Quaternion,u,w,k,bend,step=0;
+  if(F.st==='off'){u=F.t/FOOT_T.off;w=sxEase(.15,1,u);k=sxEase(.2,.85,u);bend=.7*Math.sin(Math.PI*Math.min(1,u/.75));}
+  else if(F.st==='carry'){w=k=1;bend=0;}
+  else{u=F.t/FOOT_T.on;w=1-sxEase(.1,.62,u);k=1-sxEase(.05,.4,u);bend=.75*Math.sin(Math.PI*sxEase(0,.75,u));step=Math.sin(Math.PI*sxEase(.3,.64,u));}
+  var len=F.dur;
+  F.tr.forEach(function(r){
+    var v=r.ip.evaluate(F.clip%len);
+    if(r.p==='quaternion')r.o.quaternion.slerp(new Q4().fromArray(v),w);else r.o[r.p].lerp(new V3().fromArray(v),w);
+  });
+  /* clip faces +Z, the board travels along rig +X */
+  astro.quaternion.slerp(new Q4().setFromAxisAngle(new V3(0,1,0),yaw),w);
+  if(w>.5)astro.scale.z=Math.abs(astro.scale.z);
+  astro.updateMatrixWorld(true);
+  var B=function(n){return astroSkinned.skeleton.getBoneByName('CC_Base_'+n);},P=function(n){return B(n).getWorldPosition(new V3());};
+  var side=P('R_Upperarm_15').sub(P('L_Upperarm_9'));side.y=0;side.normalize();
+  var up=new V3(0,1,0),fwd=new V3().crossVectors(up,side).normalize();
+  /* follow the ground while wandering */
+  var h=P('Hip_20');F.off={x:h.x-pos.x,z:h.z-pos.z};astro.position.y+=w*(terrH(h.x,h.z)-terrH(F.x,F.z));astro.updateMatrixWorld(true);
+  /* lean down to pick up or set down; front leg reaches for the deck */
+  sxTurn(B('Waist_19'),side,-bend*(fwd.dot(new V3().crossVectors(side,up))<0?-1:1));
+  sxTurn(B('L_Thigh_2'),side,-.75*step);sxTurn(B('L_Calf_1'),side,.95*step);
+  /* right arm clamps the deck against the hip */
+  sxAim(B('R_Upperarm_15'),B('R_Forearm_14'),up.clone().multiplyScalar(-1).addScaledVector(side,.46).addScaledVector(fwd,-.08),k);
+  sxAim(B('R_Forearm_14'),B('R_Hand_13'),fwd.clone().addScaledVector(up,-.55).addScaledVector(side,-.08),k);
+  astro.updateMatrixWorld(true);
+  if(k<=0)return;
+  rig.updateMatrixWorld(true);
+  var c=P('R_Forearm_14').addScaledVector(side,-.02).addScaledVector(fwd,.04).addScaledVector(up,-.01);
+  var X=fwd.clone().addScaledVector(up,-.75).addScaledVector(side,.18).normalize(),Y=side.clone().negate().addScaledVector(X,side.dot(X)).normalize();
+  var held=new T.Matrix4().makeBasis(X,Y,new V3().crossVectors(X,Y)).setPosition(c);
+  var cp=new V3(),cq=new Q4(),cs=new V3(),gp=new V3(),gq=new Q4(),gs=new V3();
+  held.decompose(cp,cq,cs);board.matrixWorld.decompose(gp,gq,gs);
+  var lift=Math.sin(Math.PI*k)*.12;gp.lerp(cp,k);gp.y+=lift;gq.slerp(cq,k);
+  var m=new T.Matrix4().compose(gp,gq,new V3(1,1,1));
+  m.premultiply(new T.Matrix4().copy(rig.matrixWorld).invert()).decompose(board.position,board.quaternion,board.scale);
+  board.updateMatrixWorld(true);
+}
+function sxFootInit(clip){
+  if(!clip)return;
+  FOOT.dur=clip.duration;
+  FOOT.tr=clip.tracks.map(function(t){
+    var i=t.name.lastIndexOf('.'),o=astro.getObjectByName(t.name.slice(0,i)),p=t.name.slice(i+1);
+    if(!o||!o[p])return null;
+    return{o:o,p:p,rest:o[p].clone(),ip:t.createInterpolant(),bound:astroBindings.some(function(e){return e.bone===o;})};
+  }).filter(Boolean);
+}
+function sxAstroSync(){if(!astroReady||!AST)return;sxAstroSetRoot();rig.updateMatrixWorld(true);AST.sync();sxFootApply();astro.updateMatrixWorld(true);}
+function sxAstronautLoad(){if(!T.GLTFLoader){console.error('GLTFLoader missing');return;}var raw=atob(ASTRO_GLB_B64),buf=new Uint8Array(raw.length);for(var i=0;i<raw.length;i++)buf[i]=raw.charCodeAt(i);new T.GLTFLoader().parse(buf.buffer,'',function(gltf){try{var model=gltf.scene,sk=null;model.traverse(function(o){if(!sk&&o.isSkinnedMesh)sk=o;});if(!sk)throw Error('No skinned mesh');model.updateMatrixWorld(true);astro=sk.parent&&sk.parent.parent?sk.parent.parent:model;scene.add(model);scene.attach(astro);scene.remove(model);astroSkinned=sk;astro.position.copy(rig.position);astro.quaternion.copy(rig.quaternion);astro.scale.set(.01*rig.scale.x,.01*rig.scale.y,.01*rig.scale.z);astro.visible=rig.visible;astro.updateMatrixWorld(true);sk.frustumCulled=false;sk.castShadow=true;sk.receiveShadow=true;var old=[];rig.traverse(function(o){if(o.userData&&o.userData.gwen)old.push(o);});old.forEach(function(o){if(o.parent)o.parent.remove(o);});if(typeof CLK!=='undefined'&&CLK&&CLK.mesh)CLK.mesh.visible=false;THEME.bindAstro(astro);rig.updateMatrixWorld(true);sxAstroBuildRetarget();sxFootInit(gltf.animations[0]);astroReady=true;sxAstroSync();CAPE.step(1/60);window.__SX_ASTRONAUT_READY=true;window.__SX_ASTRONAUT_THEME=function(n){THEME.apply(n==='red'?'default':n==='white'?'lunar':n);};console.info('Astronaut loaded; '+astroBindings.length+' mapped bones.');}catch(e){console.error('Astronaut integration error:',e);}},function(e){console.error('GLB parse error:',e);});}sxAstronautLoad();
 /* ========== CINEMATIC POST: HDR (half-float, MSAA) -> dual-filter bloom -> neutral filmic tone-map + grade -> screen ========== */
 var SXPOST = (function () {
   var QS = location.search, on = !/[?&]post=0/.test(QS);
