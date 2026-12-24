@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plain Sight Paragraph Portfolio</title>
+<meta name="claude:search" content="A 3D paragraph portfolio menu. Roll an orb over running text made of extruded letters to uncover hidden words, then click to flood the field with colour. A kinetic typography navigation inspired by skate-style exploration.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Anton&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#d8d1c3;--ink:#211f1b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--paper:#242321;--ink:#eee9de}}
+:root[data-theme="dark"]{--paper:#242220;--ink:#eee9de}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--paper);color:var(--ink);font:18px Anton,Impact,sans-serif;letter-spacing:.012em;-webkit-font-smoothing:antialiased}
+canvas{display:block;touch-action:none}
+nav,#panel{position:fixed;display:flex;flex-wrap:wrap;gap:7px;z-index:5}
+nav{left:18px;bottom:calc(16px + env(safe-area-inset-bottom,0px))}
+#panel{left:18px;right:18px;top:calc(16px + env(safe-area-inset-top,0px));align-items:center}
+#panel[hidden]{display:none}
+button,a{font:inherit;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink);background:rgba(238,234,225,.86);backdrop-filter:blur(12px);border:1px solid rgba(41,39,34,.12);border-radius:2px;padding:10px 15px;cursor:pointer;text-decoration:none;transition:background .35s ease,color .35s ease,transform .35s cubic-bezier(.2,.8,.2,1)}button:hover,a:hover{background:var(--ink);color:var(--paper);transform:translateY(-2px)}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+h1{font-size:clamp(30px,5vw,54px);font-weight:400;letter-spacing:-.025em;margin:0 12px 0 0;background:transparent;padding:0 12px}
+@media(max-width:600px){nav{left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));gap:5px}nav button{padding:9px 11px;font-size:11px}#panel{left:10px;right:10px;top:calc(10px + env(safe-area-inset-top,0px));gap:5px}#panel button,#panel a{padding:9px 11px;font-size:11px}}
+</style>
+</head>
+<body>
+<div id="panel" hidden></div>
+<nav id="nav" aria-label="Sections"></nav>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const ROWS=30,CAP=.86,G=.045,RH=CAP+G*1.2,H=.6,L=28,HALF=13;
+// Edit links here. [label, url]
+const MENU={
+ 'About':{c:'#2f37c8',at:[9,-2.8],subs:[]},
+ 'Work':{c:'#d8432f',at:[13,.4],subs:[['BNY',11,-1.8],['TikTok',15,.9],['GNC',12,2]]},
+ 'R&D':{c:'#1f8f67',at:[17,-2.3],subs:[['CX',16,-4],['UX',18,.5],['CV',19,-3.2]]},
+ 'Contact':{c:'#e3ab1c',at:[21,-1.4],subs:[['LinkedIn',23,-3,'https://www.linkedin.com/'],['zckgrt@gmail',22,-2.6,'mailto:zckgrt@gmail.com']]}
+};
+// Paragraph text. Any length works: it repeats to fill the scene (60+ words reads best).
+const TEXT=`Every good line starts before the board moves. You read the ground, pick a mark and trust your feet. The city is a long sentence of ledges, rails and banks, and each skater punctuates it differently. Some days the trick comes on the first try. Other days it takes a hundred falls, a torn shoe and a friend who keeps the camera rolling. Speed is a kind of patience. Push twice, crouch low, breathe out, and let the wheels tell you what the surface is doing. When it finally clicks, the sound is small and clean, and nobody needs to say a word.`;
+const $=s=>document.querySelector(s);
+let started=false;
+function start(){
+if(started)return;started=true;
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(30,1,.1,220);
+const R=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});
+R.setPixelRatio(Math.min(devicePixelRatio,2));R.outputEncoding=THREE.sRGBEncoding;R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=1.12;R.setClearColor(0xd8d1c3,1);R.domElement.style.cssText='position:fixed;inset:0;width:100%;height:100%;display:block;';document.body.prepend(R.domElement);
+const field=new THREE.Group();field.rotation.y=.16;scene.add(field);
+const base=new THREE.Color('#211f1b'),ground=new THREE.Color('#d8d1c3');
+scene.background=ground.clone();
+
+// Set the text as justified lines, slipping each menu word in near its spot.
+const PX=196,BOX=220,meter=document.createElement('canvas').getContext('2d');meter.font=PX+'px Anton,Impact,sans-serif';
+const adv=ch=>meter.measureText(ch).width,box=c=>{const m=meter.measureText(c);return{l:m.actualBoundingBoxLeft,w:m.actualBoundingBoxLeft+m.actualBoundingBoxRight,a:m.actualBoundingBoxAscent,d:m.actualBoundingBoxDescent}},CP=box('H').a,
+ ink=c=>box(c).w/CP*CAP*.82,wide=t=>[...t.toUpperCase()].reduce((a,c)=>a+ink(c)+G,0),SP=.13;
+const cells=[],rows=[],src=TEXT.toUpperCase().trim().split(/\s+/);let next=0;
+const slots=[];for(const n in MENU){const m=MENU[n];slots.push([n,n,...m.at]);m.subs.forEach(q=>slots.push([n,q[0],q[1],q[2]]))}
+for(let r=0;r<ROWS;r++){
+ const line=[],todo=slots.filter(q=>q[2]===r);let len=-SP;
+ const add=(text,name)=>{line.push({text,name});len+=wide(text)+SP};
+ while(len<HALF*2){
+  if(todo.length&&-HALF+len+SP>=todo[0][3]){const q=todo.shift();add(q[1],q[0])}
+  else add(src[next++%src.length]);
+ }
+ const gap=SP-(len-HALF*2)/(line.length-1);let x=-HALF;rows[r]=[];
+ for(const word of line){
+  [...word.text.toUpperCase()].forEach((ch,i)=>{const wd=ink(ch),k={r,ch,wd,x:x+wd/2,z:(r-15)*RH,w:word.name?[{name:word.name,text:word.text.toUpperCase(),i}]:[],h:H,b:H,vh:0,col:base.clone(),last:''};x+=wd+G;cells.push(k);rows[r].push(k)});
+  x+=Math.max(.06,gap);
+ }
+}
+
+// Each glyph is a stack of flat slices, which reads as an extrusion.
+const plane=new THREE.PlaneGeometry(1,CAP).rotateX(-Math.PI/2),groups={},textures={},dummy=new THREE.Object3D(),tmp=new THREE.Color();
+cells.forEach(k=>(groups[k.ch]=groups[k.ch]||[]).push(k));
+for(const ch in groups){
+ const cv=document.createElement('canvas');cv.width=128;cv.height=256;
+ const g=cv.getContext('2d');g.fillStyle='#fff';g.font=PX+'px Anton,Impact,sans-serif';
+ const b=box(ch),sy=256/Math.max(CP,b.a+b.d);
+ g.scale(128/b.w,sy);g.fillText(ch,b.l,Math.min(CP,256/sy-b.d));
+ const tex=new THREE.CanvasTexture(cv);tex.anisotropy=R.capabilities.getMaxAnisotropy();textures[ch]=tex;
+ const mesh=new THREE.InstancedMesh(plane,new THREE.MeshStandardMaterial({map:tex,alphaTest:.42,roughness:.88,metalness:0}),groups[ch].length*L);
+ mesh.frustumCulled=false;field.add(mesh);
+ groups[ch].forEach((k,i)=>{k.mesh=mesh;k.at=i*L});
+}
+function draw(k,tint,glow){
+ const key=k.h.toFixed(3)+k.col.getHexString()+(tint?glow.toFixed(2):'');if(key===k.last)return;k.last=key;
+ for(let l=0;l<L;l++){
+  dummy.position.set(k.x,k.h*(l+1)/L,k.z);dummy.scale.x=k.wd;dummy.updateMatrix();k.mesh.setMatrixAt(k.at+l,dummy.matrix);
+  k.mesh.setColorAt(k.at+l,(tint?tmp.copy(k.col).lerp(tint,glow):tmp.copy(k.col)).multiplyScalar(l==L-1?1:.24+.42*l/L));
+ }
+ k.mesh.instanceMatrix.needsUpdate=true;k.mesh.instanceColor.needsUpdate=true;
+}
+
+// Soft shadows under raised letters.
+const shadows=cells.filter(k=>k.w.length).map(k=>{
+ const mat=new THREE.MeshBasicMaterial({map:textures[k.ch],color:0x241d16,transparent:true,opacity:.16,depthWrite:false});
+ const parts=[1,2,3,4,5].map(()=>{const q=new THREE.Mesh(plane,mat);q.scale.x=k.wd;field.add(q);return q});
+ return {k,parts};
+});
+scene.fog=new THREE.Fog(0xd8d1c3,24,66);
+
+// The orb, with bands so you can see it roll.
+const sc=document.createElement('canvas');sc.width=256;sc.height=128;const s=sc.getContext('2d');
+s.fillStyle='#292724';s.fillRect(0,0,256,128);s.fillStyle='#f3efe6';s.fillRect(0,56,256,16);s.fillRect(60,0,12,128);s.fillStyle='#e8622c';s.fillRect(188,0,12,128);
+const RAD=.5,orb=new THREE.Mesh(new THREE.SphereGeometry(RAD,40,24),new THREE.MeshStandardMaterial({map:new THREE.CanvasTexture(sc),roughness:.3}));
+orb.position.set(-3,H+RAD,0);field.add(orb);
+scene.add(new THREE.HemisphereLight(0xffffff,0x51483d,.92));
+const sun=new THREE.DirectionalLight(0xffffff,2.5);sun.position.set(-7,13,8);scene.add(sun);
+const fill=new THREE.DirectionalLight(0xe4e9f2,.52);fill.position.set(8,5,-7);scene.add(fill);
+
+const target=orb.position.clone(),vel=new THREE.Vector3(),ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),top=new THREE.Plane(new THREE.Vector3(0,1,0),-H),keys={},axis=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
+const ripples=[],crest=new THREE.Color();
+const ripple=(x,z,amp,speed,color)=>{if(!calm){ripples.push({x,z,amp,speed,color,t:performance.now()});if(ripples.length>8)ripples.shift()}};
+let wipe=null,hover=null,dwell=0,risen=null,flood=null;
+const cellAt=p=>{const row=rows[Math.round(p.z/RH)+15];return row&&row.find(k=>Math.abs(p.x-k.x)<=k.wd/2+G)||null};
+const first=n=>cells.find(k=>k.w.some(q=>q.name===n&&q.text===n.toUpperCase()));
+function point(e){
+ ndc.set(e.clientX/R.domElement.clientWidth*2-1,1-e.clientY/R.domElement.clientHeight*2);ray.setFromCamera(ndc,cam);
+ const p=ray.ray.intersectPlane(top,new THREE.Vector3());if(p)target.copy(field.worldToLocal(p));
+}
+function select(name,from){
+ wipe=null;ripple(from.x,from.z,1.6,14,MENU[name].c);
+ flood={name,x:from.x,z:from.z,t:performance.now()};risen=null;
+ const m=MENU[name],p=$('#panel');p.hidden=false;p.innerHTML='<h1>'+name+'</h1>';
+ m.subs.forEach(([t,,,url])=>{const el=document.createElement(url?'a':'button');el.textContent=t;if(url){el.href=url;el.target='_blank';el.rel='noopener'}p.append(el)});
+ const b=document.createElement('button');b.textContent='Close';b.onclick=close;p.append(b);
+}
+function close(){if(flood){wipe={x:flood.x,z:flood.z,t:performance.now()};ripple(flood.x,flood.z,1.3,14)}flood=null;risen=null;dwell=0;$('#panel').hidden=true}
+for(const n in MENU){const b=document.createElement('button');b.textContent=n;b.onclick=()=>{const k=first(n);target.set(k.x,H,k.z);select(n,k)};$('#nav').append(b)}
+let down=null;
+R.domElement.onpointermove=point;
+R.domElement.onpointerdown=e=>{point(e);down=[e.clientX,e.clientY]};
+R.domElement.onpointerup=e=>{
+ if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>10)return;
+ const k=cellAt(target);if(k&&k.w.length)select(k.w[0].name,k);else ripple(target.x,target.z,1,11);
+};
+addEventListener('keydown',e=>{
+ if(e.key==='Escape')close();
+ if(e.key.startsWith('Arrow'))e.preventDefault();
+ keys[e.key.toLowerCase()]=1;
+ if(e.key==='Enter'&&e.target===document.body){const k=cellAt(orb.position);if(k&&k.w.length)select(k.w[0].name,k)}
+});
+addEventListener('keyup',e=>delete keys[e.key.toLowerCase()]);
+function size(){
+ const w=innerWidth,h=innerHeight;R.setSize(w,h,false);cam.aspect=w/h;
+ const portrait=w<h, fov=portrait?35:30;cam.fov=fov;
+ const d=Math.min(38,Math.max(17,(portrait?5.8:8.2)/(Math.tan(fov*Math.PI/360)*cam.aspect)));
+ cam.position.set(0,d*.92,d*.43);cam.lookAt(0,0,.1);cam.updateProjectionMatrix();if(scene.fog){scene.fog.near=d*1.05;scene.fog.far=d*2.65}
+}
+addEventListener('resize',size);size();
+
+var calm=matchMedia('(prefers-reduced-motion: reduce)').matches,clock=new THREE.Clock();
+R.setAnimationLoop(()=>{
+ const dt=Math.min(clock.getDelta(),.025),now=performance.now();
+ const kx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),kz=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
+ if(kx||kz){target.x=orb.position.x+kx*1.6;target.z=orb.position.z+kz*1.6}
+ // spring toward the pointer for a bit of momentum
+ vel.x+=((target.x-orb.position.x)*19-vel.x*7.8)*dt;vel.z+=((target.z-orb.position.z)*19-vel.z*7.8)*dt;
+ vel.clampLength(0,11);
+ orb.position.x+=vel.x*dt;orb.position.z+=vel.z*dt;
+ const speed=Math.hypot(vel.x,vel.z);
+ if(speed>.01){axis.set(vel.z,0,-vel.x).normalize();orb.rotateOnWorldAxis(axis,speed*dt/RAD)}
+
+ const under=cellAt(orb.position),w=under&&under.w[0];
+ const id=w?w.name+':'+w.text:null;
+ if(id!==hover){hover=id;dwell=0}else if(id)dwell+=dt;
+ if(!flood){
+  if(w&&dwell>.45&&(!risen||risen.id!==id)){risen={id,text:w.text,from:w.i,t:now};ripple(under.x,under.z,.8,11,MENU[w.name].c)}
+  if(risen&&!w){const near=cells.some(k=>k.w.some(q=>q.name+':'+q.text===risen.id)&&Math.hypot(k.x-orb.position.x,k.z-orb.position.z)<1.4);if(!near)risen=null}
+ }
+ const ease=calm?1:1-Math.exp(-dt*8.5);
+ while(ripples.length&&now-ripples[0].t>4200)ripples.shift();
+ for(const k of cells){
+  let h=H,col=base,hit;
+  if(flood){
+   const m=MENU[flood.name],reach=(now-flood.t)*.014;
+   if(Math.hypot(k.x-flood.x,k.z-flood.z)<reach||calm){
+    hit=k.w.find(q=>q.name===flood.name);
+    col=tmpFlood.set(m.c);
+    if(hit)h=hit.text===flood.name.toUpperCase()?3.8:2;
+   }
+  }else if(risen){
+   hit=k.w.find(q=>q.name+':'+q.text===risen.id);
+   if(hit&&now-risen.t>Math.abs(hit.i-risen.from)*70){h=3.2;col=tmpFlood.set(MENU[hit.name].c)}
+   else if(!hit){h=.14;col=tmpFlood.set(MENU[risen.id.split(':')[0]].c).lerp(base,.86)}
+  }
+  if(wipe&&!flood&&Math.hypot(k.x-wipe.x,k.z-wipe.z)>(now-wipe.t)*.014)col=tmpFlood.copy(k.col);
+  const d=Math.hypot(k.x-orb.position.x,k.z-orb.position.z);
+  if(!hit&&d<1.75)h*=.12+.88*Math.pow(d/1.75,2.15);
+  let wave=0,glow=0,tint;
+  for(const q of ripples){
+   const age=(now-q.t)/1000,off=Math.hypot(k.x-q.x,k.z-q.z)-q.speed*age;if(off>1.6||off<-8)continue;
+   // A broad, eased swell with a soft leading shoulder and a trailing wake.
+   const front=Math.exp(-Math.pow((off-.12)/1.05,2));
+   const wake=Math.exp(-Math.max(0,-off)*.22)*Math.exp(-Math.pow(Math.min(0,off)/5.2,2));
+   const oscillation=.18*Math.sin(off*2.05)*Math.exp(-Math.abs(off)*.24);
+   const v=q.amp*Math.exp(-age*.48)*(front*.92+wake*oscillation);
+   wave+=v;if(q.color&&v>glow){glow=v;tint=q.color}
+  }
+  // Critically damped per-glyph motion: the surface has weight without snapping.
+  const stiffness=calm?1:78,damping=calm?1:17;
+  const targetHeight=h+wave;
+  k.vh+=(targetHeight-k.h)*stiffness*dt-k.vh*damping*dt;
+  k.h+=k.vh*dt;
+  k.h=Math.max(.045,k.h);
+  k.b+=(h-k.b)*ease;
+  k.col.lerp(col,1-Math.exp(-dt*(calm?60:5.5)));
+  draw(k,tint&&crest.set(tint),Math.min(.7,glow));
+ }
+ if(wipe&&now-wipe.t>4200)wipe=null;
+ for(const {k,parts} of shadows){const lift=k.h-H-.15;parts.forEach((q,i)=>{const t=(i+1)/5;q.visible=lift>0;q.position.set(k.x+lift*.6*t,.17+i*.003,k.z+lift*.3*t)})}
+ const floor=cellAt(orb.position);
+ orb.position.y+=((floor?floor.h:H)+RAD-orb.position.y)*1-Math.exp(-dt*9.5);
+ scene.background.copy(ground);if(flood)scene.background.set(MENU[flood.name].c).lerp(ground,.68);
+  scene.fog.color.copy(base);if(flood)scene.fog.color.set(MENU[flood.name].c).lerp(base,.72);
+ R.render(scene,cam);
+});
+}
+const tmpFlood=new THREE.Color();
+document.fonts.load('160px Anton').then(start,start);setTimeout(start,2500);
+</script>
+</body>
+</html>
