@@ -7837,18 +7837,42 @@ function myHead() {
 /* ---------- terrain ---------- */
 /* Endless terrain with level, slope, and oasis material variants. */
 var oasisMix = { value: 0 };
+/* Night ice (Glass scheme): one tileable map, built the first time it is needed. R surface cracks, G depth/frost, B deep cracks */
+function makeIceTex() {
+  var N = COARSE ? 256 : 512, d = new Uint8Array(N * N * 4);
+  function h(i, j, P, k) { var v = Math.sin((((i % P) + P) % P) * 127.1 + (((j % P) + P) % P) * 311.7 + k * 74.7) * 43758.5453; return v - Math.floor(v); }
+  function noise(x, y, P) { var i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, u = fx*fx*(3-2*fx), v = fy*fy*(3-2*fy);
+    var a = h(i,j,P,1), b = h(i+1,j,P,1), c = h(i,j+1,P,1), e = h(i+1,j+1,P,1); return a + (b-a)*u + (c-a)*v + (a-b-c+e)*u*v; }
+  function crack(x, y, P, k, w) { var i = Math.floor(x), j = Math.floor(y), a = 9, b = 9;
+    for (var n = -1; n <= 1; n++) for (var m = -1; m <= 1; m++) { var px = i+m+h(i+m,j+n,P,k) - x, py = j+n+h(i+m,j+n,P,k+5) - y, r = Math.sqrt(px*px+py*py); if (r < a) { b = a; a = r; } else if (r < b) b = r; }
+    return Math.max(0, 1 - (b - a) / w); }
+  for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) {
+    var u = x / N, v = y / N, q = (y * N + x) * 4;
+    var wx = noise(u*16, v*16, 16) * .35, wy = noise(u*16 + 7, v*16 + 3, 16) * .35;
+    var g = noise(u*4, v*4, 4)*.55 + noise(u*12, v*12, 12)*.3 + noise(u*48, v*48, 48)*.15;
+    d[q] = 255 * crack(u*4 + wx, v*4 + wy, 4, 2, .045) * Math.min(1, noise(u*8, v*8, 8) * 1.6);
+    d[q+1] = 255 * g;
+    d[q+2] = 255 * crack(u*7 + wx, v*7 + wy, 7, 9, .09);
+    d[q+3] = 255;
+  }
+  var t = new T.DataTexture(d, N, N); t.wrapS = t.wrapT = T.RepeatWrapping; t.magFilter = T.LinearFilter; t.minFilter = T.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
+  return t;
+}
 function makeGroundMat() {
   // Flat / Slopes / PROG use a light architectural ground. The lunar globe
   // retains its independent regolith + crater shader/material.
   var li = { value: 0 };
   var m = new T.MeshPhongMaterial({ color: 0xffffff, specular: 0x111111, shininess: 10 });
   m.userData.uLi = li; // retained for the existing terrain-mode controls
+  var ice = m.userData.ice = { uIce: { value: 0 }, tIce: { value: null }, uIceNight: { value: 0 } };
   m.onBeforeCompile = function (sh) {
+    sh.uniforms.uIce = ice.uIce; sh.uniforms.tIce = ice.tIce; sh.uniforms.uIceNight = ice.uIceNight;
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec2 vGridWorld;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvec4 gridWp = modelMatrix * vec4(transformed, 1.0); vGridWorld = gridWp.xz;");
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec2 vGridWorld;")
+      .replace("#include <common>", "#include <common>\nvarying vec2 vGridWorld;\nuniform float uIce;\nuniform float uIceNight;\nuniform sampler2D tIce;")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += iceGlow;\n#if NUM_DIR_LIGHTS > 0\nif (iceDay > 0.0) {\n vec3 sn = normalize(normal + mat3(viewMatrix) * iceSlope * 1.6);\n float sd = max(dot(reflect(-normalize(vViewPosition), sn), directionalLights[0].direction), 0.0);\n totalEmissiveRadiance += directionalLights[0].color * (pow(sd, 220.0) * 0.9 + pow(sd, 18.0) * 0.12) * iceDay;\n}\n#endif")
       .replace("#include <map_fragment>", "#include <map_fragment>\n" + [
         "vec2 fineCell = vGridWorld / 5.0;",
         "vec2 fineFW = max(fwidth(fineCell), vec2(1e-5));",
@@ -7863,7 +7887,32 @@ function makeGroundMat() {
         "vec3 groundMajor = vec3(0.49, 0.54, 0.58);",
         "vec3 groundColor = mix(groundBase, groundFine, fineLine * 0.48);",
         "groundColor = mix(groundColor, groundMajor, majorLine * 0.62);",
-        "diffuseColor.rgb = groundColor;"
+        "diffuseColor.rgb = groundColor;",
+        "vec3 iceGlow = vec3(0.0), iceSlope = vec3(0.0);",
+        "float iceDay = 0.0;",
+        "if (uIce > 0.5) {",
+        "  vec3 iw = vec3(vGridWorld.x, 0.0, vGridWorld.y);",
+        "  vec3 wp = (inverse(viewMatrix) * vec4(-vViewPosition, 1.0)).xyz;",
+        "  vec3 V = normalize(cameraPosition - wp);",
+        "  vec2 iuv = iw.xz / 12.0, par = V.xz / max(V.y, 0.3);",
+        "  vec4 top = texture2D(tIce, iuv);",
+        "  float mid = texture2D(tIce, iuv - par * (0.025 + 0.03 * top.g)).b;",
+        "  float low = texture2D(tIce, iuv * 0.6 + vec2(0.37, 0.61) - par * 0.07).b;",
+        "  float cloud = texture2D(tIce, iuv * 0.35 - par * 0.035).g;",
+        "  vec3 col = mix(vec3(0.004, 0.014, 0.035), vec3(0.025, 0.11, 0.17), smoothstep(0.25, 0.8, cloud));",
+        "  col += vec3(0.07, 0.22, 0.32) * mid * 0.6 + vec3(0.02, 0.09, 0.16) * low * 0.7;",
+        "  col += vec3(0.45, 0.68, 0.8) * top.r * 0.55 + vec3(0.10, 0.17, 0.22) * smoothstep(0.62, 0.85, top.g);",
+        "  col += vec3(0.04, 0.12, 0.18) * pow(1.0 - clamp(V.y, 0.0, 1.0), 4.0);",
+        "  col += vec3(0.09, 0.16, 0.22) * max(fineLine * 0.35, majorLine * 0.6);",
+        "  vec3 dayCol = mix(vec3(0.30, 0.55, 0.70), vec3(0.70, 0.84, 0.90), smoothstep(0.25, 0.8, cloud));",
+        "  dayCol = mix(dayCol, vec3(0.07, 0.30, 0.48), clamp(mid * 0.55 + low * 0.5, 0.0, 0.8));",
+        "  dayCol = mix(dayCol, vec3(1.0), clamp(top.r * 0.8 + smoothstep(0.6, 0.85, top.g) * 0.5, 0.0, 1.0));",
+        "  dayCol = mix(dayCol, vec3(0.75, 0.88, 0.96), pow(1.0 - clamp(V.y, 0.0, 1.0), 4.0));",
+        "  dayCol *= 1.0 - max(fineLine * 0.12, majorLine * 0.25);",
+        "  iceDay = 1.0 - smoothstep(0.0, 1.0, uIceNight);",
+        "  diffuseColor.rgb = mix(col, dayCol, iceDay); iceGlow = mix(col * 0.3, dayCol * 0.12, iceDay);",
+        "  iceSlope = vec3(top.g - texture2D(tIce, iuv + vec2(0.006, 0.0)).g, 0.0, top.g - texture2D(tIce, iuv + vec2(0.0, 0.006)).g);",
+        "}"
       ].join("\n"));
   };
   return m;
@@ -8410,7 +8459,14 @@ var OFF = new Float32Array(TW);
 for (var oi = 0; oi < TW; oi++) { var ot = oi - NS/2, oa = Math.abs(ot); OFF[oi] = (ot < 0 ? -1 : 1) * (oa <= 36 ? oa*CS : 36*CS + (oa - 36)*CS*(1 + (oa - 36)*.11)); }
 var INVDX = new Float32Array(TW); for (var ii = 0; ii < TW; ii++) INVDX[ii] = 1 / (OFF[Math.min(ii + 1, NS)] - OFF[Math.max(ii - 1, 0)]);
 var terrain = new T.Mesh(tg, makeGroundMat()); ENV.classic = terrain.material; ENV.mat = terrain.material; // sandbox: level asphalt only
-terrain.receiveShadow = true; terrain.frustumCulled = true; scene.add(terrain);
+terrain.receiveShadow = true;
+terrain.onBeforeRender = function () {
+  var m = terrain.material, ice = m.userData && m.userData.ice; if (!ice) return;
+  ice.uIceNight.value = ENV.nightK || 0;
+  var on = window.__SX_ICE ? 1 : 0; if (on === ice.uIce.value) return;
+  if (on && !ice.tIce.value) ice.tIce.value = makeIceTex();
+  ice.uIce.value = on; m.shininess = on ? 90 : 10; m.specular.setHex(on ? 0x33506a : 0x111111); m.uniformsNeedUpdate = true;
+}; terrain.frustumCulled = true; scene.add(terrain);
 if (typeof oasisMix !== "undefined") oasisMix.value = 0;
 terrain.material = ENV.classic;
 
@@ -13083,6 +13139,7 @@ var ASTRO_GLB_B64="Z2xURgIAAAAAyg8AwG8AAEpTT057ImFzc2V0Ijp7ImdlbmVyYXRvciI6ImdsV
    astroMesh.material=astroMat;
   }
   if(astroOrig){if(m.color&&astroOrig.color)m.color.copy(astroOrig.color);if(m.emissive&&astroOrig.emissive)m.emissive.copy(astroOrig.emissive);if('roughness' in m)m.roughness=astroOrig.roughness;if('metalness' in m)m.metalness=astroOrig.metalness;m.transparent=!!astroOrig.transparent;m.opacity=astroOrig.opacity==null?1:astroOrig.opacity;}
+  window.__SX_ICE=!!T.glass;
   if(T.glass){
    m.map=null;m.emissiveMap=null;m.normalMap=null;installGlassSurface(m);
    if(m.color)m.color.setHex(0xffffff);if(m.emissive)m.emissive.setHex(0x000000);
