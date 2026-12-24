@@ -7864,15 +7864,15 @@ function makeGroundMat() {
   var li = { value: 0 };
   var m = new T.MeshPhongMaterial({ color: 0xffffff, specular: 0x111111, shininess: 10 });
   m.userData.uLi = li; // retained for the existing terrain-mode controls
-  var ice = m.userData.ice = { uIce: { value: 0 }, tIce: { value: null }, uIceNight: { value: 0 } };
+  var ice = m.userData.ice = { uIce: { value: 0 }, tIce: { value: null }, uIceNight: { value: 0 }, uIceTime: { value: 0 } };
   m.onBeforeCompile = function (sh) {
-    sh.uniforms.uIce = ice.uIce; sh.uniforms.tIce = ice.tIce; sh.uniforms.uIceNight = ice.uIceNight;
+    sh.uniforms.uIce = ice.uIce; sh.uniforms.tIce = ice.tIce; sh.uniforms.uIceNight = ice.uIceNight; sh.uniforms.uIceTime = ice.uIceTime;
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec2 vGridWorld;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvec4 gridWp = modelMatrix * vec4(transformed, 1.0); vGridWorld = gridWp.xz;");
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec2 vGridWorld;\nuniform float uIce;\nuniform float uIceNight;\nuniform sampler2D tIce;")
-      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += iceGlow;\n#if NUM_DIR_LIGHTS > 0\nif (iceDay > 0.0) {\n vec3 sn = normalize(normal + mat3(viewMatrix) * iceSlope * 1.6);\n float sd = max(dot(reflect(-normalize(vViewPosition), sn), directionalLights[0].direction), 0.0);\n totalEmissiveRadiance += directionalLights[0].color * (pow(sd, 220.0) * 0.9 + pow(sd, 18.0) * 0.12) * iceDay;\n}\n#endif")
+      .replace("#include <common>", "#include <common>\nvarying vec2 vGridWorld;\nuniform float uIce;\nuniform float uIceNight;\nuniform float uIceTime;\nuniform sampler2D tIce;")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += iceGlow;\n#if NUM_DIR_LIGHTS > 0\nif (iceDay > 0.0) {\n vec3 sn = normalize(normal + mat3(viewMatrix) * iceSlope * 1.6);\n float sd = max(dot(reflect(-normalize(vViewPosition), sn), directionalLights[0].direction), 0.0);\n totalEmissiveRadiance += directionalLights[0].color * (pow(sd, 220.0) * 0.6 + pow(sd, 18.0) * 0.035) * iceDay;\n}\n#endif")
       .replace("#include <map_fragment>", "#include <map_fragment>\n" + [
         "vec2 fineCell = vGridWorld / 5.0;",
         "vec2 fineFW = max(fwidth(fineCell), vec2(1e-5));",
@@ -7912,6 +7912,11 @@ function makeGroundMat() {
         "  iceDay = 1.0 - smoothstep(0.0, 1.0, uIceNight);",
         "  diffuseColor.rgb = mix(col, dayCol, iceDay); iceGlow = mix(col * 0.3, dayCol * 0.12, iceDay);",
         "  iceSlope = vec3(top.g - texture2D(tIce, iuv + vec2(0.006, 0.0)).g, 0.0, top.g - texture2D(tIce, iuv + vec2(0.0, 0.006)).g);",
+        "  float md = length(cameraPosition.xz - wp.xz);",
+        "  float mn = texture2D(tIce, iw.xz / 38.0 + uIceTime * vec2(0.006, 0.003)).g * texture2D(tIce, iw.xz / 17.0 - uIceTime * vec2(0.009, -0.004)).g;",
+        "  float mist = clamp(smoothstep(10.0, 70.0, md) * 0.7 + smoothstep(0.16, 0.45, mn) * 0.45 * smoothstep(3.0, 14.0, md), 0.0, 0.82);",
+        "  vec3 mistCol = mix(vec3(0.07, 0.12, 0.18), vec3(0.72, 0.80, 0.86), iceDay);",
+        "  iceGlow = mix(iceGlow, mistCol * mix(1.0, 0.55, iceDay), mist); diffuseColor.rgb *= 1.0 - mist; iceDay *= 1.0 - mist;",
         "}"
       ].join("\n"));
   };
@@ -8459,10 +8464,47 @@ var OFF = new Float32Array(TW);
 for (var oi = 0; oi < TW; oi++) { var ot = oi - NS/2, oa = Math.abs(ot); OFF[oi] = (ot < 0 ? -1 : 1) * (oa <= 36 ? oa*CS : 36*CS + (oa - 36)*CS*(1 + (oa - 36)*.11)); }
 var INVDX = new Float32Array(TW); for (var ii = 0; ii < TW; ii++) INVDX[ii] = 1 / (OFF[Math.min(ii + 1, NS)] - OFF[Math.max(ii - 1, 0)]);
 var terrain = new T.Mesh(tg, makeGroundMat()); ENV.classic = terrain.material; ENV.mat = terrain.material; // sandbox: level asphalt only
+/* Low mist wisps (Glass only): a few camera-facing puffs that stay around the rider. Count is the performance knob. */
+(function () {
+  var list = null, last = 0, day = new T.Color(0xe4f0f8), night = new T.Color(0x52708c);
+  function build() {
+    var N = 64, d = new Uint8Array(N * N * 4);
+    for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) {
+      var u = x / N * 2 - 1, v = y / N * 2 - 1, q = (y * N + x) * 4, f = Math.max(0, 1 - (u*u + v*v));
+      d[q] = d[q+1] = d[q+2] = 255; d[q+3] = 255 * f * f * (.35 + .65 * fbm(x / 11, y / 11, 3));
+    }
+    var t = new T.DataTexture(d, N, N); t.magFilter = t.minFilter = T.LinearFilter; t.needsUpdate = true;
+    list = [];
+    for (var i = 0, n = COARSE ? 7 : 14; i < n; i++) {
+      var sp = new T.Sprite(new T.SpriteMaterial({ map: t, transparent: true, depthWrite: false, opacity: 0 }));
+      sp.userData = { x: Math.random() * 36, z: Math.random() * 36, w: 4 + Math.random() * 3, vx: .25 + Math.random() * .3, vz: (Math.random() - .5) * .25 };
+      sp.scale.set(sp.userData.w, 1.1, 1); sp.visible = false; scene.add(sp); list.push(sp);
+    }
+  }
+  function wrap(v) { return ((v % 36) + 36) % 36 - 18; }
+  function tick(now) {
+    requestAnimationFrame(tick);
+    var on = !!window.__SX_ICE;
+    if (!list) { if (!on) return; build(); }
+    var s = now / 1000, k = ENV.nightK || 0;
+    for (var i = 0; i < list.length; i++) {
+      var sp = list[i], u = sp.userData;
+      if (!on) { sp.visible = false; continue; }
+      var dx = wrap(u.x + u.vx * s - rig.position.x), dz = wrap(u.z + u.vz * s - rig.position.z);
+      sp.position.set(rig.position.x + dx, .55, rig.position.z + dz);
+      /* fade at the edge of the box (hides wrapping) and close to the camera (limits overdraw) */
+      var edge = Math.max(0, Math.min(1, (18 - Math.max(Math.abs(dx), Math.abs(dz))) / 5));
+      var near = Math.max(0, Math.min(1, (cam.position.distanceTo(sp.position) - 4) / 5));
+      var o = edge * near * (.2 + .14 * k);
+      sp.material.opacity = o; sp.material.color.copy(day).lerp(night, k); sp.visible = o > .01;
+    }
+  }
+  requestAnimationFrame(tick);
+})();
 terrain.receiveShadow = true;
 terrain.onBeforeRender = function () {
   var m = terrain.material, ice = m.userData && m.userData.ice; if (!ice) return;
-  ice.uIceNight.value = ENV.nightK || 0;
+  ice.uIceNight.value = ENV.nightK || 0; ice.uIceTime.value = (performance.now() / 1000) % 1000;
   var on = window.__SX_ICE ? 1 : 0; if (on === ice.uIce.value) return;
   if (on && !ice.tIce.value) ice.tIce.value = makeIceTex();
   ice.uIce.value = on; m.shininess = on ? 90 : 10; m.specular.setHex(on ? 0x33506a : 0x111111); m.uniformsNeedUpdate = true;
@@ -8781,7 +8823,7 @@ renderer.domElement.addEventListener("pointerdown", function (e) {
 addEventListener("pointerup", function (e) { if (e.pointerType !== "mouse") return; if (e.button === 0) KEY.Mouse0 = 0; if (e.button === 2) KEY.Mouse2 = 0; });
 addEventListener("contextmenu", function (e) { e.preventDefault(); });
 var pos = new V(), vel = new V(), upS = new V(0,1,0), nv = new V(0,1,0), fwV = new V(), rtV = new V(), fT = new V(), rT = new V(), yV = new V(), zV = new V(), m4 = new T.Matrix4(), UPV = new V(0,1,0);
-var yaw = 0, X = 0, dl = 0, Ss = 0, boostB = 0, boostOn = false, grounded = false, popped = false, camYaw = 0, camVel = new V(), camFov = 60, camZoom = 0, camHold = false, camMode = "chase", camModeT = 0, camHandT = 0, camShakeOff = null;
+var yaw = 0, X = 0, dl = 0, Ss = 0, boostB = 0, boostOn = false, grounded = false, popped = false, camYaw = 0, camVel = new V(), camFov = 60, camZoom = 0, camDrama = 0, camHold = false, camMode = "chase", camModeT = 0, camHandT = 0, camShakeOff = null;
 var progSingularityActive = false;
 function respawn() { RD = null; if (typeof CLK !== "undefined" && CLK) CLK.reset();
   // High start + true downhill facing for every landscape:
@@ -10436,8 +10478,11 @@ function camUpdate(dt) {
   // Chase: tight third-person behind. Iso: further back, higher, fixed rear-elevated angle (~45°).
   // Spacebar hold: tighten the chase framing around the rider without changing
   // the camera's heading or follow target. Blend out smoothly on release.
-  var chaseDist = (7 + Ss*.5 + boostB*.6) * (1 - .48*zk);
-  var chaseH = (2.8 + Ss*.4)*(1 - .36*zk);
+  /* Speed drama (chase only). Tune: speed range in m/s, low height, closeness. */
+  var dk = cl((vel.length() - 5) / (28 - 5), 0, 1);
+  camDrama = damp(camDrama, dk*dk*(3 - 2*dk), 2.5, dt);
+  var chaseDist = (7 + Ss*.5 + boostB*.6) * (1 - .10*camDrama) * (1 - .48*zk);
+  var chaseH = lerp(2.8 + Ss*.4, 1.15, camDrama)*(1 - .36*zk);
   var isoDist = 13.5 + Ss*.35;          // longer lever arm
   var isoH = 9.2 + Ss*.25;              // bird's-eye height
   var dist = chaseDist + (isoDist - chaseDist) * iso;
@@ -10447,6 +10492,7 @@ function camUpdate(dt) {
   height = lerp(height, 1.65, hh);
 
   var spring = lerp(90 - 35*iso, 130, hh), dampK = lerp(14 - 4*iso, 18, hh);
+  lead = lerp(lead, .11, camDrama * (1 - iso));   // stops the follow spring trailing farther back at speed
   lead = lerp(lead, .9 * dampK / spring, hh);   // cancel most of the spring lag so it stays close at speed
   var want = new V(
     pos.x - Math.sin(camYaw)*dist + vel.x*lead,
@@ -10461,7 +10507,7 @@ function camUpdate(dt) {
   // Slightly softer spring in iso so the elevated view doesn't jitter
   camVel.addScaledVector(want.sub(cam.position), spring*dt).addScaledVector(camVel, -dampK*dt);
   cam.position.addScaledVector(camVel, dt);
-  cam.position.y = Math.max(cam.position.y, terrH(cam.position.x, cam.position.z) + 1.2 - .5*hh + 2.5*iso);
+  cam.position.y = Math.max(cam.position.y, terrH(cam.position.x, cam.position.z) + 1.2 - .5*hh - .45*camDrama*(1 - iso)*(1 - hh) + 2.5*iso);
 
   cam.up.set(0,1,0);
   // Chase looks slightly ahead at board height; iso looks down toward the rider from the elevated rear angle
@@ -13776,13 +13822,34 @@ var SXPOST = (function () {
     "vec3 g(vec2 o){ return texture2D(tS, vUv + o*uTx).rgb; }" +
     "void main(){ vec3 s = g(vec2(-2.,0.)) + g(vec2(-1.,1.))*2. + g(vec2(0.,2.)) + g(vec2(1.,1.))*2. + g(vec2(2.,0.)) + g(vec2(1.,-1.))*2. + g(vec2(0.,-2.)) + g(vec2(-1.,-1.))*2.;" +
     " gl_FragColor = vec4(s/12., 1.); }", Uu, true);
-  var UC = { tS: { value: null }, tB: { value: null }, uBloom: { value: .55 }, uExp: { value: 1.8 }, uVig: { value: .32 }, uGrain: { value: .010 }, uT: { value: 0 }, uWarm: { value: 1 } };
-  var mComp = mat(DEC + "uniform sampler2D tS, tB; uniform float uBloom, uExp, uVig, uGrain, uT, uWarm; varying vec2 vUv;" +
+  /* Dirty lens flare: ghosts + halo from the bloom buffer, plus smudges that light up where the bloom is */
+  var Uf = { tS: { value: null } }, fl = null;
+  var mFlare = mat("uniform sampler2D tS; varying vec2 vUv;" +
+    "vec3 br(vec2 p){ vec3 c = max(texture2D(tS, p).rgb - .25, 0.); return min(c, vec3(6.)) * max(0., 1. - length(p - .5)*1.6); }" +
+    "void main(){ vec2 f = 1. - vUv, g = .5 - f; vec3 r = br(f + g*.25)*vec3(.6,.8,1.) + br(f + g*.6)*vec3(.9,.6,1.) + br(f + g*1.15)*vec3(.5,1.,.8) + br(f + g*1.55)*vec3(1.,.7,.45);" +
+    " vec2 d = normalize(g + 1e-5) * .42; r += vec3(br(f + d*1.03).r, br(f + d).g, br(f + d*.97).b) * .8; gl_FragColor = vec4(r, 1.); }", Uf);
+  function makeDirt() {
+    var N = 512, cv = document.createElement("canvas"); cv.width = cv.height = N;
+    var g = cv.getContext("2d"), seed = 7, i;
+    function r() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+    g.fillStyle = "#000"; g.fillRect(0, 0, N, N); g.globalCompositeOperation = "lighter";
+    function blob(x, y, R, a, rim) { var q = g.createRadialGradient(x, y, 0, x, y, R);
+      q.addColorStop(0, "rgba(255,255,255," + a + ")"); q.addColorStop(rim, "rgba(255,255,255," + a * (rim > .5 ? 1.5 : .4) + ")"); q.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = q; g.beginPath(); g.arc(x, y, R, 0, 6.2832); g.fill(); }
+    for (i = 0; i < 28; i++) blob(r()*N, r()*N, 30 + r()*80, .04 + r()*.06, .4);     // smudges
+    for (i = 0; i < 90; i++) blob(r()*N, r()*N, 5 + r()*r()*30, .08 + r()*.18, .82); // bokeh discs
+    for (i = 0; i < 700; i++) blob(r()*N, r()*N, .6 + r()*2.2, .15 + r()*.45, .5);   // dust
+    return new T.CanvasTexture(cv);
+  }
+  var UC = { tF: { value: null }, tW: { value: null }, tD: { value: makeDirt() }, uFlare: { value: .18 }, uDirt: { value: .7 }, uGlare: { value: 1 }, tS: { value: null }, tB: { value: null }, uBloom: { value: .55 }, uExp: { value: 1.8 }, uVig: { value: .32 }, uGrain: { value: .010 }, uT: { value: 0 }, uWarm: { value: 1 } };
+  var mComp = mat(DEC + "uniform sampler2D tS, tB, tF, tW, tD; uniform float uFlare, uDirt, uGlare, uBloom, uExp, uVig, uGrain, uT, uWarm; varying vec2 vUv;" +
     "vec3 neutral(vec3 c){ float x = min(c.r, min(c.g, c.b)); float off = x < .08 ? x - 6.25*x*x : .04; c -= off;" +
     " float pk = max(c.r, max(c.g, c.b)); const float st = .76; if (pk < st) return c; float d = 1. - st; float np = 1. - d*d/(pk + d - st); c *= np/pk;" +
     " float g = 1. - 1./(.15*(pk - np) + 1.); return mix(c, vec3(np), g); }" +
     "float hh(vec2 p){ vec3 q = fract(vec3(p.xyx)*.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y)*q.z); }" +
-    "void main(){ vec3 c = texture2D(tS, vUv).rgb; c += texture2D(tB, vUv).rgb * uBloom; c *= uExp;" +
+    "void main(){ vec3 c = texture2D(tS, vUv).rgb; c += texture2D(tB, vUv).rgb * uBloom * uGlare; vec3 dirt = texture2D(tD, vUv).rgb; vec3 lens = texture2D(tF, vUv).rgb * uFlare * (.6 + 2.*dirt) + min(texture2D(tW, vUv).rgb, vec3(1.5)) * dirt * uDirt;" +
+    /* soft limit, and back off where the picture is already bright so the lens can't white it out */
+    " lens /= 1. + 2.*lens; c += lens * (1. - .85*smoothstep(.15, .8, max(c.r, max(c.g, c.b)))); c *= uExp;" +
     " c = neutral(c);" +
     " float l = dot(c, vec3(.2126,.7152,.0722));" +                                   // split-tone: cool shadows, warm highlights
     " c *= mix(vec3(.96,.99,1.05), vec3(1.05,1.0,.93), smoothstep(.05,.7,l)*uWarm + (1.-uWarm)*.5);" +
@@ -13796,10 +13863,11 @@ var SXPOST = (function () {
       rt.samples = COARSE ? 4 : 2; }
     rt.setSize(w, h);
     var i, bw = Math.max(2, w >> 1), bh = Math.max(2, h >> 1);
+    if (!fl) fl = new T.WebGLRenderTarget(1, 1, HF); fl.setSize(Math.max(2, w >> 2), Math.max(2, h >> 2));
     for (i = 0; i < LV; i++) { if (!bl[i]) bl[i] = new T.WebGLRenderTarget(bw, bh, HF); bl[i].setSize(bw, bh); bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); }
   }
   function pass(m, target) { quad.material = m; renderer.setRenderTarget(target); renderer.render(sc, camO); }
-  var tm = 0;
+  var tm = 0, fwd = new T.Vector3();
   function render(t) {
     if (!on) { renderer.render(scene, cam); return; }
     size();
@@ -13809,6 +13877,12 @@ var SXPOST = (function () {
     U.tS.value = rt.texture; U.uTx.value.set(.5 / W, .5 / H); pass(mPre, bl[0]);
     var i; for (i = 1; i < LV; i++) { Ud.tS.value = bl[i - 1].texture; Ud.uTx.value.set(1 / bl[i - 1].width, 1 / bl[i - 1].height); pass(mDown, bl[i]); }
     for (i = LV - 1; i > 0; i--) { Uu.tS.value = bl[i].texture; Uu.uTx.value.set(.5 / bl[i].width, .5 / bl[i].height); pass(mUp, bl[i - 1]); }
+    Uf.tS.value = bl[1].texture; pass(mFlare, fl); UC.tF.value = fl.texture; UC.tW.value = bl[2].texture;
+    /* ease flare, dirt and glow when the camera faces the sun */
+    cam.getWorldDirection(fwd);
+    var fk = Math.max(0, Math.min(1, ((fwd.x*sunDir.x + fwd.z*sunDir.z) / (Math.hypot(fwd.x, fwd.z) * Math.hypot(sunDir.x, sunDir.z) + 1e-5) - .5) / .45));
+    var sm = fk*fk*(3 - 2*fk);
+    UC.uFlare.value = .18 * (1 - .7*sm); UC.uDirt.value = .7 * (1 - .7*sm); UC.uGlare.value = 1 - .45*sm;
     UC.tS.value = rt.texture; UC.tB.value = bl[0].texture; UC.uT.value = (tm += .016);
     pass(mComp, null);
     renderer.autoClear = ac;
