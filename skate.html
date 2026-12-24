@@ -10518,16 +10518,21 @@ var CHAR_SCHEMES = {
   },
   pink: {
     label: "PINK",
-    pal: [null, [255, 224, 0], [248, 248, 250], [214, 170, 0], [240, 236, 226], [200, 190, 170], [26, 26, 30]],
+    pal: [null, [255, 66, 168], [255, 222, 0], [196, 26, 115], [26, 26, 30], [18, 18, 20], [26, 26, 30]],
     cape: { base: 0xff2f9e, dust: 0xc41a73, edge: 0x7a0b45, sss: 0xff9ad0 }
   },
   white: {
     label: "WHITE",
     pal: [null, [246, 247, 249], [242, 243, 246], [232, 234, 238], [250, 250, 252], [242, 242, 245], [250, 250, 252]],
     cape: { base: 0xf7f8fa, dust: 0xe6e8ec, edge: 0xd0d4da, sss: 0xffffff }
+  },
+  glass: {
+    label: "GLASS",
+    pal: [null, [120, 180, 220], [60, 90, 130], [180, 220, 245], [20, 24, 36], [240, 244, 250], [20, 24, 36]],
+    cape: { base: 0x8cc8f0, dust: 0x4a7a9a, edge: 0x1c3448, sss: 0xd8f0ff }
   }
 };
-var CHAR_SCHEME_ORDER = ["red", "blue", "black", "pink", "white"];
+var CHAR_SCHEME_ORDER = ["red", "blue", "black", "pink", "white", "glass"];
 var charScheme = "red";
 var colorBtn = document.getElementById("bColor");
 function applyCharScheme(name) {
@@ -10706,9 +10711,13 @@ var AMBIENT_SKATERS = (function () {
   /* ---- astronaut bodies for the followers (no capes): replay the lead astronaut's bone poses ---- */
   var SUITS = { pink: 'vec3(1.0,0.10,0.42)', yellow: 'vec3(0.98,0.62,0.015)' };
   var astroNodes = null, AH = null;
+  /* where the lead's body sits relative to his board rig; on foot it turns and shifts on its own */
+  var AREL = new Float32Array(CAP * 16), _rel = new T.Matrix4(), _inv = new T.Matrix4();
   function recordSuit(idx) {
     if (!astroReady || !astroSkinned) return;
     if (!AH) { astroNodes = astroSkinned.skeleton.bones; AH = new Float32Array(CAP * astroNodes.length * 7); hStart = 0; hCount = 1; hStart = idx; }
+    rig.updateMatrixWorld(true); astro.updateMatrixWorld(true);
+    AREL.set(_rel.multiplyMatrices(_inv.copy(rig.matrixWorld).invert(), astro.matrixWorld).elements, idx * 16);
     for (var i = 0, b = idx * astroNodes.length * 7; i < astroNodes.length; i++, b += 7) {
       var p = astroNodes[i].position, q = astroNodes[i].quaternion;
       AH[b] = p.x; AH[b + 1] = p.y; AH[b + 2] = p.z; AH[b + 3] = q.x; AH[b + 4] = q.y; AH[b + 5] = q.z; AH[b + 6] = q.w;
@@ -10730,6 +10739,7 @@ var AMBIENT_SKATERS = (function () {
   }
   function poseSuit(n, a0, a1, f) {
     if (!n.suit) return;
+    n.suit.rel = (f < 0.5 ? a0 : a1) / stride * 16;
     var w = n.suit.bones.length * 7, b0 = a0 / stride * w, b1 = a1 / stride * w;
     for (var i = 0; i < n.suit.bones.length; i++, b0 += 7, b1 += 7) {
       var c = n.suit.bones[i];
@@ -10743,7 +10753,10 @@ var AMBIENT_SKATERS = (function () {
     if (!n.suit) return;
     var r = n.suit.root;
     r.visible = n.root.visible;
-    r.position.copy(n.root.position); r.quaternion.copy(n.root.quaternion); r.scale.copy(n.root.scale).multiplyScalar(.01);
+    if (n.suit.rel === undefined) return;
+    r.matrixAutoUpdate = false;
+    r.matrix.multiplyMatrices(n.root.matrixWorld, _rel.fromArray(AREL, n.suit.rel));
+    r.matrixWorldNeedsUpdate = true;
     r.updateMatrixWorld(true);
   }
   function record(dt) {
@@ -12989,8 +13002,9 @@ var ASTRO_GLB_B64="Z2xURgIAAAAAyg8AwG8AAEpTT057ImFzc2V0Ijp7ImdlbmVyYXRvciI6ImdsV
   black:{whiteSuit:false,upper:'vec3(0.012,0.014,0.019)',legs:'vec3(0.018,0.020,0.025)'},
   noir:{whiteSuit:false,upper:'vec3(0.012,0.014,0.019)',legs:'vec3(0.018,0.020,0.025)'},
   lunar:{whiteSuit:true,upper:'vec3(0.96,0.965,0.97)',legs:'vec3(0.93,0.94,0.95)'},
-  pink:{whiteSuit:false,upper:'vec3(1.0,0.82,0.015)',legs:'vec3(0.91,0.92,0.94)'},
-  neon:{neonSuit:true}
+  pink:{whiteSuit:false,upper:'vec3(0.98,0.055,0.39)',legs:'vec3(1.0,0.72,0.01)',gloves:'vec3(0.94,0.95,0.96)',boots:'vec3(0.012,0.012,0.016)'},
+  neon:{neonSuit:true},
+  glass:{glass:true}
 };function buildFabricTexture(){
   /* 64-thread plain weave with a ripstop grid every 8 threads, baked from one height field so the albedo and the normal map agree.
      Tile = 0.5 UV and the suit's UV density is ~0.4 UV/m, so one tile covers ~0.5 m: thread pitch ~8 mm, ripstop squares ~6 cm. */
@@ -13001,7 +13015,9 @@ var ASTRO_GLB_B64="Z2xURgIAAAAAyg8AwG8AAEpTT057ImFzc2V0Ijp7ImdlbmVyYXRvciI6ImdsV
   var scheme=THEMES[cur]||THEMES.default;
   var upper=scheme.upper||(noir?'vec3(0.94,0.945,0.95)':'vec3(0.72,0.018,0.035)');
   var legs=scheme.legs||(noir?'vec3(0.91,0.92,0.93)':'vec3(0.018,0.022,0.030)');
-  var neckC=upper,h0=noir?'1.54':'1.70',h1=noir?'1.68':'1.80',glove=noir?'':'suitColor=mix(suitColor,vec3(0.010,0.010,0.014),smoothstep(0.25,0.6,vSuitGlove));\n';
+  var neckC=upper,h0=noir?'1.54':'1.70',h1=noir?'1.68':'1.80',glove=noir?'':'suitColor=mix(suitColor,'+(scheme.gloves||'vec3(0.010,0.010,0.014)')+',smoothstep(0.25,0.6,vSuitGlove));\n';
+  var boots=scheme.boots?'float suitBoot=suitLegs*(1.0-smoothstep(0.30,0.32,vSuitPos.y));\nsuitColor=mix(suitColor,'+scheme.boots+',suitBoot);\n':'';
+  var bootDust=scheme.boots?'*(1.0-0.85*suitBoot)':'';
   var visor=goldVisor?'vec3(0.92,0.57,0.12)':'vec3(0.006,0.009,0.016)';
   var helmetC=cur==='lunar'?'vec3(0.012,0.014,0.020)':'vec3(0.96,0.97,0.98)';
   m.onBeforeCompile=function(sh){
@@ -13009,7 +13025,7 @@ var ASTRO_GLB_B64="Z2xURgIAAAAAyg8AwG8AAEpTT057ImFzc2V0Ijp7ImdlbmVyYXRvciI6ImdsV
    sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vSuitWeights;\nvarying vec3 vSuitPos;\nvarying vec3 vSuitNormal;\nvarying float vSuitGlove;');
    sh.vertexShader=sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvSuitPos=position;\nvSuitNormal=normal;\nvec4 sw=skinWeight;vec4 sj=skinIndex;\nfloat hw=0.0;float lw=0.0;float uw=0.0;float gw=0.0;\nfor(int si=0;si<4;si++){float ji=sj[si];float wi=sw[si];gw+=wi*(1.0-step(0.5,abs(ji-16.0)))+wi*(1.0-step(0.5,abs(ji-22.0)));hw+=wi*(1.0-step(0.5,abs(ji-18.0)));lw+=wi*step(1.5,ji)*(1.0-step(9.5,ji));uw+=wi*(step(9.5,ji)*(1.0-step(16.5,ji))+step(18.5,ji)*(1.0-step(22.5,ji)));}\nvSuitWeights=vec3(hw,lw,uw);\nvSuitGlove=gw;');
    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform float uSuitNight;\nvarying vec3 vSuitWeights;\nvarying vec3 vSuitPos;\nvarying vec3 vSuitNormal;\nvarying float vSuitGlove;\nfloat sh13(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}\nfloat svn(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(sh13(i),sh13(i+vec3(1.,0.,0.)),f.x),mix(sh13(i+vec3(0.,1.,0.)),sh13(i+vec3(1.,1.,0.)),f.x),f.y),mix(mix(sh13(i+vec3(0.,0.,1.)),sh13(i+vec3(1.,0.,1.)),f.x),mix(sh13(i+vec3(0.,1.,1.)),sh13(i+vec3(1.,1.,1.)),f.x),f.y),f.z);}');
-   sh.fragmentShader=sh.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\nfloat suitHead=smoothstep(0.28,0.68,vSuitWeights.x)*smoothstep('+h0+','+h1+',vSuitPos.y);\nfloat suitNeck=smoothstep(0.24,0.56,vSuitWeights.x)*smoothstep(1.34,1.43,vSuitPos.y)*(1.0-smoothstep(1.57,1.66,vSuitPos.y));\nfloat suitLegs=smoothstep(0.16,0.62,vSuitWeights.y);\nfloat suitUpper=smoothstep(0.16,0.62,vSuitWeights.z);\nfloat suitVisor=smoothstep(0.18,0.42,vSuitWeights.x)*smoothstep(0.20,0.42,vSuitNormal.z)*smoothstep(0.30,0.35,vSuitPos.z)*(1.0-smoothstep(0.93,1.0,length((vSuitPos.xy-vec2(0.591,1.79))/vec2(0.146,0.148))));\nvec3 suitColor=mix(vec3(0.94,0.95,0.96),'+legs+',suitLegs);\nsuitColor=mix(suitColor,'+upper+',suitUpper);\nsuitColor=mix(suitColor,'+helmetC+',suitHead);\nsuitColor=mix(suitColor,'+upper+',smoothstep(0.12,0.4,vSuitWeights.x)*(1.0-suitHead));\nsuitColor=mix(suitColor,'+neckC+',suitNeck);\nsuitColor=mix(suitColor,'+upper+',suitNeck*smoothstep(0.04,0.28,-vSuitPos.z)*smoothstep(1.36,1.46,vSuitPos.y)*(1.0-smoothstep(1.66,1.76,vSuitPos.y)));\nsuitColor=mix(suitColor,'+visor+',suitVisor);\n'+glove+'float sDust=(1.0-smoothstep(0.0,0.62,vSuitPos.y))*(0.40+0.60*svn(vSuitPos*11.0));sDust=clamp(sDust+0.18*svn(vSuitPos*3.0)*(1.0-smoothstep(0.0,1.2,vSuitPos.y)),0.0,1.0);\nsuitColor=mix(suitColor,vec3(0.46,0.42,0.37),sDust*0.62*(1.0-suitVisor)*(1.0-suitHead));\ndiffuseColor.rgb*=suitColor;');
+   sh.fragmentShader=sh.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\nfloat suitHead=smoothstep(0.28,0.68,vSuitWeights.x)*smoothstep('+h0+','+h1+',vSuitPos.y);\nfloat suitNeck=smoothstep(0.24,0.56,vSuitWeights.x)*smoothstep(1.34,1.43,vSuitPos.y)*(1.0-smoothstep(1.57,1.66,vSuitPos.y));\nfloat suitLegs=smoothstep(0.16,0.62,vSuitWeights.y);\nfloat suitUpper=smoothstep(0.16,0.62,vSuitWeights.z);\nfloat suitVisor=smoothstep(0.18,0.42,vSuitWeights.x)*smoothstep(0.20,0.42,vSuitNormal.z)*smoothstep(0.30,0.35,vSuitPos.z)*(1.0-smoothstep(0.93,1.0,length((vSuitPos.xy-vec2(0.591,1.79))/vec2(0.146,0.148))));\nvec3 suitColor=mix(vec3(0.94,0.95,0.96),'+legs+',suitLegs);\nsuitColor=mix(suitColor,'+upper+',suitUpper);\nsuitColor=mix(suitColor,'+helmetC+',suitHead);\nsuitColor=mix(suitColor,'+upper+',smoothstep(0.12,0.4,vSuitWeights.x)*(1.0-suitHead));\nsuitColor=mix(suitColor,'+neckC+',suitNeck);\nsuitColor=mix(suitColor,'+upper+',suitNeck*smoothstep(0.04,0.28,-vSuitPos.z)*smoothstep(1.36,1.46,vSuitPos.y)*(1.0-smoothstep(1.66,1.76,vSuitPos.y)));\nsuitColor=mix(suitColor,'+visor+',suitVisor);\n'+glove+boots+'float sDust=(1.0-smoothstep(0.0,0.62,vSuitPos.y))*(0.40+0.60*svn(vSuitPos*11.0));sDust=clamp(sDust+0.18*svn(vSuitPos*3.0)*(1.0-smoothstep(0.0,1.2,vSuitPos.y)),0.0,1.0);\nsuitColor=mix(suitColor,vec3(0.46,0.42,0.37),sDust*0.62*(1.0-suitVisor)*(1.0-suitHead)'+bootDust+');\ndiffuseColor.rgb*=suitColor;');
    sh.fragmentShader=sh.fragmentShader.replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nfloat suitFabric=clamp(max(max(suitLegs,suitUpper),smoothstep(0.12,0.4,vSuitWeights.x)*(1.0-suitHead)*(1.0-suitVisor)),0.0,1.0);\nroughnessFactor=mix(roughnessFactor,0.82,suitFabric);roughnessFactor=mix(roughnessFactor,0.22,suitHead);roughnessFactor=mix(roughnessFactor,0.035,suitVisor);\nmetalnessFactor=mix(metalnessFactor,0.04,suitFabric);metalnessFactor=mix(metalnessFactor,0.18,suitHead);metalnessFactor=mix(metalnessFactor,0.98,suitVisor);');
    sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_maps>','vec3 zNrm0=normal;\n#include <normal_fragment_maps>\nnormal=normalize(mix(zNrm0,normal,clamp(suitFabric,0.0,1.0)));');
    sh.fragmentShader=sh.fragmentShader.replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance+=diffuseColor.rgb*(0.30*uSuitNight);\n');
@@ -13031,13 +13047,47 @@ var ASTRO_GLB_B64="Z2xURgIAAAAAyg8AwG8AAEpTT057ImFzc2V0Ijp7ImdlbmVyYXRvciI6ImdsV
      .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance+=diffuseColor.rgb*(0.12*uSuitNight);\nfloat neonFresnel=pow(1.0-abs(dot(normalize(normal),normalize(vViewPosition))),2.15);\ntotalEmissiveRadiance+=mix(vec3(0.025,0.28,0.48),vec3(0.42,0.025,0.22),neonPanel)*(0.22+0.95*neonFresnel)*(1.0-neonVisor);\nvec2 vq=(vNeonSuitPos.xy-vec2(0.591,1.79))/vec2(0.146,0.148);float vr=length(vq);vec3 vn=normalize(normal);float vFr=pow(1.0-abs(dot(vn,normalize(vViewPosition))),2.0);float vSky=smoothstep(-0.55,0.75,vn.y);float vHe=(vn.y+0.05)*5.0;float vHor=exp(-vHe*vHe);vec3 vg=mix(vec3(0.50,0.27,0.05),vec3(1.0,0.78,0.36),vSky);vg*=1.0-0.45*vHor;vg+=vec3(1.0,0.9,0.7)*pow(max(dot(vn,normalize(vec3(-0.45,0.65,0.62))),0.0),48.0)*1.2;vg+=vec3(1.0,0.62,0.12)*vFr*0.7;vg*=0.96+0.08*sin(vNeonSuitPos.x*160.0)*sin(vNeonSuitPos.y*160.0);vg*=mix(1.0,0.35,smoothstep(0.80,0.98,vr));totalEmissiveRadiance+=vec3(0.018,0.035,0.055)*(0.12+0.28*vFr)*neonVisor;');
    };
    m.customProgramCacheKey=function(){return 'zack-neon-procedural-surface-v3-gold-visor';};
-  }function applySuit(){
+  }function installGlassSurface(m){
+ m.onBeforeCompile=function(sh){
+  sh.uniforms.uSuitNight=suitNightUniform;
+  sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vGPos;\nvarying float vGHead;')
+   .replace('#include <begin_vertex>','#include <begin_vertex>\nvGPos=position;vGHead=0.0;for(int i=0;i<4;i++){vGHead+=skinWeight[i]*(1.0-step(0.5,abs(skinIndex[i]-18.0)));}');
+  sh.fragmentShader=sh.fragmentShader.replace('#include <common>',['#include <common>',
+   'uniform float uSuitNight;','varying vec3 vGPos;','varying float vGHead;',
+   'vec3 gHash(vec3 p){p=vec3(dot(p,vec3(127.1,311.7,74.7)),dot(p,vec3(269.5,183.3,246.1)),dot(p,vec3(113.5,271.9,124.6)));return fract(sin(p)*43758.5453);}',
+   /* 3D cells in bind-pose space = shards that stay stuck to the body */
+   'vec3 gShard(vec3 x){vec3 i=floor(x),f=fract(x),best=vec3(0.0);float d=9.0;for(int a=-1;a<=1;a++)for(int b=-1;b<=1;b++)for(int c=-1;c<=1;c++){vec3 o=vec3(float(a),float(b),float(c)),h=gHash(i+o),r=o+h-f;float l=dot(r,r);if(l<d){d=l;best=gHash(i+o+17.0);}}return best;}',
+   'vec3 gEnv(vec3 d){vec3 c=mix(vec3(0.004,0.007,0.016),vec3(0.015,0.05,0.12),smoothstep(-0.2,0.8,d.y));c+=vec3(0.10,0.24,0.34)*exp(-d.y*d.y*18.0);float a=atan(d.z,d.x);c+=vec3(0.5,0.75,1.0)*pow(max(sin(a*5.0+d.y*3.0),0.0),24.0)*0.8;c+=vec3(1.0,0.18,0.35)*pow(max(sin(a*3.0-d.y*7.0+2.0),0.0),12.0)*0.5;return c;}'
+  ].join('\n')).replace('#include <emissivemap_fragment>',['#include <emissivemap_fragment>',
+   'vec3 sr=gShard(vGPos*11.0);',
+   'vec3 gn=normalize(normal+(sr-0.5)*1.1);',
+   'vec3 V=normalize(vViewPosition),I=-V;',
+   'float fr=pow(1.0-clamp(abs(dot(gn,V)),0.0,1.0),2.5);',
+   'vec3 dR=inverseTransformDirection(refract(I,gn,0.76),viewMatrix),dG=inverseTransformDirection(refract(I,gn,0.68),viewMatrix),dB=inverseTransformDirection(refract(I,gn,0.60),viewMatrix);',
+   'vec3 col=vec3(gEnv(dR).r,gEnv(dG).g,gEnv(dB).b);',
+   'col+=gEnv(inverseTransformDirection(reflect(I,gn),viewMatrix))*(0.25+1.4*fr);',
+   'col+=(0.5+0.5*cos(6.2831853*(sr.x+fr+vec3(0.0,0.33,0.67))))*smoothstep(0.62,0.95,sr.y)*0.45;',
+   'col+=vec3(0.35,0.55,0.9)*fr*0.6;',
+   'float alpha=clamp(0.55+0.45*fr+0.25*step(0.7,sr.z),0.0,1.0);',
+   'float visor=smoothstep(0.18,0.42,vGHead)*smoothstep(0.30,0.35,vGPos.z)*(1.0-smoothstep(0.93,1.0,length((vGPos.xy-vec2(0.591,1.79))/vec2(0.146,0.148))));',
+   'col=mix(col,col*0.3,visor);alpha=mix(alpha,0.95,visor);',
+   'float shoe=1.0-smoothstep(0.15,0.17,vGPos.y),sole=1.0-smoothstep(0.045,0.055,vGPos.y);',
+   'col=mix(col,vec3(0.006,0.008,0.015),shoe);col=mix(col,vec3(0.85,0.9,1.0),sole);alpha=mix(alpha,1.0,shoe);',
+   'diffuseColor=vec4(vec3(0.0),alpha);totalEmissiveRadiance=col*(1.0+0.15*uSuitNight);'
+  ].join('\n'));
+ };
+ m.customProgramCacheKey=function(){return 'zack-glass-v1';};
+}function applySuit(){
   if(!astroMat)return;var T=THEMES[cur],m=astroMat;
   if(astroMesh){
    astroMesh.material=astroMat;
   }
   if(astroOrig){if(m.color&&astroOrig.color)m.color.copy(astroOrig.color);if(m.emissive&&astroOrig.emissive)m.emissive.copy(astroOrig.emissive);if('roughness' in m)m.roughness=astroOrig.roughness;if('metalness' in m)m.metalness=astroOrig.metalness;m.transparent=!!astroOrig.transparent;m.opacity=astroOrig.opacity==null?1:astroOrig.opacity;}
-  if(T.neonSuit){
+  if(T.glass){
+   m.map=null;m.emissiveMap=null;m.normalMap=null;installGlassSurface(m);
+   if(m.color)m.color.setHex(0xffffff);if(m.emissive)m.emissive.setHex(0x000000);
+   m.roughness=.1;m.metalness=0;m.transparent=true;m.opacity=1;
+  }else if(T.neonSuit){
    m.map=null;m.emissiveMap=null;m.normalMap=null;installNeonSurface(m);
    if(m.color)m.color.setHex(0xffffff);if(m.emissive)m.emissive.setHex(0x000000);
    m.emissiveIntensity=1;if('roughness' in m)m.roughness=.27;if('metalness' in m)m.metalness=.12;
@@ -13082,7 +13132,29 @@ return{variant:variant,apply:apply,bindAstro:bindAstro,setNight:function(k){suit
     .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\nfloat neonFresnel=pow(1.0-abs(dot(normalize(normal),normalize(vViewPosition))),2.15);\ntotalEmissiveRadiance+=mix(vec3(0.025,0.28,0.48),vec3(0.42,0.025,0.22),neonPanel)*(0.22+0.95*neonFresnel);');
   };
   neon.customProgramCacheKey=function(){return 'zack-cape-neon';};
-  return {'default':woven(.72,.018,.035),blue:woven(.96,.76,.035),black:woven(.96,.96,.99),noir:woven(.96,.96,.99),lunar:woven(.98,.985,1.0),pink:woven(.98,.055,.39),neon:neon};
+  function glassCape(){
+   var g=new THREE.MeshStandardMaterial({map:albedo,roughness:.1,metalness:0,transparent:true,side:THREE.DoubleSide});
+   g.onBeforeCompile=function(sh){
+    sh.fragmentShader=sh.fragmentShader.replace('#include <common>',['#include <common>',
+     'vec2 cHash(vec2 p){return fract(sin(vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3))))*43758.5453);}',
+     'vec3 cShard(vec2 x){vec2 i=floor(x),f=fract(x),best=vec2(0.0);float d=9.0;for(int a=-1;a<=1;a++)for(int b=-1;b<=1;b++){vec2 o=vec2(float(a),float(b)),r=o+cHash(i+o)-f;float l=dot(r,r);if(l<d){d=l;best=i+o;}}return vec3(cHash(best+17.0),cHash(best+41.0).x);}',
+     'vec3 cEnv(vec3 d){vec3 c=mix(vec3(0.004,0.007,0.016),vec3(0.015,0.05,0.12),smoothstep(-0.2,0.8,d.y));c+=vec3(0.10,0.24,0.34)*exp(-d.y*d.y*18.0);float a=atan(d.z,d.x);c+=vec3(0.5,0.75,1.0)*pow(max(sin(a*5.0+d.y*3.0),0.0),24.0)*0.8;c+=vec3(1.0,0.18,0.35)*pow(max(sin(a*3.0-d.y*7.0+2.0),0.0),12.0)*0.5;return c;}'
+    ].join('\n')).replace('#include <emissivemap_fragment>',['#include <emissivemap_fragment>',
+     /* vUv is tiled 2x2 for the weave, so 3.5 gives about 7 shards across */
+     'vec3 sr=cShard(vMapUv*3.5);',
+     'vec3 gn=normalize(normal+(sr-0.5)*0.9),V=normalize(vViewPosition),I=-V;',
+     'float fr=pow(1.0-clamp(abs(dot(gn,V)),0.0,1.0),2.5);',
+     'vec3 col=vec3(cEnv(inverseTransformDirection(refract(I,gn,0.76),viewMatrix)).r,cEnv(inverseTransformDirection(refract(I,gn,0.68),viewMatrix)).g,cEnv(inverseTransformDirection(refract(I,gn,0.60),viewMatrix)).b);',
+     'col+=cEnv(inverseTransformDirection(reflect(I,gn),viewMatrix))*(0.25+1.4*fr);',
+     'col+=(0.5+0.5*cos(6.2831853*(sr.x+fr+vec3(0.0,0.33,0.67))))*smoothstep(0.62,0.95,sr.y)*0.45;',
+     'col+=vec3(0.35,0.55,0.9)*fr*0.6;',
+     'diffuseColor=vec4(vec3(0.0),clamp(0.38+0.5*fr+0.2*step(0.7,sr.z),0.0,0.9));totalEmissiveRadiance=col;'
+    ].join('\n'));
+   };
+   g.customProgramCacheKey=function(){return 'zack-cape-glass-v1';};
+   return g;
+  }
+  return {'default':woven(.72,.018,.035),blue:woven(.96,.76,.035),black:woven(.96,.96,.99),noir:woven(.96,.96,.99),lunar:woven(.98,.985,1.0),pink:woven(.98,.055,.39),neon:neon,glass:glassCape()};
  }
  function build(){
   var sk=null;astro.traverse(function(x){if(!sk&&x.isSkinnedMesh)sk=x;});if(!sk)return;
