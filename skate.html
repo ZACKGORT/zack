@@ -7483,6 +7483,17 @@ function myHead() {
       aL.z += 0.055 * flickSign * kfFlick;
       if (res && res[0]) res[0].pit = cl((res[0].pit || 0) + 0.20 * kfFlick, 0, 0.95);
     }
+    // Cruise: a straighter front (leading) leg. Hips ride a little taller and further back.
+    var kneeT = S.mode === "ride" && !ol && !S.fly && grounded && S.switchT < 0
+      ? (1 - sm(cl(S.cbC || 0, 0, 1))) * (1 - sm(cl(S.aero, 0, 1))) * (1 - sm(cl(S.slide, 0, 1))) * (1 - sm(cl(S.handBrace || 0, 0, 1))) * (1 - sm(cl(S.wRide || 0, 0, 1)) * (1 - cl(S.topW || 0, 0, 1))) * (1 - sm(cl((S.landBlend || 0) / .42, 0, 1))) : 0;
+    S.kneeW = damp(S.kneeW || 0, kneeT, 7.0, S.poseDt || (1 / 60));
+    if (S.kneeW > .001) {
+      pelvis.position.x -= .05 * S.kneeW;
+      rig.updateMatrixWorld(true);
+      var fh = rig.worldToLocal(legs[0].up.getWorldPosition(new V())).sub(aL);
+      var room = Math.sqrt(Math.max(0, .815 * .815 - fh.x * fh.x - fh.z * fh.z)) - fh.y;   // never lock the knee
+      pelvis.position.y += cl(room, 0, .2) * S.kneeW;
+    }
     if (S.mode !== "bail") {
       var HIP_MIN = 0.46 - 0.13 * sm(S.grabAmt);   // shortest hip-to-ankle distance (leg is 0.86 long)
       for (var pass = 0; pass < 2; pass++) {
@@ -10487,6 +10498,7 @@ function camUpdate(dt) {
   var iso = camModeT;
   camHandT = damp(camHandT, camMode === "hand" ? 1 : 0, 4.5, dt);
   var hh = camHandT;
+  if (POV.base) { cam.position.copy(POV.base); POV.base = null; }   // chase spring never sees the POV position
   if (camShakeOff) { cam.position.sub(camShakeOff); camShakeOff = null; }   // shake never feeds back into the follow spring
 
   // Chase: tight third-person behind. Iso: further back, higher, fixed rear-elevated angle (~45°).
@@ -10543,7 +10555,50 @@ function camUpdate(dt) {
     cam.rotateZ(wob(1.1, 3.7, 13) * .016 * k);
   }
   camFov = damp(camFov, targetFov, 4, dt); cam.fov = camFov; cam.updateProjectionMatrix();
+  povApply(dt);
   sky.position.copy(cam.position);
+}
+/* ---------- POV camera ---------- */
+var POV = { pitch: .88, pitchWide: .76, fov: 108, fovWide: 88, up: .17, fwd: .29, near: .26, w: 0, yaw: 0, off: new V(), dip: 0, dipV: 0, air: 0, vy: 0, t: 0, base: null, cloak: null };
+function povApply(dt) {
+  var on = camMode === "pov" && S.mode !== "bail" && S.mode !== "progSingularity";
+  POV.w = damp(POV.w, on ? 1 : 0, on ? 7 : 10, dt);
+  var w = POV.w, hide = w > .55;
+  neck.scale.setScalar(hide ? .001 : 1);   // takes the head with it
+  rig.userData.povHide = hide;   // the suit has its own skeleton and needs telling
+  var near = hide ? POV.near : .1; if (cam.near !== near) { cam.near = near; cam.updateProjectionMatrix(); }
+  if (CLK && CLK.mesh) {
+    if (hide) { if (POV.cloak === null) POV.cloak = CLK.mesh.visible; CLK.mesh.visible = false; }
+    else if (POV.cloak !== null) { CLK.mesh.visible = POV.cloak; POV.cloak = null; }
+  }
+  var speed = vel.length(), hy = speed > 1.5 ? Math.atan2(vel.x, vel.z) : yaw;
+  var eye = head.getWorldPosition(new V()).sub(pos);
+  if (w < .02) { POV.yaw = hy; POV.off.copy(eye); POV.dip = POV.dipV = POV.air = 0; POV.vy = vel.y; return; }
+  POV.yaw += Math.atan2(Math.sin(hy - POV.yaw), Math.cos(hy - POV.yaw)) * (1 - Math.exp(-8 * dt));
+  POV.off.lerp(eye, 1 - Math.exp(-18 * dt));
+  // landing: knee-drop spring kicked by how hard you hit
+  if (grounded && POV.air > .12) POV.dipV -= cl(-POV.vy * .22, .35, 2.6);
+  POV.air = grounded ? 0 : POV.air + dt; POV.vy = vel.y;
+  var h = Math.min(dt, .033);
+  POV.dipV += (-130 * POV.dip - 15 * POV.dipV) * h; POV.dip += POV.dipV * h;
+  var push = S.pushing ? -.06 * Math.sin(Math.PI * S.phase) : 0;
+  var fast = cl((speed - 7) / 21, 0, 1), air = cl(POV.air / .35, 0, 1);
+  POV.t += dt;
+  var buzzY = (!reduce && grounded) ? Math.sin(POV.t * 71) * Math.sin(POV.t * 43) * .012 * fast : 0;
+  var e = new V().copy(pos).add(POV.off);
+  e.x += Math.sin(POV.yaw) * POV.fwd; e.z += Math.cos(POV.yaw) * POV.fwd;
+  e.y += POV.up + POV.dip + push + buzzY;
+  e.y = Math.max(e.y, terrH(e.x, e.z) + .4);
+  var pitch = (cam.aspect < 1 ? POV.pitch : POV.pitchWide) + .08 * air - POV.dip * .5 - .08 * fast;
+  POV.base = cam.position.clone();
+  var qChase = cam.quaternion.clone();
+  cam.position.copy(e);
+  cam.lookAt(e.x + Math.sin(POV.yaw) * Math.cos(pitch), e.y - Math.sin(pitch), e.z + Math.cos(POV.yaw) * Math.cos(pitch));
+  cam.rotateZ(-cl(X, -1, 1) * .09);
+  qChase.slerp(cam.quaternion, w); cam.quaternion.copy(qChase);
+  cam.position.lerpVectors(POV.base, e, w);
+  var base = cam.aspect < 1 ? POV.fov : POV.fovWide;
+  cam.fov = lerp(camFov, base + (reduce ? 0 : 9 * fast), w); cam.updateProjectionMatrix();
 }
 /* ---------- HUD ---------- */
 function hud() {
@@ -10571,17 +10626,18 @@ var camBtn = document.getElementById("bCam");
 var camAct = document.getElementById("bCamAct");
 function syncCamBtn() {
   var iso = camMode === "iso", hand = camMode === "hand";
-  var name = iso ? "isometric" : hand ? "handheld chase" : "chase";
+  var pov = camMode === "pov";
+  var name = pov ? "POV" : iso ? "isometric" : hand ? "handheld chase" : "chase";
   if (camBtn) {
-    camBtn.classList.toggle("on", iso || hand); camBtn.setAttribute("aria-pressed", iso || hand ? "true" : "false");
+    camBtn.classList.toggle("on", iso || hand || pov); camBtn.setAttribute("aria-pressed", iso || hand || pov ? "true" : "false");
     camBtn.setAttribute("aria-label", "Camera: " + name); camBtn.title = "Camera: " + name + " (Z to cycle)";
     if (!camBtn.sxIcon) camBtn.sxIcon = camBtn.innerHTML;
     camBtn.innerHTML = hand ? '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="10" rx="2"/><circle cx="12" cy="9" r="2.5"/><path d="M12 14v6M9 20h6"/></svg>'
       : iso ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg>' : camBtn.sxIcon;
   }
-  if (camAct) { camAct.classList.toggle("hot", iso || hand); camAct.setAttribute("aria-pressed", iso || hand ? "true" : "false"); camAct.textContent = iso ? "ISO" : hand ? "HAND" : "CAM"; camAct.title = "Camera: " + name + " (tap to change)"; }
+  if (camAct) { camAct.classList.toggle("hot", iso || hand || pov); camAct.setAttribute("aria-pressed", iso || hand || pov ? "true" : "false"); camAct.textContent = pov ? "POV" : iso ? "ISO" : hand ? "HAND" : "CAM"; camAct.title = "Camera: " + name + " (tap to change)"; }
 }
-function cycleCamMode() { camMode = camMode === "chase" ? "iso" : camMode === "iso" ? "hand" : "chase"; syncCamBtn(); }
+function cycleCamMode() { camMode = camMode === "chase" ? "pov" : camMode === "pov" ? "iso" : camMode === "iso" ? "hand" : "chase"; syncCamBtn(); }
 var realBtn = document.getElementById("bReal");
 function syncRealMode() {
   if (!realBtn) return;
@@ -13681,7 +13737,9 @@ function sxAstroBuildRetarget(){
   for(j=0;j<ORDER.length;j++){e=ORDER[j];
    e.D.compose(tmpV.copy(e.oP).multiplyScalar(100),e.oQ,e.s);
    pr.copy(e.par?e.par.D:e.prel).invert();loc.multiplyMatrices(pr,e.D);
-   loc.decompose(e.bone.position,e.bone.quaternion,e.bone.scale);e.bone.updateMatrix();}
+   loc.decompose(e.bone.position,e.bone.quaternion,e.bone.scale);
+   if(e===R.neck&&rig.userData.povHide)e.bone.scale.multiplyScalar(.001);   /* POV: helmet goes with the neck */
+   e.bone.updateMatrix();}
  }};
  astroBindings=ORDER;
  if(ORDER.length<18)throw Error('Retarget map incomplete: '+ORDER.length);
