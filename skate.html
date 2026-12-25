@@ -7002,7 +7002,14 @@ function myHead() {
       ol = S.ol; o = ol.p;
     } else {
       o = base;
-      if (S.wRide > 0 && (S.stopping || S.brakeDragW > .01)) { rp = sxProceduralPushPose(base, S.phase, S.v, S.strain); o = mix(base, rp, S.wRide); } /* brake drag keeps its own pose */
+      // Low-speed propulsion uses the authored push reference translated into
+      // the native procedural target rig. Keep the brake-drag pose on its
+      // existing path; both share the same continuous phase/IK resolution.
+      if (S.wRide > 0 && (S.pushing || S.stopping || S.brakeDragW > .01)) {
+        rp = sxProceduralPushPose(base, S.phase, S.v, S.strain);
+        var pushPoseW = S.pushing ? S.wRide : Math.max(S.wRide, S.brakeDragW || 0);
+        o = mix(base, rp, cl(pushPoseW, 0, 1));
+      }
     }
     o = sxkApply(o);
     var sxk = S.sxkW || 0;
@@ -10029,7 +10036,7 @@ function armSpr(dt) {
    This is a single additive layer over the fitted reference pose. It owns the
    shared anticipation, weight transfer and follow-through timing; board physics
    remains authoritative and the existing foot/hand IK resolves the final limbs. */
-var SXPM={push:0,pop:0,land:0,turn:0,air:0,vel:0};
+var SXPM={push:0,pop:0,land:0,turn:0,air:0,vel:0,lowCruise:0};
 function sxProceduralMotion(dt){
   // Reference-video pass: keep the rider's load, airborne tuck and landing recovery
   // on time-based springs so their response is consistent at variable render rates.
@@ -10039,6 +10046,12 @@ function sxProceduralMotion(dt){
   var ride=S.mode==='ride',ollie=S.mode==='ollie'&&!!S.ol,air=ollie||!!S.fly;
   var speed=cl((vel.length()-1)/12,0,1), push=ride&&grounded&&!!S.pushing&&!S.crouch&&!S.stopping?1:0;
   var pushW=chase('push',push, push?9:7);
+  // Tall, relaxed low-speed roll stance: fades out as propulsion, braking,
+  // carving, crouch/tuck, or a landing takes ownership of the body.
+  var lowCruiseTarget = ride && grounded && speed > .015 && speed < .48 &&
+    !S.pushing && !S.stopping && !S.crouch && !S.aeroOn &&
+    (S.slide || 0) < .05 && (S.landBlend || 0) < .08 ? 1 : 0;
+  var lowCruiseW = chase('lowCruise', lowCruiseTarget, lowCruiseTarget ? 5.5 : 7);
   var carve=ride&&grounded?cl(Math.abs(S.roll)*1.9+Math.abs(S.slideCarve||0)*.45,0,1):0;
   var turnW=chase('turn',carve,carve> SXPM.turn?8:5);
   var popW=0,catchW=0;
@@ -10072,6 +10085,16 @@ function sxProceduralMotion(dt){
   // Independent knee pulse is deliberately small: board-relative foot IK owns soles.
   legs[0].up.rotation.z+=tuckW*.10+landW*.045;
   legs[1].up.rotation.z-=tuckW*.10+landW*.045;
+  // Relaxed, board-ready low-speed cruise: softly loaded knees, quiet torso
+  // pitch and loose counterbalancing arms (not a tuck and not an idle pose).
+  pelvis.position.y -= lowCruiseW * .012;
+  pelvis.quaternion.multiply(Q.setFromEuler(E.set(lowCruiseW * .035, 0, -turnW * (S.roll || 0) * .05)));
+  spine.quaternion.multiply(Q.setFromEuler(E.set(lowCruiseW * .018, 0, 0)));
+  chest.quaternion.multiply(Q.setFromEuler(E.set(lowCruiseW * .012, 0, 0)));
+  arms[0].up.rotation.z += lowCruiseW * .018;
+  arms[1].up.rotation.z -= lowCruiseW * .018;
+  legs[0].up.rotation.z += lowCruiseW * .018;
+  legs[1].up.rotation.z -= lowCruiseW * .018;
 }
 
 function animDrive(dt) {
@@ -10431,13 +10454,16 @@ function sim(dt) {
   // frozen push-cycle frame. Keep the transition continuous on brake release.
   S.brakeDragW = damp(S.brakeDragW || 0, S.stopping ? 1 : 0, S.stopping ? 8.5 : 6.5, dt);
   if (S.mode === "ride") {
-    var pwant = FOOT.push || (FOOT.st === "ride" && !S.fly && !S.crouch && !stopNow && ((pk && S.v < PUSH_V) || hard));
+    // Leave a short rolling interval between strokes so low-speed propulsion
+    // reads as deliberate pushes rather than a continuously cycling gait.
+    S.pushRest = Math.max(0, (S.pushRest || 0) - dt);
+    var pwant = S.pushRest <= 0 && (FOOT.push || (FOOT.st === "ride" && !S.fly && !S.crouch && !stopNow && ((pk && S.v < PUSH_V) || hard)));
     if (!S.pushing && pwant) { S.pushing = true; S.phase = 0; S.sxkTier = sxkPushTier(S.v); S.sxkPW = [0, 0, 0]; S.sxkPW[S.sxkTier] = 1; }
     if (S.crouch) { S.pushing = false; S.wRide = Math.max(0, S.wRide - dt / .1); }
     else if (S.stopping) { S.pushing = false; S.phase = .66; S.wRide = Math.min(1, S.wRide + dt / .12); }
     else if (S.pushing) {
       S.phase += dt / sxkPushDur();
-      if (S.phase >= 1) { S.phase -= 1; S.pushing = pwant; S.sxkTier = sxkPushTier(S.v); }
+      if (S.phase >= 1) { S.phase -= 1; S.pushing = false; S.pushRest = .62; S.sxkTier = sxkPushTier(S.v); }
       S.wRide = Math.min(1, S.wRide + dt / .14);
     } else S.wRide = Math.max(0, S.wRide - dt / .2);
   } else { S.pushing = false; S.wRide = Math.max(0, S.wRide - dt / .1); }
