@@ -5971,6 +5971,11 @@ class SandNinjaCloak {
             return;
         const { rig, sim } = this;
         rig.root.updateMatrixWorld(true);
+        {   // portal shrink/grow: cloth rest lengths don't scale with the rig, so never bind or simulate a shrunken rider
+            const me = rig.root.matrixWorld.elements;
+            if (Math.hypot(me[0], me[1], me[2]) < 0.98) { this.first = true; this.mesh.visible = false; this._shrunk = true; return; }
+            if (this._shrunk) { this.mesh.visible = true; this._shrunk = false; }
+        }
         this.rootX.set(1, 0, 0).transformDirection(rig.root.matrixWorld);
         this.rootY.set(0, 1, 0).transformDirection(rig.root.matrixWorld);
         this.rootZ.set(0, 0, 1).transformDirection(rig.root.matrixWorld);
@@ -5996,8 +6001,8 @@ class SandNinjaCloak {
             this.vel.z += (sz / dt - this.vel.z) * k;
         }
         if (this.first) {
-            this.vel.set(0, 0, 0);
-            this.prevVel.set(0, 0, 0);
+            if (st.velocity) this.vel.copy(st.velocity); else this.vel.set(0, 0, 0);
+            this.prevVel.copy(this.vel);
             this.acc.set(0, 0, 0);
         }
         const ka = 1 - Math.exp(-dt / 0.05);
