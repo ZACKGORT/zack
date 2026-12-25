@@ -8947,7 +8947,7 @@ function applyStick() {
 }
 function tapSpace() { KEY.Space = 1; buzz(12); setTimeout(function () { if (!((stick && stick.lp) || (grab && grab.lp))) KEY.Space = 0; }, 110); }     // flick: tap = ollie on ground, kickflip in air
 function lpArm() { if (!stick) return; clearTimeout(stick.lpT); stick.lpT = setTimeout(function () {                         // long press (thumb parked near centre): hold = power ollie charge / indy grab
-  if (stick && !stick.lp && Math.hypot(stick.x, stick.y) < .3) { stick.lp = true; KEY.Space = 1; buzz(16); } }, 260); }
+  if (stick && !stick.lp && FOOT.st === "ride" && Math.hypot(stick.x, stick.y) < .3) { stick.lp = true; KEY.Space = 1; buzz(16); } }, 260); }
 function flickEval(st, e) { var n = performance.now(), h = st.hist; h.push({ t: n, x: e.clientX, y: e.clientY }); while (h.length && n - h[0].t > 135) h.shift();
   // Ollie is a deliberate, mostly vertical upward snap — diagonal/horizontal slalom
   // movements should remain steering input, not accidentally trigger a pop.
@@ -10142,7 +10142,9 @@ function sim(dt) {
   if (Math.abs(mouseInfluence) < .012) { mouseInfluence = 0; mouseActive = false; }
   var forwardHeld = !!(KEY.KeyW || KEY.KeyT || KEY.ArrowUp), raw = keySteer || (usingTouch || stick ? tSteer : mouseInfluence), thr = forwardHeld ? 1 : 0, brk = KEY.KeyS||KEY.KeyG||KEY.ArrowDown ? 1 : 0, shift = KEY.ShiftLeft||KEY.ShiftRight;                                                  // touch stick: analog steer
   S.shiftT = shift ? (S.shiftT || 0) + dt : 0; shift = shift && S.shiftT > .25;           // Shift: tap = switch stance, hold = boost
-  if (!thr && !brk && autoPush && usingTouch && S.mode === "ride" && vel.length() < PUSH_V - .5) thr = 1;   // touch auto-push up to cruising speed
+  // braking down to a crawl parks auto-push (so he can stand / wander) until he is asked to push again
+  if (forwardHeld || S.mode !== "ride") S.autoRest = false; else if (FOOT.st !== "ride" || ((brk || S.tcT >= 0) && vel.length() < 3)) S.autoRest = true;
+  if (!thr && !brk && !S.autoRest && autoPush && usingTouch && S.mode === "ride" && vel.length() < PUSH_V - .5) thr = 1;   // touch auto-push up to cruising speed
   if (S.mode === "bail") { raw = 0; thr = 0; brk = 0; shift = 0; }                   // no steering / pushing while tumbling
   var beachFeel = !!LANDSCAPE.beach; // Beach keeps the original ride feel; only its top speed is restrained.
   var px = X; X = damp(X, raw, 9, dt); dl = damp(dl, cl((X - px) / dt / 7, -1, 1), 16, dt);
@@ -10585,7 +10587,7 @@ function camUpdate(dt) {
   sky.position.copy(cam.position);
 }
 /* ---------- POV camera ---------- */
-var POV = { pitch: .88, pitchWide: .76, fov: 108, fovWide: 88, up: .17, fwd: .29, near: .26, w: 0, yaw: 0, off: new V(), dip: 0, dipV: 0, air: 0, vy: 0, t: 0, base: null, cloak: null };
+var POV = { pitch: .98, pitchWide: .90, pitchFast: .30, pitchFastWide: .24, slow: 3, quick: 24, gaze: 0, fov: 108, fovWide: 88, up: .17, fwd: .29, near: .26, w: 0, yaw: 0, off: new V(), dip: 0, dipV: 0, air: 0, vy: 0, t: 0, base: null, cloak: null };
 function povApply(dt) {
   var on = camMode === "pov" && S.mode !== "bail" && S.mode !== "progSingularity";
   POV.w = damp(POV.w, on ? 1 : 0, on ? 7 : 10, dt);
@@ -10599,7 +10601,8 @@ function povApply(dt) {
   }
   var speed = vel.length(), hy = speed > 1.5 ? Math.atan2(vel.x, vel.z) : yaw;
   var eye = head.getWorldPosition(new V()).sub(pos);
-  if (w < .02) { POV.yaw = hy; POV.off.copy(eye); POV.dip = POV.dipV = POV.air = 0; POV.vy = vel.y; return; }
+  var look = cl((speed - POV.slow) / (POV.quick - POV.slow), 0, 1); look = look * look * (3 - 2 * look);   // 0 = watching the feet, 1 = horizon
+  if (w < .02) { POV.gaze = look; POV.yaw = hy; POV.off.copy(eye); POV.dip = POV.dipV = POV.air = 0; POV.vy = vel.y; return; }
   POV.yaw += Math.atan2(Math.sin(hy - POV.yaw), Math.cos(hy - POV.yaw)) * (1 - Math.exp(-8 * dt));
   POV.off.lerp(eye, 1 - Math.exp(-18 * dt));
   // landing: knee-drop spring kicked by how hard you hit
@@ -10615,7 +10618,9 @@ function povApply(dt) {
   e.x += Math.sin(POV.yaw) * POV.fwd; e.z += Math.cos(POV.yaw) * POV.fwd;
   e.y += POV.up + POV.dip + push + buzzY;
   e.y = Math.max(e.y, terrH(e.x, e.z) + .4);
-  var pitch = (cam.aspect < 1 ? POV.pitch : POV.pitchWide) + .08 * air - POV.dip * .5 - .08 * fast;
+  POV.gaze = damp(POV.gaze, look, look > POV.gaze ? 2.2 : 3.2, dt);   // eyes lift gently, drop a bit quicker when braking
+  var tall = cam.aspect < 1;
+  var pitch = lerp(tall ? POV.pitch : POV.pitchWide, tall ? POV.pitchFast : POV.pitchFastWide, POV.gaze) + .08 * air - POV.dip * .5;
   POV.base = cam.position.clone();
   var qChase = cam.quaternion.clone();
   cam.position.copy(e);
@@ -13798,7 +13803,7 @@ function sxFootSim(dt,go,fwd){
   if(F.st==='carry'&&go){F.st='on';F.t=0;}
   S.crouch=false;S.armed=false;S.ollieReq=0;S.charge=S.chargeV=0;S.pushing=S.pushing&&F.st==='on';
   if(F.st==='on'&&F.t/FOOT_T.on>.62){ /* front foot is on: hand over to the push stroke and roll */
-    F.st='ride';F.still=-1;F.push=true;vel.copy(fwd).multiplyScalar(4.5);S.phase=0;return;
+    F.st='ride';F.still=-1;F.push=true;S.autoRest=false;vel.copy(fwd).multiplyScalar(4.5);S.phase=0;return;
   }
   vel.set(0,0,0);pos.x=F.x;pos.z=F.z;pos.y=terrH(F.x,F.z);
 }
