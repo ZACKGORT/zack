@@ -7248,9 +7248,11 @@ function myHead() {
     // actual terrain, so the visor cannot cut through on either mirrored
     // stance. Apply the correction through the neck's parent-local translation
     // (not a guessed local Y offset), and rebase every frame to avoid drift.
-    if (S.mode === "ride" && grounded && !S.fly && neck && neck.parent && head) {
-      var neckBase = S.neckBasePosition || (S.neckBasePosition = neck.position.clone());
-      neck.position.copy(neckBase);
+    // always undo last frame's lift first, so it can never linger through air time or a portal
+    if (neck && neck.userData.lifted) { neck.position.copy(neck.userData.base); neck.userData.lifted = false; }
+    // no lift while the rider is shrunk: dividing by a tiny scale throws the head far off the body
+    if (S.mode === "ride" && grounded && !S.fly && rig.scale.y > 0.98 && neck && neck.parent && head) {
+      if (!neck.userData.base) neck.userData.base = neck.position.clone();
       rig.updateMatrixWorld(true);
       var headCenter = head.getWorldPosition(new V());
       var headQuat = head.getWorldQuaternion(new T.Quaternion());
@@ -7276,7 +7278,7 @@ function myHead() {
         var neckParent = neck.parent;
         var localOrigin = neckParent.worldToLocal(headCenter.clone());
         var localRaised = neckParent.worldToLocal(headCenter.clone().add(new V(0, headLift, 0)));
-        neck.position.add(localRaised.sub(localOrigin));
+        neck.position.add(localRaised.sub(localOrigin)); neck.userData.lifted = true;
         rig.updateMatrixWorld(true);
       }
     }
@@ -8797,7 +8799,7 @@ addEventListener("keydown", function (e) {
   if (e.repeat) return;
   if (e.code === "Escape") { if (typeof sxShowTitle === "function") sxShowTitle(true); else respawn(); }
   if (e.code === "KeyE" || e.code === "KeyY") switchStance();
-  if (e.code === "KeyQ" || e.code === "KeyR" || e.code === "ShiftLeft" || e.code === "ShiftRight") switchStance(-1);
+  if (e.code === "KeyQ" || e.code === "KeyR") switchStance(-1);
   if (e.code === "KeyP" && typeof sxPortalToggle === "function") { e.preventDefault(); sxPortalToggle(); }
   if ((e.code === "Enter" || e.code === "NumpadEnter") && SXMETEOR) { e.preventDefault(); SXMETEOR.atCursor(); }
   if (e.code === "KeyN" && !e.ctrlKey && !e.metaKey && !e.altKey && typeof sxPortalPlaceTheme === "function") { e.preventDefault(); sxPortalPlaceTheme(); }
@@ -8806,6 +8808,18 @@ addEventListener("keydown", function (e) {
   if (e.code === "KeyB") bail(false);
 });
 addEventListener("keyup", function (e) { KEY[e.code] = 0; });
+/* Shift switches stance only on a clean, quick tap, so screenshot shortcuts (Win+Shift+S, Cmd+Shift+4) don't trigger it */
+var shiftTap = 0;
+addEventListener("keydown", function (e) {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.key === "PrintScreen") shiftTap = 0;
+  else if ((e.code === "ShiftLeft" || e.code === "ShiftRight") && !e.repeat) shiftTap = performance.now();
+});
+addEventListener("keyup", function (e) {
+  if (e.code !== "ShiftLeft" && e.code !== "ShiftRight") return;
+  if (shiftTap && !e.metaKey && !e.ctrlKey && !e.altKey && performance.now() - shiftTap < 250) switchStance(-1);
+  shiftTap = 0;
+});
+addEventListener("blur", function () { shiftTap = 0; });
 addEventListener("blur", function () { KEY = {}; });
 renderer.domElement.addEventListener("pointerdown", function (e) {
   if (e.pointerType !== "mouse") return;
@@ -10635,7 +10649,7 @@ var CHAR_SCHEMES = {
   }
 };
 var CHAR_SCHEME_ORDER = ["red", "blue", "black", "pink", "white", "glass"];
-var charScheme = "red";
+var charScheme = "glass";
 var colorBtn = document.getElementById("bColor");
 function applyCharScheme(name) {
   var sc = CHAR_SCHEMES[name]; if (!sc) return;
@@ -11291,8 +11305,8 @@ var AMBIENT_SKATERS = (function () {
 })();
 syncGroup();   // apply the current mode once the riders exist (flat = on)
 
-// Start with the original hooded model in its RED colorway.
-applyCharScheme("red");
+// Start in the GLASS colorway (ice surface).
+applyCharScheme(charScheme);
 /* ---------- RIGDBG: pop detector + inertialization (J = overlay, K = inertialization on/off) ----------
    FK body joints (pelvis, spine, chest, neck, head) are smoothed INSIDE pose(), before the leg/arm IK runs, so IK still
    solves against the smoothed body and feet/hands stay planted. A joint whose local rotation jumps (> .12 rad AND > 14 rad/s in one
@@ -13791,7 +13805,7 @@ function sxFootInit(clip){
   }).filter(Boolean);
 }
 function sxAstroSync(){if(!astroReady||!AST)return;sxAstroSetRoot();rig.updateMatrixWorld(true);AST.sync();sxFootApply();astro.updateMatrixWorld(true);}
-function sxAstronautLoad(){if(!T.GLTFLoader){console.error('GLTFLoader missing');return;}var raw=atob(ASTRO_GLB_B64),buf=new Uint8Array(raw.length);for(var i=0;i<raw.length;i++)buf[i]=raw.charCodeAt(i);new T.GLTFLoader().parse(buf.buffer,'',function(gltf){try{var model=gltf.scene,sk=null;model.traverse(function(o){if(!sk&&o.isSkinnedMesh)sk=o;});if(!sk)throw Error('No skinned mesh');model.updateMatrixWorld(true);astro=sk.parent&&sk.parent.parent?sk.parent.parent:model;scene.add(model);scene.attach(astro);scene.remove(model);astroSkinned=sk;astro.position.copy(rig.position);astro.quaternion.copy(rig.quaternion);astro.scale.set(.01*rig.scale.x,.01*rig.scale.y,.01*rig.scale.z);astro.visible=rig.visible;astro.updateMatrixWorld(true);sk.frustumCulled=false;sk.castShadow=true;sk.receiveShadow=true;var old=[];rig.traverse(function(o){if(o.userData&&o.userData.gwen)old.push(o);});old.forEach(function(o){if(o.parent)o.parent.remove(o);});if(typeof CLK!=='undefined'&&CLK&&CLK.mesh)CLK.mesh.visible=false;THEME.bindAstro(astro);rig.updateMatrixWorld(true);sxAstroBuildRetarget();sxFootInit(gltf.animations[0]);astroReady=true;sxAstroSync();CAPE.step(1/60);window.__SX_ASTRONAUT_READY=true;window.__SX_ASTRONAUT_THEME=function(n){THEME.apply(n==='red'?'default':n==='white'?'lunar':n);};console.info('Astronaut loaded; '+astroBindings.length+' mapped bones.');}catch(e){console.error('Astronaut integration error:',e);}},function(e){console.error('GLB parse error:',e);});}sxAstronautLoad();
+function sxAstronautLoad(){if(!T.GLTFLoader){console.error('GLTFLoader missing');return;}var raw=atob(ASTRO_GLB_B64),buf=new Uint8Array(raw.length);for(var i=0;i<raw.length;i++)buf[i]=raw.charCodeAt(i);new T.GLTFLoader().parse(buf.buffer,'',function(gltf){try{var model=gltf.scene,sk=null;model.traverse(function(o){if(!sk&&o.isSkinnedMesh)sk=o;});if(!sk)throw Error('No skinned mesh');model.updateMatrixWorld(true);astro=sk.parent&&sk.parent.parent?sk.parent.parent:model;scene.add(model);scene.attach(astro);scene.remove(model);astroSkinned=sk;astro.position.copy(rig.position);astro.quaternion.copy(rig.quaternion);astro.scale.set(.01*rig.scale.x,.01*rig.scale.y,.01*rig.scale.z);astro.visible=rig.visible;astro.updateMatrixWorld(true);sk.frustumCulled=false;sk.castShadow=true;sk.receiveShadow=true;var old=[];rig.traverse(function(o){if(o.userData&&o.userData.gwen)old.push(o);});old.forEach(function(o){if(o.parent)o.parent.remove(o);});if(typeof CLK!=='undefined'&&CLK&&CLK.mesh)CLK.mesh.visible=false;THEME.bindAstro(astro);rig.updateMatrixWorld(true);sxAstroBuildRetarget();sxFootInit(gltf.animations[0]);astroReady=true;sxAstroSync();CAPE.step(1/60);window.__SX_ASTRONAUT_READY=true;window.__SX_ASTRONAUT_THEME=function(n){THEME.apply(n==='red'?'default':n==='white'?'lunar':n);};window.__SX_ASTRONAUT_THEME(charScheme);console.info('Astronaut loaded; '+astroBindings.length+' mapped bones.');}catch(e){console.error('Astronaut integration error:',e);}},function(e){console.error('GLB parse error:',e);});}sxAstronautLoad();
 /* ========== CINEMATIC POST: HDR (half-float, MSAA) -> dual-filter bloom -> neutral filmic tone-map + grade -> screen ========== */
 var SXPOST = (function () {
   var QS = location.search, on = !/[?&]post=0/.test(QS);
