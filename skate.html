@@ -5971,11 +5971,6 @@ class SandNinjaCloak {
             return;
         const { rig, sim } = this;
         rig.root.updateMatrixWorld(true);
-        {   // portal shrink/grow: cloth rest lengths don't scale with the rig, so never bind or simulate a shrunken rider
-            const me = rig.root.matrixWorld.elements;
-            if (Math.hypot(me[0], me[1], me[2]) < 0.98) { this.first = true; this.mesh.visible = false; this._shrunk = true; return; }
-            if (this._shrunk) { this.mesh.visible = true; this._shrunk = false; }
-        }
         this.rootX.set(1, 0, 0).transformDirection(rig.root.matrixWorld);
         this.rootY.set(0, 1, 0).transformDirection(rig.root.matrixWorld);
         this.rootZ.set(0, 0, 1).transformDirection(rig.root.matrixWorld);
@@ -6001,8 +5996,8 @@ class SandNinjaCloak {
             this.vel.z += (sz / dt - this.vel.z) * k;
         }
         if (this.first) {
-            if (st.velocity) this.vel.copy(st.velocity); else this.vel.set(0, 0, 0);
-            this.prevVel.copy(this.vel);
+            this.vel.set(0, 0, 0);
+            this.prevVel.set(0, 0, 0);
             this.acc.set(0, 0, 0);
         }
         const ka = 1 - Math.exp(-dt / 0.05);
@@ -10686,35 +10681,6 @@ try { CLK = new __CLOAK.SandNinjaCloak(scene, { root: rig, pelvis: pelvis, spine
   shoulders: [arms[0].up, arms[1].up], forearms: [arms[0].lo, arms[1].lo], thighs: [legs[0].up, legs[1].up], shins: [legs[0].lo, legs[1].lo] },
   { castShadow: true, sunDir: sunDir.clone(), wind: { dirX: -sunDir.z, dirZ: sunDir.x } }); }
 catch (err) { CLK = null; console.warn("cloak init failed", err); }
-/* TEMP stretch probe: names any rider/board vertex more than 4 units from the rider */
-(function () {
-  var box = document.createElement("pre"), v = new T.Vector3(), b = new T.Vector3();
-  box.style.cssText = "position:fixed;left:8px;top:40%;z-index:99999;margin:0;padding:6px;font:11px monospace;background:#000c;color:#0f0;pointer-events:none;display:none;white-space:pre-wrap;max-width:70vw";
-  document.body.appendChild(box);
-  var f = function (x) { return [x.x, x.y, x.z].map(function (n) { return n.toFixed(2); }).join(","); };
-  setInterval(function () {
-    try {
-      var hit = null;
-      [["rider", rig], ["board", board]].forEach(function (r) {
-        r[1].traverse(function (o) {
-          var p = o.isMesh && o.geometry.attributes.position; if (!p || hit) return;
-          for (var i = 0; i < p.count; i += 3) {
-            v.fromBufferAttribute(p, i); if (o.isSkinnedMesh) o.applyBoneTransform(i, v); v.applyMatrix4(o.matrixWorld);
-            if (v.distanceTo(pos) > 4) {
-              var t = r[0] + " mesh=" + (o.name || o.type) + " vert=" + i + "\nfar=" + f(v.clone().sub(pos)) + "\nrig.s=" + f(rig.scale) + "\nboard.s=" + f(board.scale) + " board.p=" + f(board.position);
-              if (o.isSkinnedMesh) {
-                var k = o.geometry.attributes.skinIndex.getX(i), bn = o.skeleton.bones[k];
-                t += "\nbone=" + k + " " + bn.name + " off=" + f(b.setFromMatrixPosition(bn.matrixWorld).sub(pos)) + " s=" + f(bn.scale);
-              }
-              hit = t; return;
-            }
-          }
-        });
-      });
-      if (hit) { box.textContent = hit; box.style.display = "block"; }
-    } catch (e) { box.textContent = "probe error: " + e.message; box.style.display = "block"; }
-  }, 500);
-})();
 // Subtle moonlit rim / cape lift plus an emissive pool beneath the deck in night mode.
 var sxDeckGlow = new T.PointLight(0x63cfff, 0, 7, 2);
 sxDeckGlow.position.set(0, -.18, 0); board.add(sxDeckGlow);
