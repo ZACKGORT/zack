@@ -7884,14 +7884,14 @@ function makeGroundMat() {
   var li = { value: 0 };
   var m = new T.MeshPhongMaterial({ color: 0xffffff, specular: 0x111111, shininess: 10 });
   m.userData.uLi = li; // retained for the existing terrain-mode controls
-  var ice = m.userData.ice = { uIce: { value: 0 }, tIce: { value: null }, uIceNight: { value: 0 }, uIceTime: { value: 0 } };
+  var ice = m.userData.ice = { uIce: { value: 0 }, tIce: { value: null }, uIceNight: { value: 0 }, uIceTime: { value: 0 }, uIceRain: { value: 0 } };
   m.onBeforeCompile = function (sh) {
-    sh.uniforms.uIce = ice.uIce; sh.uniforms.tIce = ice.tIce; sh.uniforms.uIceNight = ice.uIceNight; sh.uniforms.uIceTime = ice.uIceTime;
+    sh.uniforms.uIce = ice.uIce; sh.uniforms.tIce = ice.tIce; sh.uniforms.uIceNight = ice.uIceNight; sh.uniforms.uIceTime = ice.uIceTime; sh.uniforms.uIceRain = ice.uIceRain;
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec2 vGridWorld;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvec4 gridWp = modelMatrix * vec4(transformed, 1.0); vGridWorld = gridWp.xz;");
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec2 vGridWorld;\nuniform float uIce;\nuniform float uIceNight;\nuniform float uIceTime;\nuniform sampler2D tIce;")
+      .replace("#include <common>", "#include <common>\nvarying vec2 vGridWorld;\nuniform float uIce;\nuniform float uIceNight;\nuniform float uIceTime;\nuniform float uIceRain;\nuniform sampler2D tIce;")
       .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += iceGlow;\n#if NUM_DIR_LIGHTS > 0\nif (iceDay > 0.0) {\n vec3 sn = normalize(normal + mat3(viewMatrix) * iceSlope * 1.6);\n float sd = max(dot(reflect(-normalize(vViewPosition), sn), directionalLights[0].direction), 0.0);\n totalEmissiveRadiance += directionalLights[0].color * (pow(sd, 220.0) * 0.6 + pow(sd, 18.0) * 0.035) * iceDay;\n}\n#endif")
       .replace("#include <map_fragment>", "#include <map_fragment>\n" + [
         "vec2 fineCell = vGridWorld / 5.0;",
@@ -7937,6 +7937,7 @@ function makeGroundMat() {
         "  float mist = clamp(smoothstep(10.0, 70.0, md) * 0.7 + smoothstep(0.16, 0.45, mn) * 0.45 * smoothstep(3.0, 14.0, md), 0.0, 0.82);",
         "  vec3 mistCol = mix(vec3(0.07, 0.12, 0.18), vec3(0.72, 0.80, 0.86), iceDay);",
         "  iceGlow = mix(iceGlow, mistCol * mix(1.0, 0.55, iceDay), mist); diffuseColor.rgb *= 1.0 - mist; iceDay *= 1.0 - mist;",
+        "  if (uIceRain > 0.5) { diffuseColor.rgb = vec3(0.0); iceGlow = col * 0.55 * (1.0 - mist); }",
         "}"
       ].join("\n"));
   };
@@ -8526,8 +8527,9 @@ var terrain = new T.Mesh(tg, makeGroundMat()); ENV.classic = terrain.material; E
 terrain.receiveShadow = true;
 terrain.onBeforeRender = function () {
   var m = terrain.material, ice = m.userData && m.userData.ice; if (!ice) return;
-  ice.uIceNight.value = ENV.nightK || 0; ice.uIceTime.value = (performance.now() / 1000) % 1000;
-  var on = window.__SX_ICE ? 1 : 0; if (on === ice.uIce.value) return;
+  ice.uIceNight.value = window.__sxRain ? 1 : ENV.nightK || 0; ice.uIceTime.value = (performance.now() / 1000) % 1000;
+  var on = window.__SX_ICE ? 1 : 0, wet = window.__sxRain ? 1 : 0; ice.uIceRain.value = wet;
+  if (on) m.specular.setHex(wet ? 0 : 0x33506a); if (on === ice.uIce.value) return;
   if (on && !ice.tIce.value) ice.tIce.value = makeIceTex();
   ice.uIce.value = on; m.shininess = on ? 90 : 10; m.specular.setHex(on ? 0x33506a : 0x111111); m.uniformsNeedUpdate = true;
 }; terrain.frustumCulled = true; scene.add(terrain);
@@ -14558,7 +14560,7 @@ var SXUV=(function(){
     L.shadow.bias=-.0005; L.shadow.normalBias=.02; L.visible=false; scene.add(L,L.target); return L;
   }
   var spots=[[0xFF7F00,15,40,45],[0x00FF7F,0,40,35],[0x7F00FF,-15,40,45]].map(function(d){
-    var L=spot(d[0],3,70,coarse?512:1024);
+    var L=spot(d[0],1.8,70,coarse?512:1024);
     return {L:L,t:0,dur:1,pdur:1,a:[.3,.2,d[1],d[2],d[3]],b:[.3,.2,d[1],d[2],d[3]]};
   });
   var clock=5;
@@ -14569,13 +14571,13 @@ var SXUV=(function(){
   var quad=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({uniforms:u,depthTest:false,depthWrite:false,
     vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader:'varying vec2 vUv;uniform float t;uniform vec3 tint;'+
-    'void main(){vec2 p=mod(vUv*12.56637061,6.28318531)-250.;vec2 i=p;float c=1.,k=.005;'+
+    'void main(){vec2 p=mod(vUv*18.84955592,6.28318531)-250.;vec2 i=p;float c=1.,k=.005;'+
     'for(int n=0;n<5;n++){float tt=t*(1.-(3.5/float(n+1)));i=p+vec2(cos(tt-i.x)+sin(tt+i.y),sin(tt-i.y)+cos(tt+i.x));'+
     'c+=1./max(length(vec2(p.x/(sin(i.x+tt)/k),p.y/(cos(i.y+tt)/k))),1e-4);}'+
     'c/=5.;c=1.17-pow(c,1.4);float w=clamp(pow(abs(c),8.),0.,1.);'+
-    'gl_FragColor=vec4(pow(tint*.1+mix(vec3(1.),tint,.65)*w*.95,vec3(2.2)),1.);}'}));
+    'gl_FragColor=vec4(pow(tint*.04+mix(vec3(1.),tint,.65)*min(w*1.6,1.),vec3(2.2)),1.);}'}));
   quad.frustumCulled=false; var qs=new T.Scene(), qc=new T.Camera(); qs.add(quad);
-  var proj=spot(0xffffff,5,100,1024); proj.angle=Math.PI/6; proj.penumbra=1; proj.map=rt.texture;
+  var proj=spot(0xffffff,18,100,1024); proj.angle=Math.PI/6; proj.penumbra=.45; proj.map=rt.texture;
   /* catcher: adds only spotlight light to the black rain ground */
   var mat=new T.MeshLambertMaterial({color:0x484848,transparent:true,depthWrite:false,blending:T.AdditiveBlending,fog:false});
   mat.onBeforeCompile=function(s){
@@ -14586,7 +14588,7 @@ var SXUV=(function(){
   function update(dt){
     var on=!!window.__sxRain; floor.visible=proj.visible=on; spots.forEach(function(o){o.L.visible=on;});
     if(!on) return;
-    centre.copy(pos); var y=terrH(pos.x,pos.z); floor.position.set(pos.x,y-.02,pos.z);
+    centre.copy(pos); var y=terrH(pos.x,pos.z); floor.position.set(pos.x,y+.012,pos.z);
     clock+=dt; if(clock>=5){clock=0;spots.forEach(retarget);}
     spots.forEach(function(o){
       o.t+=dt; var a=Math.min(1,o.t/o.dur), b=Math.min(1,o.t/o.pdur); a=a*(2-a); b=b*(2-b);
@@ -15148,7 +15150,7 @@ const black=new G.T.Color(0),draw=G.renderer.render.bind(G.renderer);
 G.renderer.render=function(sc,c){
  if(sc!==G.scene||!on)return draw(sc,c);
  if(c!==G.cam){const s0=G.sun.color.clone(),h0=G.hemi.color.clone();G.sun.color.set(0x8fc4ff);G.hemi.color.set(0x9fd0ff);draw(sc,c);G.sun.color.copy(s0);G.hemi.color.copy(h0);return}
- const hid=sc.children.filter(o=>o.visible&&(o===G.terrain||o===G.sky||o.isInstancedMesh||(o.isPoints&&(o.renderOrder===2||o.renderOrder===3))));
+ const hid=sc.children.filter(o=>o.visible&&(o===G.sky||o.isInstancedMesh||(o.isPoints&&(o.renderOrder===2||o.renderOrder===3))));
  const bg=sc.background,fog=sc.fog.color.clone(),sun=G.sun.color.clone(),hemi=G.hemi.color.clone();
  hid.forEach(o=>o.visible=false);sc.background=black;sc.fog.color.set(0);G.sun.color.set(0x8fc4ff);G.hemi.color.set(0x9fd0ff);
  draw(sc,c);
@@ -16106,13 +16108,13 @@ html.zen #touch #stick::after{background:#000}
 </script>
 <style id="dark-controls">
 /* light controls on dark scenes: night mode and rain */
-html:is(.night-ui,.sx-rain) body.wf #touch .wfb.wfb.wfb,html:is(.night-ui,.sx-rain) body.wf .wfb.wfb.wfb{color:#fff!important;border:1.5px solid rgba(255,255,255,.85)!important;background:rgba(8,12,22,.55)!important;text-shadow:0 0 4px #000}
-html:is(.night-ui,.sx-rain) body.wf .wfb.wfb.wfb:is(.hot,:active,[aria-pressed="true"]){background:#fff!important;color:#080808!important;text-shadow:none}
-html:is(.night-ui,.sx-rain) body #touch #acts#acts button{background:rgba(8,12,22,.55)!important;border:1.5px solid rgba(255,255,255,.85)!important;color:#fff!important;text-shadow:0 0 4px #000}
+html:is(.night-ui,.sx-rain) body.wf #touch .wfb.wfb.wfb,html:is(.night-ui,.sx-rain) body.wf .wfb.wfb.wfb{color:#fff!important;border:1.5px solid rgba(255,255,255,.85)!important;background:transparent!important;text-shadow:0 0 4px #000}
+html:is(.night-ui,.sx-rain) body.wf .wfb.wfb.wfb:is(.hot,:active,[aria-pressed="true"]){background:transparent!important;color:#fff!important;box-shadow:inset 0 0 0 2px #fff!important}
+html:is(.night-ui,.sx-rain) body #touch #acts#acts button{background:transparent!important;border:1.5px solid rgba(255,255,255,.85)!important;color:#fff!important;text-shadow:0 0 4px #000}
 html:is(.night-ui,.sx-rain) body #touch #acts#acts button svg{filter:drop-shadow(0 0 3px #000)}
-html:is(.night-ui,.sx-rain) body #touch #acts#acts button:is(.hot,[aria-pressed="true"]){background:#fff!important;color:#080808!important;text-shadow:none}
+html:is(.night-ui,.sx-rain) body #touch #acts#acts button:is(.hot,[aria-pressed="true"]){background:transparent!important;color:#fff!important;box-shadow:inset 0 0 0 2px #fff!important}
 html:is(.night-ui,.sx-rain) body #touch #acts#acts button:is(.hot,[aria-pressed="true"]) svg{filter:none}
-html:is(.night-ui,.sx-rain) body #touch #stick#stick{background:rgba(8,12,22,.4)!important;box-shadow:0 0 0 1.5px rgba(255,255,255,.7)!important}
+html:is(.night-ui,.sx-rain) body #touch #stick#stick{background:transparent!important;box-shadow:none!important}
 html:is(.night-ui,.sx-rain) body #touch #stick#stick .lb{color:#fff!important;opacity:1;text-shadow:0 0 4px #000,0 0 2px #000}
 html:is(.night-ui,.sx-rain) body #touch #stick#stick::after{background:#fff}
 </style>
