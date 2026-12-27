@@ -13929,10 +13929,56 @@ var SXPOST = (function () {
     " vec2 q = vUv - .5; c *= 1. - uVig*smoothstep(.25, .85, dot(q,q)*2.2);" +
     " vec3 o = l2s(c); o = (o - .5)*1.06 + .5;" +                                     // gentle contrast around mid-grey
     " o += (hh(gl_FragCoord.xy + fract(uT)*91.) - .5)*uGrain; gl_FragColor = vec4(clamp(o, 0., 1.), 1.); }", UC);
+  /* tilt-shift for the iso camera (look and defaults after pmndrs/examples "tilt-shift"): a sharp band across the rider,
+   blur feathering in above and below. Two passes (across, then down); fades with the camera blend. ?tilt=0 turns it off */
+  var TILT = { on: !/[?&]tilt=0/.test(QS), focus: .35, feather: .3, blur: .018 };   // fractions of screen height
+  var Ut = { tS: { value: null }, uDir: { value: new T.Vector2() }, uMid: { value: .5 }, uHalf: { value: .175 }, uFe: { value: .3 } };
+  var mTilt = mat("uniform sampler2D tS; uniform vec2 uDir; uniform float uMid, uHalf, uFe; varying vec2 vUv;" +
+    "void main(){ float m = smoothstep(uHalf, uHalf + uFe, abs(vUv.y - uMid)); vec3 c = vec3(0.); float n = 0.;" +
+    " for (int i = -8; i <= 8; i++) { float x = float(i)/8.; float w = exp(-2.5*x*x); c += textureLod(tS, vUv + uDir*x*m, 0.).rgb*w; n += w; }" +
+    " gl_FragColor = vec4(c/n, 1.); }", Ut);
+  var ta = null, tb = null, mid = new T.Vector3();
+  function tilt(k) {
+    var o = { depthBuffer: false, stencilBuffer: false, generateMipmaps: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter };
+    if (!ta) { ta = new T.WebGLRenderTarget(W, H, o); tb = new T.WebGLRenderTarget(W, H, o); }
+    if (ta.width !== W || ta.height !== H) { ta.setSize(W, H); tb.setSize(W, H); }
+    pass(mComp, ta);
+    mid.set(pos.x, pos.y + .9, pos.z).project(cam);                  // keep the band on the rider
+    Ut.uMid.value = Math.max(.2, Math.min(.8, mid.y * .5 + .5)); Ut.uHalf.value = TILT.focus * .5; Ut.uFe.value = TILT.feather;
+    Ut.tS.value = ta.texture; Ut.uDir.value.set(TILT.blur * k * H / W, 0); pass(mTilt, tb);
+    Ut.tS.value = tb.texture; Ut.uDir.value.set(0, TILT.blur * k); pass(mTilt, null);
+  }
+  /* motion blur for all cameras (after three.js "motion blur"): each pixel's screen velocity comes from its depth and
+     how the camera moved since last frame. The rider is masked out so he stays sharp. ?mblur=0 turns it off */
+  var MB = { on: !/[?&]mblur=0/.test(QS), amount: 1, max: .045, hand: 2.2 };    // amount 1 = blur over one 60fps frame of travel; max = longest streak (screen fraction)
+  var Um = { tS: { value: null }, tZ: { value: null }, uInv: { value: new T.Matrix4() }, uPrev: { value: new T.Matrix4() }, uRider: { value: new T.Vector3() }, uK: { value: 0 }, uMax: { value: MB.max } };
+  var mMotion = mat("uniform sampler2D tS; uniform highp sampler2D tZ; uniform mat4 uInv, uPrev; uniform vec3 uRider; uniform float uK, uMax; varying vec2 vUv;" +
+    "vec3 world(vec2 p){ vec4 w = uInv * vec4(vec3(p, textureLod(tZ, p, 0.).x)*2. - 1., 1.); return w.xyz/w.w; }" +
+    "float free_(vec3 w){ vec3 d = w - uRider; d.y *= .7; return smoothstep(1.1, 1.9, length(d)); }" +
+    "void main(){ vec3 c0 = textureLod(tS, vUv, 0.).rgb; vec3 w = world(vUv); vec4 q = uPrev * vec4(w, 1.);" +
+    " vec2 v = q.w > 0. ? (vUv - (q.xy/q.w*.5 + .5)) * uK * free_(w) : vec2(0.); float l = length(v); if (l > uMax) v *= uMax/l;" +
+    " if (l < .0005) { gl_FragColor = vec4(c0, 1.); return; }" +
+    " vec3 c = c0; float n = 1.; for (int i = 0; i < 20; i++) { vec2 p = vUv + v*((float(i) + .5)/20. - .5); float k = free_(world(p)); c += textureLod(tS, p, 0.).rgb*k; n += k; }" +
+    " gl_FragColor = vec4(c/n, 1.); }", Um);
+  var mb = null, prevVP = new T.Matrix4(), curVP = new T.Matrix4(), prevCam = new T.Vector3(), prevT = 0, fresh = false;
+  function motion(k) {
+    if (!mb) mb = new T.WebGLRenderTarget(W, H, HF);
+    if (mb.width !== W || mb.height !== H) mb.setSize(W, H);
+    var now = performance.now(), dt = (now - prevT) / 1000; prevT = now;
+    curVP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    /* no streak on the first frame, after a pause or after a camera cut */
+    var ok = fresh && dt > 0 && dt < .2 && prevCam.distanceTo(cam.position) < 6;
+    Um.uK.value = ok ? k * MB.amount * Math.min(2, (1 / 60) / dt) : 0;
+    Um.uInv.value.copy(curVP).invert(); Um.uPrev.value.copy(prevVP); Um.uRider.value.set(pos.x, pos.y + .95, pos.z);
+    Um.tS.value = rt.texture; Um.tZ.value = rt.depthTexture; pass(mMotion, mb);
+    prevVP.copy(curVP); prevCam.copy(cam.position); fresh = true;
+  }
   function size() {
     renderer.getDrawingBufferSize(v2); var w = v2.x | 0, h = v2.y | 0; if (w === W && h === H && rt) return; W = w; H = h;
     if (!rt) { rt = new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, format: T.RGBAFormat, depthBuffer: true, stencilBuffer: true, minFilter: T.LinearFilter, magFilter: T.LinearFilter, generateMipmaps: false });
-      rt.samples = COARSE ? 4 : 2; }
+      rt.samples = COARSE ? 4 : 2;
+      if (MB.on) { rt.depthTexture = new T.DepthTexture(w, h); rt.depthTexture.format = T.DepthStencilFormat; rt.depthTexture.type = T.UnsignedInt248Type; } }
+    if (rt.depthTexture) { rt.depthTexture.image.width = w; rt.depthTexture.image.height = h; }
     rt.setSize(w, h);
     var i, bw = Math.max(2, w >> 1), bh = Math.max(2, h >> 1);
     if (!fl) fl = new T.WebGLRenderTarget(1, 1, HF); fl.setSize(Math.max(2, w >> 2), Math.max(2, h >> 2));
@@ -13956,10 +14002,15 @@ var SXPOST = (function () {
     var sm = fk*fk*(3 - 2*fk);
     UC.uFlare.value = .18 * (1 - .7*sm); UC.uDirt.value = .7 * (1 - .7*sm); UC.uGlare.value = 1 - .45*sm;
     UC.tS.value = rt.texture; UC.tB.value = bl[0].texture; UC.uT.value = (tm += .016);
-    pass(mComp, null);
+    var hh2 = typeof camHandT === "number" ? camHandT : 0;
+    Um.uMax.value = MB.max * (1 + hh2);                              // handheld: longer streaks too
+    var hk = MB.on ? (1 - .4 * (typeof camModeT === "number" ? camModeT : 0)) * (1 + (MB.hand - 1) * hh2) : 0;   // every camera; lighter in iso so it stacks cleanly with tilt-shift
+    if (hk > .01) { motion(hk); UC.tS.value = mb.texture; } else fresh = false;
+    var k = TILT.on && typeof camModeT === "number" ? camModeT : 0;
+    if (k > .01) tilt(k); else pass(mComp, null);
     renderer.autoClear = ac;
   }
-  return { render: render, on: function (v) { if (v !== undefined) on = !!v; return on; }, U: UC, pre: U };
+  return { render: render, tilt: TILT, mblur: MB, on: function (v) { if (v !== undefined) on = !!v; return on; }, U: UC, pre: U };
 })();
 
 /* per-frame atmosphere sync: fog tracks the sun's haze colour (golden hour -> pale noon -> night) so the horizon, fog and sky are one thing */
