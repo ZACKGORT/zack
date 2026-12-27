@@ -7811,6 +7811,9 @@ function myHead() {
         var armAxisC = wrC.sub(shC).normalize();
         var bendC = new V(side * 0.88, -0.38, 0.18);
         if (top) bendC.lerp(chest.worldToLocal(rig.localToWorld(eT.clone())).sub(shC).addScaledVector(armAxisC, -chest.worldToLocal(rig.localToWorld(eT.clone())).sub(shC).dot(armAxisC)).normalize(), tw);
+        // Hard turn, either way: swivel the upper arm at the shoulder so the elbow drops down and back instead of winging out.
+        var turnArmW = sm(cl((Math.abs(S.roll || 0) - .12) / .28, 0, 1));
+        if (turnArmW > 0) bendC.lerp(new V(side * 0.42, -0.78, -0.46), turnArmW);
         bendC.addScaledVector(armAxisC, -bendC.dot(armAxisC));
         if (bendC.lengthSq() < 1e-5) bendC.set(side, -0.32, 0.15);
         bendC.normalize();
@@ -7829,6 +7832,19 @@ function myHead() {
         var eK = Sh.clone().add(new V(F[ei2], F[ei2 + 1], F[ei2 + 2]));
         var bend = eK.sub(Sh.clone().add(wT).multiplyScalar(.5)).normalize();
         pl.lerp(bend, ak).normalize();
+      }
+      // Hard turn, either way: the rear arm trails back toward the tail, nearly straight.
+      if (e[0] === 1 && !ol && S.mode === "ride" && !S.fly && S.switchT < 0) {
+        var trailW = sm(cl((Math.abs(S.roll || 0) - .12) / .28, 0, 1)) * (1 - sm(handBrace)) * (1 - sm(S.grabAmt));
+        if (trailW > 0.001) {
+          var trS = A.up.getWorldPosition(new V());
+          var trOut = trS.clone().sub(chest.getWorldPosition(new V())).dot(rtV) < 0 ? -1 : 1;
+          // Aim opposite the direction of travel, angled down and just clear of the body.
+          var trDir = fwV.clone().multiplyScalar(-0.78).addScaledVector(rtV, trOut * 0.52);
+          trDir.y -= 0.36;
+          var trW = rig.worldToLocal(trS.addScaledVector(trDir.normalize(), 0.553));   // full reach is 0.555
+          wT.lerp(trW, trailW);
+        }
       }
       ik(A.up, A.lo, 0.27, 0.27, wT, pl, .012);
       if (A.lo.children && A.lo.children[0]) {
@@ -8270,7 +8286,7 @@ return E;
      grade  · long swell, alternating ~100 m downhill / uphill runs (speed for slalom)
      lanes  · meandering ridges + valleys ~30 m apart that snake across the fall line (carve / slalom)
      banks  · smooth ramp > plateau > ramp > valley set oblique to the fall line (ollie transitions) */
-var TOPO = { on: true, p: 1, k: 1, dur: 1.6, need: false, busy: false, s: 1, sT: 1, sB: 1 };   // s = SLOPES scale (elevation and spacing together; grades stay the same)
+var TOPO = { on: false, p: 0, k: 0, dur: 1.6, need: false, busy: false, s: 1.5, sT: 1.5, sB: 1.5 };   // s = SLOPES scale (elevation and spacing together; grades stay the same)
 /* ========== PROG (progressive) LANDSCAPE: the faster you go, the steeper and higher the ground rises ==========
    Height = progH(x,z,q) = q*A1*topoH(spread) + q^2*progBigH(spread), where q (0..1) follows the rider's smoothed ground speed:
      q = 0 (slow / stopped)  -> perfectly flat asphalt
@@ -8279,7 +8295,7 @@ var TOPO = { on: true, p: 1, k: 1, dur: 1.6, need: false, busy: false, s: 1, sT:
    than PROG.lift m/s no matter how hard you accelerate or brake. The mesh is rebuilt with q frozen per build (PROG.qB)
    so rows built on different frames can never disagree with each other. */
 var MOON = { on: false, R: 60, mesh: null, lx: 0, lz: 0, fresh: true };   // MOON = surface mode: a rolling globe under flat physics
-var PROG = { on: false, q: 0, qB: 0, sp: 0, build: false, v0: 4, v1: 40, lift: 2.0, maxRate: .4 };
+var PROG = { on: true, q: 0, qB: 0, sp: 0, build: false, v0: 4, v1: 40, lift: 2.0, maxRate: .4 };
 /* BOWL = one continuous concave basin, fixed in the world where it was entered. It grows as you skate it. */
 var BOWL = { on: false, was: false, cx: 0, cz: 0, g: 0, gB: 0, dist: 0, grow: 1800 };   // grow = metres skated to reach full size
 function bowlDim(g, sc) {   // flat-centre radius, rim radius, steepest grade
@@ -8426,6 +8442,15 @@ function progSetUI() {
   var flat = !rn && !TOPO.on && !PROG.on && !MOON.on && !BOWL.on, f = document.getElementById("bFlat");
   if (f) { f.classList.toggle("on", flat); f.setAttribute("aria-pressed", flat ? "true" : "false"); }
   var sl = document.getElementById("slopeCtl"); if (sl) sl.hidden = !(TOPO.on || PROG.on || BOWL.on);
+  // PROG keeps its own slider position (starts halfway); Slopes and Bowl keep theirs.
+  var rg = document.getElementById("slopeScale");
+  if (rg && !!PROG.on !== !!progSetUI.wasProg) {
+    if (progSetUI.progScale === undefined) progSetUI.progScale = (+rg.min + +rg.max) / 2;
+    if (PROG.on) { progSetUI.otherScale = +rg.value; rg.value = progSetUI.progScale; }
+    else { progSetUI.progScale = +rg.value; rg.value = progSetUI.otherScale; }
+    progSetUI.wasProg = !!PROG.on;
+    rg.dispatchEvent(new Event("input"));
+  }
   window.__sxFlat = flat; if (window.sxOnMode) window.sxOnMode();
 }
 window.sxProgToggle = function (on) {
@@ -11460,7 +11485,7 @@ var RIGDBG = (function () {
 })();
 if (typeof applyCharScheme === "function") applyCharScheme(charScheme || "red");
 syncLandscapeMode(); ENV.setMode(false); respawn(); buildTerrain(pos.x, pos.z); ENV.rebuild(true);
-progSetUI();   // slopes are the default terrain: sync the HUD buttons, scale slider and group-rider visibility
+progSetUI();   // PROG is the default terrain: sync the HUD buttons, scale slider and group-rider visibility
 /* ---------- switch motion blur: the board spin is smeared, not hidden ----------
    N translucent copies of the board trail behind it along the spin (yaw lagged by angular velocity x shutter), fading toward the tail.
    Strength follows the board's measured angular speed, so it peaks mid-spin and vanishes as the board settles. */
