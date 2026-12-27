@@ -6604,13 +6604,14 @@ function mix(a, b, w) {
   /* Phases (normalized t): STANCE → POP (~.24–.32) → SLIDE (~.32–.50) → LEVEL (~.50–.70) → LAND (~.87+)
      Reference: back foot mid-tail for pop; front foot behind front bolts, slides toward nose to level. */
   var OL={pop:.28,lift:.32,apex:.56,land:.86,end:1.28},TP=.48,APEX_Y=.62,DECK=.0975;
+  TP=.80;   /* reference ollie: the deck reaches about 50 deg off the tail */
 /* per foot: x = ball-of-foot along the deck, n = lift off the grip, yaw = angle from board axis (toes toward +z),
    pit = plantar flexion (toe-down / heel-up), z = lateral on deck.
    FRONT: behind the front bolts; slides toward the nose after pop to level the board.
    BACK: coasting over rear bolts; slides onto the tail for the snap (toe press), then peels off. */
 var FR={z:0.02,
  // Stance: just behind front bolts (~0.22). After pop, slide hard toward nose (~0.42) then settle over bolts.
- x:[[0,.22],[.14,.22],[.28,.22],[.34,.26],[.40,.34],[.48,.42],[.56,.40],[.68,.32],[.82,.24],[1.0,.22],[1.28,.22]],
+ x:[[0,.22],[.14,.22],[.28,.22],[.34,.30],[.40,.40],[.48,.42],[.56,.36],[.68,.30],[.82,.24],[1.0,.22],[1.28,.22]],
  n:[[0,0],[.38,0],[.46,.01],[.54,.02],[.66,.01],[.80,0],[1.28,0]],
  yaw:[[0,42],[.28,42],[.36,36],[.44,28],[.54,26],[.66,34],[.82,40],[1.0,42],[1.28,42]],
  // Flat at stance; slight toe flex while dragging / leveling
@@ -6618,13 +6619,13 @@ var FR={z:0.02,
 var BK={z:-.03,
  // Coast over rear bolts; into pop the foot drives onto the tail (~−0.46), then returns over bolts for catch/land
  x:[[0,-.16],[.10,-.18],[.16,-.26],[.22,-.36],[.26,-.42],[.30,-.46],[.34,-.44],[.42,-.34],[.52,-.22],[.66,-.16],[.84,-.16],[1.28,-.16]],
- n:[[0,0],[.16,0],[.22,.005],[.28,.025],[.32,.05],[.40,.08],[.52,.055],[.64,.015],[.78,0],[1.28,0]],
+ n:[[0,0],[.16,0],[.22,.005],[.28,.025],[.32,.02],[.40,.03],[.52,.025],[.64,.015],[.78,0],[1.28,0]],
  yaw:[[0,80],[.12,82],[.20,88],[.26,94],[.32,98],[.40,90],[.52,82],[.70,80],[1.28,80]],
  // Heel flat at rest → rises as toes load the tail (snap is a toe press) → peels off flat for catch
  pit:[[0,0],[.05,0],[.10,.05],[.14,.16],[.18,.34],[.22,.52],[.26,.72],[.30,.90],[.34,.74],[.40,.36],[.50,.12],[.62,.03],[.78,0],[1.28,0]]};
 var PDX=[[0,0],[.18,-.03],[.26,-.10],[.34,-.09],[.42,-.04],[.52,.02],[.64,.03],[.88,0],[1.28,0]];
 var JMAP=[[0,0],[.12,2],[.24,9],[.32,15],[.56,24],[.86,33],[1.0,40],[1.28,50]];
-var HK=[[0,.93],[.12,.90],[.24,.62],[.32,.84],[.38,.92],[.48,.90],[.56,.85],[.74,.88],[.86,.90],[.94,.72],[1.06,.80],[1.28,.93]];
+var HK=[[0,.93],[.08,.64],[.16,.66],[.24,.88],[.30,.96],[.42,.80],[.53,.66],[.66,.70],[.80,.86],[.86,.88],[.98,.64],[1.12,.76],[1.28,.93]];
 function sxProceduralPushPose(base,phase,speed,strain){
   var p=base.slice(),a=phase*PI*2,stroke=Math.pow(Math.max(0,Math.sin(a)),1.35),recover=Math.pow(Math.max(0,-Math.sin(a)),1.25);
   var load=cl((speed||0)/10,0,1),amp=.045+.035*load+.018*cl(strain||0,0,1);
@@ -6663,13 +6664,17 @@ function olliePose(t,base){
     var yL=.28*Math.sin(TP)+.085*Math.cos(TP),xL=.28*(Math.cos(TP)-1)-.085*Math.sin(TP),s=t-OL.lift,T1=OL.apex-OL.lift,vy=2*(APEX_Y-yL)/T1,g=vy/T1;
     by=Math.max(BH,yL+vy*s-.5*g*s*s);
     // LEVEL phase: front-foot slide levels the board (pitch → 0) while still airborne
-    var up=sm(s/.10),lev=sm((t-.40)/.20);pitch=lerp(TP,.55,up)*(1-lev)-.02*lev*sm((OL.land-t)/.18);bx=lerp(xL,0,up)}
-  else{pitch=-.02*(1-sm((t-OL.land)/.10));by=BH;bx=0}
+    var up=sm(s/.10),lev=sm((t-.37)/.16);pitch=lerp(TP,.87,up)*(1-lev)-.40*sm((t-.56)/.12)*(1-sm((t-.69)/.12));bx=lerp(xL,0,up)}
+  else{pitch=0;by=BH;bx=0}
   var py=lin(HK,t)+(by-BH)*sm((t-.26)/.08),pdx=kf(PDX,t)+bx*.6;
   var w=sm(t/.12)*(1-sm((t-(OL.end-.28))/.28)),dy=py-j[0],wa=.5*w,p=mix(base,j,w);
   p[0]=py;p[1]=0;
-  [34,37,40,43].forEach(function(k){p[k]=lerp(base[k],j[k]+dy,wa)});
+  [33,36,39,42].forEach(function(k){p[k]=lerp(base[k],j[k]+dy,wa)});
+  [34,37,40,43].forEach(function(k){p[k]=lerp(base[k],j[k],wa)});
   [32,35,38,41].forEach(function(k){p[k]=lerp(base[k],j[k],wa)+pdx}); /* arms travel with the hips */
+  /* arms spread along the board for balance, rear arm high, front arm low */
+  var am=sm((t-.06)/.20)*(1-sm((t-.72)/.30));
+  [[32,.18,.04],[38,.34,.02],[35,-.20,.18],[41,-.38,.36]].forEach(function(a){p[a[0]]+=a[1]*am;p[a[0]+1]+=a[2]*am;});
   return {p:p,pitch:pitch,by:by,bx:bx,pdx:pdx,t:t}}
 function olFeet(ol,bq,w0,c0L,c0R){
   var t=ol.t,out=[];
@@ -8659,7 +8664,7 @@ renderer.domElement.addEventListener("pointerdown", function (e) {
 addEventListener("pointerup", function (e) { if (e.pointerType !== "mouse") return; if (e.button === 0) KEY.Mouse0 = 0; if (e.button === 2) KEY.Mouse2 = 0; });
 addEventListener("contextmenu", function (e) { e.preventDefault(); });
 var pos = new V(), vel = new V(), upS = new V(0,1,0), nv = new V(0,1,0), fwV = new V(), rtV = new V(), fT = new V(), rT = new V(), yV = new V(), zV = new V(), m4 = new T.Matrix4(), UPV = new V(0,1,0);
-var yaw = 0, X = 0, dl = 0, Ss = 0, boostB = 0, boostOn = false, grounded = false, popped = false, camYaw = 0, camVel = new V(), camFov = 60, camZoom = 0, camDrama = 0, camHold = false, camMode = "chase", camModeT = 0, camHandT = 0, camShakeOff = null;
+var yaw = 0, X = 0, dl = 0, Ss = 0, boostB = 0, boostOn = false, grounded = false, popped = false, camYaw = 0, camVel = new V(), camFov = 60, camZoom = 0, camDrama = 0, camHold = false, camMode = "hand", camModeT = 0, camHandT = 1, camShakeOff = null;
 var progSingularityActive = false;
 function respawn() { RD = null; GU = null; if (typeof CLK !== "undefined" && CLK) CLK.reset();
   // High start + true downhill facing for every landscape:
@@ -10525,8 +10530,8 @@ function camUpdate(dt) {
   var dist = chaseDist + (isoDist - chaseDist) * iso;
   var height = chaseH + (isoH - chaseH) * iso;
   var lead = .09*Ss * (1 - .7*iso);      // less lead in iso so framing stays stable
-  dist = lerp(dist, (3.1 + Ss*.25 + boostB*.3) * (1 - .25*zk), hh);
-  height = lerp(height, 1.65, hh);
+  dist = lerp(dist, (2.15 + Ss*.18 + boostB*.2) * (1 - .25*zk), hh);
+  height = lerp(height, 1.45, hh);
 
   var spring = lerp(90 - 35*iso, 130, hh), dampK = lerp(14 - 4*iso, 18, hh);
   lead = lerp(lead, .11, camDrama * (1 - iso));   // stops the follow spring trailing farther back at speed
@@ -10549,7 +10554,7 @@ function camUpdate(dt) {
   cam.up.set(0,1,0);
   // Chase looks slightly ahead at board height; iso looks down toward the rider from the elevated rear angle
   var lookY = lerp(1.1 + 0.35*iso, .95, hh);
-  var lookLead = lerp(5 - 2.2*iso, 2.2, hh);
+  var lookLead = lerp(5 - 2.2*iso, 1.6, hh);
   cam.lookAt(pos.x + Math.sin(yaw)*lookLead, pos.y + lookY, pos.z + Math.cos(yaw)*lookLead);
   // Bank only in chase; iso stays level for a cleaner top-down read
   if (iso < 0.85) cam.rotateZ(-X*.06 * (1 - iso));
@@ -10570,7 +10575,7 @@ function camUpdate(dt) {
   sky.position.copy(cam.position);
 }
 /* ---------- POV camera ---------- */
-var POV = { pitch: .98, pitchWide: .90, pitchFast: .30, pitchFastWide: .24, slow: 3, quick: 24, gaze: 0, fov: 108, fovWide: 88, up: .17, fwd: .29, near: .26, w: 0, yaw: 0, off: new V(), dip: 0, dipV: 0, air: 0, vy: 0, t: 0, base: null, cloak: null };
+var POV = { pitch: .98, pitchWide: .90, pitchFast: .30, pitchFastWide: .24, slow: 3, quick: 24, gaze: 0, fov: 108, fovWide: 88, up: .17, fwd: .29, near: .06, w: 0, yaw: 0, off: new V(), dip: 0, dipV: 0, air: 0, vy: 0, t: 0, base: null, cloak: null };
 function povApply(dt) {
   var on = camMode === "pov" && S.mode !== "bail" && S.mode !== "progSingularity";
   POV.w = damp(POV.w, on ? 1 : 0, on ? 7 : 10, dt);
@@ -13739,14 +13744,21 @@ function sxAstroBuildRetarget(){
   /* legs */
   for(j=0;j<2;j++){a=leg[j];
    St.copy(a.off).applyQuaternion(AI.pelvis.Q).add(a.hp.P);
-   Wt.set(0,a.ankle,0).applyQuaternion(a.fo.Q).add(a.fo.P);
-   pv.subVectors(a.kn.P,a.hp.P);fb.set(1,0,0).applyQuaternion(a.fo.Q);
+   var footQ=a.fo.Q.clone();
+   /* pushing foot (off the side of the deck): toes down the road, flat at plant, heel lifting as it drives back */
+   if(S.mode==='ride'&&S.wRide>0){
+    var off=Math.max(0,Math.min(1,(Math.abs(a.fo.P.z)-.07)/.10)),wp=off*off*(3-2*off)*Math.min(1,S.wRide);
+    if(wp>0){var back=Math.max(0,Math.min(1,(a.hp.P.x-a.fo.P.x-.05)/.35)),Q3=a.fo.Q.constructor,V3=a.fo.P.constructor;
+     footQ.slerp(new Q3().setFromAxisAngle(new V3(0,1,0),a.fo.P.z>0?-.14:.14).multiply(new Q3().setFromAxisAngle(new V3(0,0,1),-.5*back*back)),wp);}
+   }
+   Wt.set(0,a.ankle,0).applyQuaternion(footQ).add(a.fo.P);
+   pv.subVectors(a.kn.P,a.hp.P);fb.set(1,0,0).applyQuaternion(footQ);
    solve(St,Wt,a.a,a.b,pv,fb,ASTRO_FIT.kneeToe);
    a.th.oP.copy(St);a.ca.oP.copy(Et);a.ft.oP.copy(Wt);
    pu.copy(Pole);
    frameQ(dd.subVectors(Et,St),pu,qa);a.th.oQ.copy(qa).multiply(FrLeg).multiply(a.th.qd);
    frameQ(dd.subVectors(Wt,Et),pu,qb);a.ca.oQ.copy(qb).multiply(FrLeg).multiply(a.ca.qd);
-   a.ft.oQ.copy(a.fo.Q).multiply(a.ft.qd);
+   a.ft.oQ.copy(footQ).multiply(a.ft.qd);
   }
   /* sanity: never poison the skeleton with NaNs */
   for(j=0;j<ORDER.length;j++){e=ORDER[j];if(!(isFinite(e.oP.x+e.oP.y+e.oP.z)&&isFinite(e.oQ.x+e.oQ.y+e.oQ.z+e.oQ.w)))return;}
@@ -14086,9 +14098,9 @@ var SXPOST = (function () {
     var hh2 = typeof camHandT === "number" ? camHandT : 0;
     Um.uMax.value = MB.max * (1 + hh2);                              // handheld: longer streaks too
     var hk = MB.on ? (1 - .4 * (typeof camModeT === "number" ? camModeT : 0)) * (1 + (MB.hand - 1) * hh2) : 0;   // every camera; lighter in iso so it stacks cleanly with tilt-shift
-    var t01 = Math.max(0, Math.min(1, (vel.length() - 3) / 15)); spd += (t01 * t01 * (3 - 2 * t01) - spd) * .08;
+    var t01 = Math.max(0, Math.min(1, (vel.length() - 7) / 11)); spd += (t01 * t01 * (3 - 2 * t01) - spd) * .08;
     var iso = typeof camModeT === "number" ? camModeT : 0;
-    hk *= .7 + 2.8 * spd;                       // shutter opens wider with speed
+    hk *= .2 + 3.3 * spd;                       // shutter opens wider with speed
     Um.uMax.value *= 1 + 1.8 * spd;             // and streaks can run longer
     Um.uRad.value = .16 * spd * spd * (1 - iso);
     if (hk > .01) { motion(hk); UC.tS.value = mb.texture; } else fresh = false;
