@@ -9625,6 +9625,10 @@ function guMount() {
   pos.set(h.x, terrH(h.x, h.z), h.z);
   recover(); vel.set(0, 0, 0); S.landT = S.landD = 0; S.landAmp = 0;
   window.sxLandGrace = performance.now() + 2000; window.sxPortalTouchdownGraceUntil = window.sxLandGrace;
+  if (HOP.on && FOOT.tr) {
+    GU = null; FOOT.st = 'on'; FOOT.t = 0; FOOT.clip = 0; FOOT.x = pos.x; FOOT.z = pos.z; FOOT.off = null; FOOT.yaw = undefined; FOOT.from = { p: bp, q: bq };
+    return;
+  }
   GU = { phase: 'out', t: 0, from: g.pose, pose: g.pose, b0: bp, q0: bq, face: g.face };
 }
 /* board half of the step-on: called after the riding pose has placed the board */
@@ -13760,6 +13764,20 @@ function sxAstroBuildRetarget(){
 /* ===== ON FOOT: stop -> pick up board -> idle/wander (GLB clip) -> drop, step on, push off ===== */
 var FOOT={st:'ride',t:0,still:0,clip:0,x:0,z:0,tr:null,push:false};
 var FOOT_T={off:.9,on:1.15};
+/* caveman hop from standing. ?mount=step restores the old step-on; ?hopslow=.25 plays it in slow motion */
+var HOP={on:!/[?&]mount=step/.test(location.search),slow:+(/[?&]hopslow=([\d.]+)/.exec(location.search)||[0,1])[1]||1,land:1.5,end:2};
+/* poses keyed from the reference frames. Directions are [right, up, forward].
+   order: time, weight, torso, L thigh, L shin, R thigh, R shin, L upper arm, L forearm, R upper arm, R forearm */
+var HOPK=[
+[0,  0, [0,1,0],     [0,-1,0],       [0,-1,0],       [0,-1,0],      [0,-1,0],      [-.3,-1,0],    [0,-1,.2],     [.4,-1,-.2],  [0,-1,.8]],
+[.18,1, [0,.85,.5],  [-.15,-.75,.65],[0,-.8,-.6],    [.15,-.75,.65],[0,-.8,-.6],   [-.6,-.6,-.3], [-.5,-.7,.5], [.5,-.85,-.2],[.1,-.8,.6]],
+[.34,1, [0,.9,.45],  [-.1,-.35,.95], [0,-1,-.1],     [.1,-.85,-.5], [0,-.55,-.85], [-.9,.3,.05],    [-.75,.25,.6],    [.5,-.85,0],  [.1,-.8,.6]],
+[.55,1, [0,.72,.7],  [-.2,-.1,1],    [0,-.85,-.5],   [.25,-.5,.85], [0,-.35,-.95], [-.95,.2,0], [-.8,0,.6],  [.5,-.85,.1], [-.1,-.85,.5]],
+[.82,1, [.1,.5,.85], [-.3,.15,.95],  [0,-.9,-.45],   [.35,-.2,.9],  [-.1,-.8,-.6], [-.95,.2,0],  [-.8,0,.6],  [.35,-.85,.4],[-.3,-.9,.3]],
+[1.15,1,[.1,.35,.95],[-.3,.1,.95],   [.05,-.95,-.3], [.35,-.15,.9], [-.1,-.85,-.5],[-.95,.2,0],[-.8,0,.6], [.4,-.8,.45], [-.2,-.95,.2]],
+[1.38,1,[0,.85,.5],  [-.3,-.6,.75],  [0,-.95,-.3],   [.3,-.65,.7],  [0,-.95,-.3],  [-.95,.2,0],    [-.8,0,.6],  [1,.05,.1],   [.85,0,.5]],
+[1.62,1,[-.25,.65,.7],[-.35,-.15,.9],[.05,-.9,-.45], [.4,-.3,.85],  [-.1,-.8,-.6], [-.92,.05,.15], [-.75,-.2,.6],   [1,-.25,.2],  [.7,-.4,.6]],
+[2,  0, [0,1,0],     [0,-1,0],       [0,-1,0],       [0,-1,0],      [0,-1,0],      [-.3,-1,0],    [0,-1,.2],     [.4,-1,-.2],  [0,-1,.8]]];
 window.__foot=FOOT;
 function sxEase(a,b,x){x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2*x);}
 var GOOD={x:0,y:0,z:0,yaw:0};
@@ -13776,7 +13794,10 @@ function sxFootSim(dt,go,fwd){
     if(F.still>.45){F.st='off';F.t=0;F.clip=0;F.x=pos.x;F.z=pos.z;}
     else return;
   }
-  F.t+=dt;F.clip+=dt;
+  var hop=HOP.on&&F.st==='on';
+  if(hop&&(S.goofy||rig.scale.z<0||S.switchT>=0)){S.goofy=false;S.switchT=-1;S.switchFlipped=false;S.swAir=false;rig.scale.set(1,1,1);}
+  F.t+=hop?dt*HOP.slow*2:dt;if(!hop)F.clip+=dt;
+  if(hop&&F.t>HOP.land){var rv=1.6*dt*HOP.slow;F.x+=fwd.x*rv;F.z+=fwd.z*rv;}
   if(F.st==='carry')yaw-=X*1.2*dt;
   var d=yaw-(F.yaw===undefined||F.t<=dt?yaw:F.yaw),o=F.off;
   if(o){F.x+=o.x-(o.x*Math.cos(d)+o.z*Math.sin(d));F.z+=o.z-(o.z*Math.cos(d)-o.x*Math.sin(d));}
@@ -13784,8 +13805,8 @@ function sxFootSim(dt,go,fwd){
   if(F.st==='off'&&F.t>=FOOT_T.off)F.st='carry';
   if(F.st==='carry'&&go){F.st='on';F.t=0;}
   S.crouch=false;S.armed=false;S.ollieReq=0;S.charge=S.chargeV=0;S.pushing=S.pushing&&F.st==='on';
-  if(F.st==='on'&&F.t/FOOT_T.on>.62){ /* front foot is on: hand over to the push stroke and roll */
-    F.st='ride';F.still=-1;F.push=true;S.autoRest=false;vel.copy(fwd).multiplyScalar(4.5);S.phase=0;return;
+  if(F.st==='on'&&(HOP.on?F.t>=HOP.end:F.t/FOOT_T.on>.62)){ /* mounted: hand over to the push stroke and roll */
+    F.st='ride';F.still=-1;F.push=true;S.autoRest=false;vel.copy(fwd).multiplyScalar(HOP.on?2.5:4.5);S.phase=0;return;
   }
   vel.set(0,0,0);pos.x=F.x;pos.z=F.z;pos.y=terrH(F.x,F.z);
 }
@@ -13810,6 +13831,11 @@ function sxFootApply(){
   if(F.st==='off'){u=F.t/FOOT_T.off;w=sxEase(.15,1,u);k=sxEase(.2,.85,u);bend=.7*Math.sin(Math.PI*Math.min(1,u/.75));}
   else if(F.st==='carry'){w=k=1;bend=0;}
   else{u=F.t/FOOT_T.on;w=1-sxEase(.1,.62,u);k=1-sxEase(.05,.4,u);bend=.75*Math.sin(Math.PI*sxEase(0,.75,u));step=Math.sin(Math.PI*sxEase(.3,.64,u));}
+  var hop=HOP.on&&F.st==='on',t=F.t,air=0;
+  if(hop){
+    w=1-sxEase(.2,.6,t);k=1-sxEase(.56,.9,t);bend=0;step=0;
+    var p=Math.max(0,Math.min(1,(t-.32)/(HOP.land-.32)));air=.45*4*p*(1-p);
+  }
   var len=F.dur;
   F.tr.forEach(function(r){
     var v=r.ip.evaluate(F.clip%len);
@@ -13827,11 +13853,50 @@ function sxFootApply(){
   /* lean down to pick up or set down; front leg reaches for the deck */
   sxTurn(B('Waist_19'),side,-bend*(fwd.dot(new V3().crossVectors(side,up))<0?-1:1));
   sxTurn(B('L_Thigh_2'),side,-.75*step);sxTurn(B('L_Calf_1'),side,.95*step);
+  var boardLift=0;
+  if(hop){
+    var feet=function(){astro.updateMatrixWorld(true);return Math.min(P('L_Foot_0').y,P('R_Foot_3').y);};
+    var y0=feet(),i=1;while(i<HOPK.length-1&&t>HOPK[i][0])i++;
+    var A=HOPK[i-1],Z=HOPK[i],u2=sxEase(A[0],Z[0],t),m=A[1]+(Z[1]-A[1])*u2;
+    var dir=function(n){var a=A[n],z=Z[n];return side.clone().multiplyScalar(a[0]+(z[0]-a[0])*u2).addScaledVector(up,a[1]+(z[1]-a[1])*u2).addScaledVector(fwd,a[2]+(z[2]-a[2])*u2).normalize();};
+    var mid={getWorldPosition:function(o){return o.copy(P('L_Upperarm_9')).add(P('R_Upperarm_15')).multiplyScalar(.5);}};
+    sxAim(B('Waist_19'),mid,dir(2),m);
+    [['L_Thigh_2','L_Calf_1',3],['L_Calf_1','L_Foot_0',4],['R_Thigh_5','R_Calf_4',5],['R_Calf_4','R_Foot_3',6],['R_Upperarm_15','R_Forearm_14',9],['R_Forearm_14','R_Hand_13',10]].forEach(function(c){
+      var bone=B(c[0]),end=B(c[1]);if(bone&&end)sxAim(bone,end,dir(c[2]),m);});
+    /* left arm: start from the neutral T-pose (no roll on elbow or wrist), aim, then blend in */
+    var sk=astroSkinned.skeleton,arm=[B('L_Upperarm_9'),B('L_Forearm_8'),B('L_Hand_7')];
+    if(arm[0]&&arm[1]&&arm[2]){
+      var was=arm.map(function(o){return o.quaternion.clone();});
+      arm.forEach(function(o){var M=new T.Matrix4().copy(sk.boneInverses[sk.bones.indexOf(o)]).invert(),pi=sk.bones.indexOf(o.parent);
+        if(pi>=0)M.premultiply(sk.boneInverses[pi]);var q=new Q4();M.decompose(new V3(),q,new V3());o.quaternion.copy(q);});
+      arm[0].updateMatrixWorld(true);
+      var W=function(n){return (typeof n==='string'?B(n):n).getWorldPosition(new V3());};
+      var lean=new Q4().setFromUnitVectors(up,dir(2)),hq=function(){return arm[2].getWorldQuaternion(new Q4()).invert();};
+      /* T-pose: thumb faces the chest's forward, palm faces the chest's down */
+      var palmL=up.clone().negate().applyQuaternion(lean).applyQuaternion(hq());
+      var roll=function(cur,want,ax){cur.addScaledVector(ax,-cur.dot(ax)).normalize();want.addScaledVector(ax,-want.dot(ax)).normalize();
+        return Math.atan2(new V3().crossVectors(cur,want).dot(ax),cur.dot(want));};
+      var front=fwd.clone().applyQuaternion(lean).applyQuaternion(arm[0].getWorldQuaternion(new Q4()).invert());
+      sxAim(arm[0],arm[1],dir(7),1);
+      var ax=W(arm[1]).sub(W(arm[0])).normalize();   /* shoulder rotation: elbow hinge opens toward the forearm, elbow points back */
+      sxTurn(arm[0],ax,roll(front.applyQuaternion(arm[0].getWorldQuaternion(new Q4())),dir(8),ax));
+      sxAim(arm[1],arm[2],dir(8),1);
+      var fx=W(arm[2]).sub(W(arm[1])).normalize();   /* pronation: turn the palm to the ground, shared by forearm and wrist */
+      var palm=palmL.clone().applyQuaternion(arm[2].getWorldQuaternion(new Q4()));
+      var pr=roll(palm,up.clone().negate(),fx);
+      sxTurn(arm[1],fx,pr*.6);sxTurn(arm[2],fx,pr*.4);
+      arm.forEach(function(o,j){var to=o.quaternion.clone();o.quaternion.copy(was[j]).slerp(to,m);});
+      arm[0].updateMatrixWorld(true);
+    }
+    var rise=feet()-y0,g=Math.max(1-sxEase(.26,.45,t),sxEase(1.3,HOP.land,t));   /* g: how grounded he is */
+    astro.position.y-=rise*g;rise*=1-g;
+    astro.position.y+=air;boardLift=air+rise;astro.updateMatrixWorld(true);
+  }
   /* right arm hangs relaxed, hand at the waist, holding the deck at its midpoint so it balances */
   sxAim(B('R_Upperarm_15'),B('R_Forearm_14'),up.clone().negate().addScaledVector(side,.52).addScaledVector(fwd,-.22),k);
   sxAim(B('R_Forearm_14'),B('R_Hand_13'),fwd.clone().addScaledVector(up,-1.05).addScaledVector(side,-.05),k);
   astro.updateMatrixWorld(true);
-  if(k<=0)return;
+  if(k<=0){if(boardLift){board.position.y+=boardLift;board.updateMatrixWorld(true);}return;}
   rig.updateMatrixWorld(true);
   if(!F.mid){ /* middle of the deck in board space */
     var box=new T.Box3(),inv=new T.Matrix4().copy(board.matrixWorld).invert();
@@ -13847,7 +13912,8 @@ function sxFootApply(){
   var held=new T.Matrix4().makeBasis(X,Y,Z).setPosition(c);
   var cp=new V3(),cq=new Q4(),cs=new V3(),gp=new V3(),gq=new Q4(),gs=new V3();
   held.decompose(cp,cq,cs);board.matrixWorld.decompose(gp,gq,gs);
-  var lift=Math.sin(Math.PI*k)*.12;gp.lerp(cp,k);gp.y+=lift;gq.slerp(cq,k);
+  var lift=Math.sin(Math.PI*k)*(hop?-.08:.12);gp.y+=boardLift;gp.lerp(cp,k);gp.y+=lift;gq.slerp(cq,k);
+  if(hop&&F.from){var fb=1-sxEase(0,.4,F.t);if(fb>0){gp.lerp(F.from.p,fb);gq.slerp(F.from.q,fb);}else F.from=null;}
   var m=new T.Matrix4().compose(gp,gq,new V3(1,1,1));
   m.premultiply(new T.Matrix4().copy(rig.matrixWorld).invert()).decompose(board.position,board.quaternion,board.scale);
   board.updateMatrixWorld(true);
@@ -13964,15 +14030,16 @@ var SXPOST = (function () {
   /* motion blur for all cameras (after three.js "motion blur"): each pixel's screen velocity comes from its depth and
      how the camera moved since last frame. The rider is masked out so he stays sharp. ?mblur=0 turns it off */
   var MB = { on: !/[?&]mblur=0/.test(QS), amount: 1, max: .045, hand: 2.2 };    // amount 1 = blur over one 60fps frame of travel; max = longest streak (screen fraction)
-  var Um = { tS: { value: null }, tZ: { value: null }, uInv: { value: new T.Matrix4() }, uPrev: { value: new T.Matrix4() }, uRider: { value: new T.Vector3() }, uK: { value: 0 }, uMax: { value: MB.max } };
-  var mMotion = mat("uniform sampler2D tS; uniform highp sampler2D tZ; uniform mat4 uInv, uPrev; uniform vec3 uRider; uniform float uK, uMax; varying vec2 vUv;" +
+  var Um = { tS: { value: null }, tZ: { value: null }, uInv: { value: new T.Matrix4() }, uPrev: { value: new T.Matrix4() }, uRider: { value: new T.Vector3() }, uK: { value: 0 }, uMax: { value: MB.max }, uRad: { value: 0 }, uCtr: { value: new T.Vector2(.5, .5) } };
+  var mMotion = mat("uniform sampler2D tS; uniform highp sampler2D tZ; uniform mat4 uInv, uPrev; uniform vec3 uRider; uniform float uK, uMax, uRad; uniform vec2 uCtr; varying vec2 vUv;" +
     "vec3 world(vec2 p){ vec4 w = uInv * vec4(vec3(p, textureLod(tZ, p, 0.).x)*2. - 1., 1.); return w.xyz/w.w; }" +
     "float free_(vec3 w){ vec3 d = w - uRider; d.y *= .7; return smoothstep(1.1, 1.9, length(d)); }" +
     "void main(){ vec3 c0 = textureLod(tS, vUv, 0.).rgb; vec3 w = world(vUv); vec4 q = uPrev * vec4(w, 1.);" +
-    " vec2 v = q.w > 0. ? (vUv - (q.xy/q.w*.5 + .5)) * uK * free_(w) : vec2(0.); float l = length(v); if (l > uMax) v *= uMax/l;" +
+    " vec2 v = q.w > 0. ? (vUv - (q.xy/q.w*.5 + .5)) * uK * free_(w) : vec2(0.); vec2 d = vUv - uCtr; v += d * uRad * smoothstep(.08, .6, length(d)) * free_(w); float l = length(v); if (l > uMax) v *= uMax/l;" +
     " if (l < .0005) { gl_FragColor = vec4(c0, 1.); return; }" +
     " vec3 c = c0; float n = 1.; for (int i = 0; i < 20; i++) { vec2 p = vUv + v*((float(i) + .5)/20. - .5); float k = free_(world(p)); c += textureLod(tS, p, 0.).rgb*k; n += k; }" +
     " gl_FragColor = vec4(c/n, 1.); }", Um);
+  var spd = 0;   // 0..1, eased rider speed: blur builds from a walk (3) to flat out (18)
   var mb = null, prevVP = new T.Matrix4(), curVP = new T.Matrix4(), prevCam = new T.Vector3(), prevT = 0, fresh = false;
   function motion(k) {
     if (!mb) mb = new T.WebGLRenderTarget(W, H, HF);
@@ -13982,6 +14049,7 @@ var SXPOST = (function () {
     /* no streak on the first frame, after a pause or after a camera cut */
     var ok = fresh && dt > 0 && dt < .2 && prevCam.distanceTo(cam.position) < 6;
     Um.uK.value = ok ? k * MB.amount * Math.min(2, (1 / 60) / dt) : 0;
+    var c = new T.Vector3(pos.x, pos.y + .95, pos.z).applyMatrix4(curVP); Um.uCtr.value.set(c.x * .5 + .5, c.y * .5 + .5);
     Um.uInv.value.copy(curVP).invert(); Um.uPrev.value.copy(prevVP); Um.uRider.value.set(pos.x, pos.y + .95, pos.z);
     Um.tS.value = rt.texture; Um.tZ.value = rt.depthTexture; pass(mMotion, mb);
     prevVP.copy(curVP); prevCam.copy(cam.position); fresh = true;
@@ -14018,6 +14086,11 @@ var SXPOST = (function () {
     var hh2 = typeof camHandT === "number" ? camHandT : 0;
     Um.uMax.value = MB.max * (1 + hh2);                              // handheld: longer streaks too
     var hk = MB.on ? (1 - .4 * (typeof camModeT === "number" ? camModeT : 0)) * (1 + (MB.hand - 1) * hh2) : 0;   // every camera; lighter in iso so it stacks cleanly with tilt-shift
+    var t01 = Math.max(0, Math.min(1, (vel.length() - 3) / 15)); spd += (t01 * t01 * (3 - 2 * t01) - spd) * .08;
+    var iso = typeof camModeT === "number" ? camModeT : 0;
+    hk *= .7 + 2.8 * spd;                       // shutter opens wider with speed
+    Um.uMax.value *= 1 + 1.8 * spd;             // and streaks can run longer
+    Um.uRad.value = .16 * spd * spd * (1 - iso);
     if (hk > .01) { motion(hk); UC.tS.value = mb.texture; } else fresh = false;
     var k = TILT.on && typeof camModeT === "number" ? camModeT : 0;
     if (k > .01) tilt(k); else pass(mComp, null);
