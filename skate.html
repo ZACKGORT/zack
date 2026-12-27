@@ -8059,13 +8059,25 @@ var TOPO = { on: false, p: 0, k: 0, dur: 1.6, need: false, busy: false, s: 1.5, 
 var MOON = { on: false, R: 60, mesh: null, lx: 0, lz: 0, fresh: true };   // MOON = surface mode: a rolling globe under flat physics
 var PROG = { on: true, q: 0, qB: 0, sp: 0, build: false, v0: 4, v1: 40, lift: 2.0, maxRate: .4 };
 /* BOWL = one continuous concave basin, fixed in the world where it was entered. It grows as you skate it. */
-var BOWL = { on: false, was: false, cx: 0, cz: 0, g: 0, gB: 0, dist: 0, grow: 1800 };   // grow = metres skated to reach full size
-function bowlDim(g, sc) {   // flat-centre radius, rim radius, steepest grade
-  return { r0: 7 + 17 * g, R: 42 + 118 * g, S: Math.min(1.4, (.7 + .3 * g) * Math.sqrt(sc || 1)) };
+var BOWL = { on: false, was: false, cx: 0, cz: 0, yaw: 0, g: 0, gB: 0, dist: 0, grow: 1800 };   // grow = metres skated to reach full size
+/* The "bowl" slot is a downhill valley road: an endless winding run between steep walls, laid out from where it was entered,
+   heading the way the rider faced. u = metres down the valley, v = metres across it. Shape only. */
+var VALLEY = { grade: .11, road: 8, wall: 62, rise: .95, ease: 22 };
+function valleyMid(u) {   // road centre line; starts straight at u = 0
+  var f = Math.max(0, Math.min(1, u / 120)); f = f * f * (3 - 2 * f);
+  return f * (30 * Math.sin(u / 92) + 13 * Math.sin(u / 39 + 1.7) + 9 * Math.sin(u / 211 + .6));
 }
-function bowlH(x, z, g, sc) {   // convex in radius with continuous slope and curvature: flat centre -> steepening wall -> steady bank
-  var d = bowlDim(g, sc), r = Math.hypot(x - BOWL.cx, z - BOWL.cz), w = d.R - d.r0, u = Math.max(0, (r - d.r0) / w);
-  return d.S * w * (u < 1 ? u * u * u * (1 - .5 * u) : u - .5);
+function bowlH(x, z, g, sc) {
+  var dx = x - BOWL.cx, dz = z - BOWL.cz, fx = Math.sin(BOWL.yaw), fz = Math.cos(BOWL.yaw);
+  var u = dx * fx + dz * fz, v = dx * fz - dz * fx;
+  var c = valleyMid(u), slope = (valleyMid(u + 1) - valleyMid(u - 1)) * .5;
+  var side = v - c, d = Math.abs(side) / Math.sqrt(1 + slope * slope);
+  var t = Math.max(0, d - VALLEY.road), e = VALLEY.ease;                           // flat road, then a smooth toe into the wall
+  var r = VALLEY.rise * (t < e ? t * t / (2 * e) : t - e / 2), top = VALLEY.wall * Math.sqrt(sc || 1);
+  var wall = top * Math.tanh(r / top);                                            // steep flanks rounding off into a ridge
+  var k = Math.min(1, t / 30), p = side < 0 ? 3.1 : 0;                             // spurs and gullies, walls only
+  wall += k * k * (7 * Math.sin(u / 31 + p + d / 47) + 4 * Math.sin(u / 13.7 + p * 2 - d / 23));
+  return wall - VALLEY.grade * u;
 }
 /* PROG = q * hills (natural rolling terrain, spread PROG_SP1x) + q^2 * massifs (broad rounded mountains). Both are warped
    fractal noise (see topoH / progBigH), so there are no repeating stripes: just believable valleys, saddles and summits
@@ -8224,7 +8236,7 @@ window.sxProgToggle = function (on) {
   tb.cacheProg = false; TOPO.need = TOPO.busy = true;
 };
 function bowlSet(on) {   // entering drops the rider at the flat centre of a fresh, small bowl (height 0 there)
-  if (on && !BOWL.on) { BOWL.cx = pos.x; BOWL.cz = pos.z; BOWL.g = BOWL.gB = BOWL.dist = 0; if (pos.y < 0) pos.y = 0; }
+  if (on && !BOWL.on) { BOWL.cx = pos.x; BOWL.cz = pos.z; BOWL.yaw = yaw; BOWL.g = BOWL.gB = BOWL.dist = 0; if (pos.y < 0) pos.y = 0; }
   BOWL.on = on;
   if (on) { PROG.on = TOPO.on = MOON.on = false; PROG.q = PROG.qB = 0; }
 }
@@ -8658,7 +8670,8 @@ function respawn() { RD = null; GU = null; if (typeof CLK !== "undefined" && CLK
   if (LANDSCAPE.slope) { sx = 0; sz = 96; }
   else if (LANDSCAPE.beach) { sx = 14; sz = 0; }
   else { sx = 94; sz = 118; }  // LEVEL
-  if (BOWL.on) { var bd = bowlDim(BOWL.g, TOPO.s); sx = BOWL.cx; sz = BOWL.cz + bd.R * .6; }   // drop in from the wall, facing the centre
+  if (BOWL.on) { var fx = Math.sin(BOWL.yaw), fz = Math.cos(BOWL.yaw), bu = Math.max(0, (pos.x - BOWL.cx) * fx + (pos.z - BOWL.cz) * fz), bv = valleyMid(bu);
+    sx = BOWL.cx + fx * bu + fz * bv; sz = BOWL.cz + fz * bu - fx * bv; }   // back onto the road where he left it, facing downhill
   // Heightfield normal XZ points downhill (toward lower ground). Face that way.
   var n = new V(); nrmAt(sx, sz, n);
   var dlx = n.x, dlz = n.z;
