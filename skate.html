@@ -6639,18 +6639,35 @@ function sxProceduralPushPose(base,phase,speed,strain){
 }
 function sxProceduralJumpPose(base,t){
   var p=base.slice(),u=cl(t/Math.max(.01,OL.end),0,1);
-  var crouch=1-sm(cl(u/.19,0,1)),pop=sm(cl(u/.16,0,1))*(1-sm(cl((u-.20)/.18,0,1)));
-  var tuck=sm(cl((u-.18)/.20,0,1))*(1-sm(cl((u-.70)/.22,0,1))),catchW=sm(cl((u-.72)/.18,0,1));
+  // A clearer load → snap → compact flight → catch sequence.  The curves overlap
+  // deliberately so the rider never looks as if he is switching between clips.
+  var crouch=1-sm(cl(u/.205,0,1));
+  var pop=sm(cl(u/.105,0,1))*(1-sm(cl((u-.19)/.16,0,1)));
+  var tuck=sm(cl((u-.17)/.19,0,1))*(1-sm(cl((u-.69)/.22,0,1)));
+  var catchW=sm(cl((u-.70)/.17,0,1));
+  var extend=sm(cl((u-.82)/.16,0,1));
   function rotateAt(i,axis,ang){var q=new T.Quaternion(p[i],p[i+1],p[i+2],p[i+3]);q.multiply(new T.Quaternion().setFromAxisAngle(axis,ang)).normalize();p[i]=q.x;p[i+1]=q.y;p[i+2]=q.z;p[i+3]=q.w;}
-  rotateAt(2,new V(1,0,0),-.10*crouch+.13*pop-.04*tuck);
-  rotateAt(6,new V(1,0,0),.12*crouch+.22*pop+.25*tuck);
-  rotateAt(10,new V(1,0,0),.16*crouch+.18*pop+.18*tuck);
-  p[15]-=.075*crouch;p[18]-=.075*crouch;p[27]-=.045*crouch;p[30]-=.045*crouch;
-  p[15]+=.10*pop;p[18]+=.10*pop;p[27]+=.05*pop;p[30]+=.05*pop;
-  // Hands open for takeoff, draw in for apex, then reach down for the catch.
-  p[33]+=.10*pop+.035*tuck-.055*catchW;p[36]+=.10*pop+.035*tuck-.055*catchW;
-  p[34]+=.055*pop+.025*tuck;p[37]+=.055*pop+.025*tuck;
-  p[40]+=.05*pop+.02*tuck;p[43]+=.05*pop+.02*tuck;
+  // Pelvis leads the pop; spine/chest lag slightly, then fold into the tuck.
+  rotateAt(2,new V(1,0,0),-.15*crouch+.19*pop-.055*tuck+.025*catchW);
+  rotateAt(6,new V(1,0,0),.17*crouch+.25*pop+.29*tuck-.075*catchW);
+  rotateAt(10,new V(1,0,0),.20*crouch+.20*pop+.22*tuck-.055*catchW);
+  // Knees gather under the body in flight; legs begin extending before touchdown.
+  p[15]-=.095*crouch;p[18]-=.095*crouch;
+  p[27]-=.065*crouch;p[30]-=.065*crouch;
+  p[15]+=.115*pop+.035*tuck-.025*extend;
+  p[18]+=.115*pop+.035*tuck-.025*extend;
+  p[27]+=.055*pop+.105*tuck-.035*catchW;
+  p[30]+=.055*pop+.105*tuck-.035*catchW;
+  p[26]+=.025*tuck;p[29]+=.025*tuck;
+  // Hands open for takeoff, counterbalance through the apex, then reach toward the catch.
+  p[33]+=.13*pop+.065*tuck-.085*catchW;
+  p[36]+=.13*pop+.065*tuck-.085*catchW;
+  p[34]+=.075*pop+.045*tuck-.025*catchW;
+  p[37]+=.075*pop+.045*tuck-.025*catchW;
+  p[40]+=.065*pop+.035*tuck-.025*catchW;
+  p[43]+=.065*pop+.035*tuck-.025*catchW;
+  // Small asymmetry keeps the arms from reading as a mirrored robot pose.
+  p[32]+=.025*tuck;p[35]-=.018*tuck;
   return p;
 }
 
@@ -6659,7 +6676,7 @@ function olliePose(t,base){
   if(t<OL.lift){
     /* Toe-press snap: heel already rising (BK.pit). Board tips once weight is on the bent toes,
        pivoting on the rear trucks — not a heel stomp into the tail. */
-    pitch=TP*sm((t-.22)/.10);by=.28*Math.sin(pitch)+.085*Math.cos(pitch);bx=.28*(Math.cos(pitch)-1)-.085*Math.sin(pitch)}
+    pitch=TP*Math.pow(cl((t-.23)/.09,0,1),1.8);by=.28*Math.sin(pitch)+.085*Math.cos(pitch);bx=.28*(Math.cos(pitch)-1)-.085*Math.sin(pitch)}
   else if(t<OL.land){
     var yL=.28*Math.sin(TP)+.085*Math.cos(TP),xL=.28*(Math.cos(TP)-1)-.085*Math.sin(TP),s=t-OL.lift,T1=OL.apex-OL.lift,vy=2*(APEX_Y-yL)/T1,g=vy/T1;
     by=Math.max(BH,yL+vy*s-.5*g*s*s);
@@ -7145,6 +7162,19 @@ function myHead() {
       wL.z += bal * .028 * Math.sin(bt * 1.35 + 2); wR.z += bal * .028 * Math.sin(bt * 1.15 + .6);
       // subtle opposite forearm roll so the elbows lead the hands into micro-corrections
       eL.z += bal * .012 * Math.sin(bt * 1.8 + .8); eR.z -= bal * .012 * Math.sin(bt * 1.6 + 2.5);
+    }
+    // Touchdown target shaping: hands counter-reach while the knee poles move
+    // forward/outward, giving the IK legs a real flex silhouette without lifting
+    // the soles off the deck.  The impulse follows the same landT/landD envelope.
+    if (S.mode !== "bail" && grounded && S.landT > 0 && S.landD > 0) {
+      var lu = cl(1 - S.landT / S.landD, 0, 1);
+      var lq = sm(cl(lu / .16, 0, 1)) * (1 - sm(cl((lu - .17) / .48, 0, 1)));
+      var li = cl((S.landAmp || 0) * 5.2, 0, .72) * lq;
+      kL.x += .055 * li; kR.x += .048 * li;
+      kL.y += .035 * li; kR.y += .032 * li;
+      wL.x += .045 * li; wR.x += .040 * li;
+      wL.y += .035 * li; wR.y += .030 * li;
+      eL.x += .025 * li; eR.x += .022 * li;
     }
     if (S.mode !== "bail") {   // inertial spring layer (stage 1 of the arm rebuild)
       var arK = ol ? .65 : 1;
@@ -10049,29 +10079,42 @@ function sxProceduralMotion(dt){
     catchW=sm(cl((u-.72)/.20,0,1));popW=Math.max(0,rise*(1-sm(cl(u/.34,0,1))));
     SXPM.air=chase('air',tuck,8); // same time-based spring as the other motion channels
   }else{chase('air',0,8);}
-  var landing=ride&&grounded?cl(S.landBlend||0,0,1):0;
+  var landing=grounded&&(ride||S.tdDone)?cl(S.landBlend||0,0,1):0;
   var landW=chase('land',landing,landing> SXPM.land?15:6);
   var tuckW=air?SXPM.air:0;
-  // Shared body spring: push anticipation and pop extension feed the same trunk;
-  // landing compression is an impulse envelope, not a separate animation clip.
-  var compress=pushW*(.035+.045*speed)+tuckW*.085+landW*(.07+.05*cl(S.landAmp||0,0,1));
+  // Read the actual touchdown envelope: a quick load, a short hold, then a
+  // restrained rebound.  This is driven by the existing landing state, not a
+  // second timer, so normal impacts, ollies and slam landings stay synchronized.
+  var landU=(S.landD>0)?cl(1-(S.landT||0)/S.landD,0,1):1;
+  var landLoad=grounded&&S.landT>0?sm(cl(landU/.16,0,1))*(1-sm(cl((landU-.17)/.48,0,1))):0;
+  var landRecover=grounded&&S.landT>0?sm(cl((landU-.30)/.20,0,1))*(1-sm(cl((landU-.55)/.38,0,1))):0;
+  var impact=cl((S.landAmp||0)*5.2,0,.72);
+  var compress=pushW*(.035+.045*speed)+tuckW*.085+
+    landW*(.018+.018*cl(S.landAmp||0,0,1))+landLoad*(.105*impact);
   var forward=pushW*.10+popW*.12+tuckW*.16+turnW*.025;
   var torsoCounter=-turnW*(S.roll||0)*.22;
+  rig.updateMatrixWorld(true);
+  var feet=legs.map(function(L){return {a:L.lo.localToWorld(new V(0,-.43,0)),k:L.lo.getWorldPosition(new V()),h:L.up.getWorldPosition(new V())};});
   pelvis.position.y-=compress;
-  pelvis.position.x+=pushW*.018+popW*.035-tuckW*.025;
-  pelvis.quaternion.multiply(Q.setFromEuler(E.set(forward,0,torsoCounter)));
-  spine.quaternion.multiply(Q.setFromEuler(E.set(forward*.52,0,-torsoCounter*.65)));
-  chest.quaternion.multiply(Q.setFromEuler(E.set(forward*.34,0,-torsoCounter*.9)));
-  // Shoulder response is coupled to the same motion envelope. IK downstream
-  // keeps the hands and feet attached to their targets after these rotations.
-  var armReach=pushW*.10+popW*.12-tuckW*.08+landW*.035;
-  arms[0].up.rotation.z+=armReach*.45+turnW*(S.roll||0)*.10;
-  arms[1].up.rotation.z-=armReach*.45-turnW*(S.roll||0)*.10;
-  arms[0].up.rotation.x-=pushW*.035+popW*.06;
-  arms[1].up.rotation.x-=pushW*.035+popW*.06;
-  // Independent knee pulse is deliberately small: board-relative foot IK owns soles.
-  legs[0].up.rotation.z+=tuckW*.10+landW*.045;
-  legs[1].up.rotation.z-=tuckW*.10+landW*.045;
+  pelvis.position.y+=landRecover*.018*impact;
+  pelvis.position.x+=pushW*.018+popW*.035-tuckW*.025+landLoad*.018*impact;
+  pelvis.quaternion.multiply(Q.setFromEuler(E.set(forward+landLoad*.10*impact-landRecover*.035*impact,0,torsoCounter)));
+  spine.quaternion.multiply(Q.setFromEuler(E.set(forward*.52+landLoad*.075*impact-landRecover*.025*impact,0,-torsoCounter*.65)));
+  chest.quaternion.multiply(Q.setFromEuler(E.set(forward*.34+landLoad*.045*impact,0,-torsoCounter*.9)));
+  // Shoulder response is coupled to the same motion envelope.  On touchdown
+  // the hands reach forward/out, then settle back instead of dropping abruptly.
+  var armReach=pushW*.10+popW*.12-tuckW*.08+landW*.025;
+  var landArm=landLoad*impact;
+  arms[0].up.rotation.z+=armReach*.45+turnW*(S.roll||0)*.10+landArm*.11-landRecover*.035*impact;
+  arms[1].up.rotation.z-=armReach*.45-turnW*(S.roll||0)*.10-landArm*.095+landRecover*.03*impact;
+  arms[0].up.rotation.x-=pushW*.035+popW*.06-landArm*.075;
+  arms[1].up.rotation.x-=pushW*.035+popW*.06-landArm*.065;
+  // Knees flex independently through the impact, then extend with a small
+  // asymmetric recovery.  Board-relative foot IK continues to own sole contact.
+  legs[0].up.rotation.z+=tuckW*.10+landArm*.16-landRecover*.045*impact;
+  legs[1].up.rotation.z-=tuckW*.10+landArm*.145-landRecover*.04*impact;
+  legs[0].up.rotation.x+=landArm*.075-landRecover*.025*impact;
+  legs[1].up.rotation.x+=landArm*.065-landRecover*.022*impact;
   // Relaxed, board-ready low-speed cruise: softly loaded knees, quiet torso
   // pitch and loose counterbalancing arms (not a tuck and not an idle pose).
   pelvis.position.y -= lowCruiseW * .012;
@@ -10082,6 +10125,28 @@ function sxProceduralMotion(dt){
   arms[1].up.rotation.z -= lowCruiseW * .018;
   legs[0].up.rotation.z += lowCruiseW * .018;
   legs[1].up.rotation.z -= lowCruiseW * .018;
+  // Legs prepare to reach for the ground as it approaches.
+  var ant=S.ant||0;
+  pelvis.position.y+=ant*.035;
+  // Head stays level against the torso fold, with a glance at the landing spot.
+  var fold=landLoad*.22*impact+tuckW*.08;
+  neck.quaternion.multiply(Q.setFromEuler(E.set(-fold*.45+ant*.06,0,0)));
+  head.quaternion.multiply(Q.setFromEuler(E.set(-fold*.35+ant*.07,0,0)));
+  // Forearms trail the impact, one slightly more than the other.
+  if(S.landT>0&&S.landD>0){
+    var fu=cl((landU-.08)/.8,0,1), ft=Math.sin(fu*PI*2)*(1-fu)*impact;
+    arms[0].lo.rotation.z+=ft*.16; arms[1].lo.rotation.z-=ft*.11;
+    // Small damped deck settle after contact.
+    if(grounded&&!S.kickflip) board.quaternion.multiply(Q.setFromEuler(E.set(0,0,.07*impact*Math.exp(-7*landU)*Math.sin(24*landU))));
+  }
+  // Re-solve both legs so hip movement bends the knees and the ankles stay in the shoes.
+  rig.updateMatrixWorld(true);
+  legs.forEach(function(L,n){
+    var f=feet[n], a=rig.worldToLocal(f.a.clone());
+    var pl=rig.worldToLocal(f.k.clone()).sub(rig.worldToLocal(f.h.clone()).add(a).multiplyScalar(.5));
+    if(pl.lengthSq()<1e-6) pl.set(1,0,0);
+    ik(L.up,L.lo,.43,.43,a,pl.normalize());
+  });
 }
 
 function animDrive(dt) {
@@ -10357,7 +10422,7 @@ function sim(dt) {
     var cap = beachFeel ? (shift ? 21.5 : 17.5) : (shift ? 62 : 44); var capSpeed = vel.length(); if (beachFeel && capSpeed > cap) vel.multiplyScalar(Math.max(0, 1 - 12*dt*(capSpeed/cap - 1))); else if (!beachFeel && capSpeed > cap) vel.multiplyScalar(1 - 1.5*dt*(capSpeed/cap - 1)); }
   // ollie: launched by RELEASING the crouch (charge scales the pop); authored mocap timeline, physics supplies the real height
   if (S.mode === "ride" && S.ollieReq > 0 && grounded) {
-    S.mode = "ollie"; S.oT = 0; popped = false; S.ollieReq = 0; S.pushing = false;
+    S.mode = "ollie"; S.oT = 0; S.tdDone = false; popped = false; S.ollieReq = 0; S.pushing = false;
     S.launchTurn = Math.abs(X) > .15 ? (X > 0 ? 1 : -1) : 0;   // steer held at ollie initiation: right = +1 (clockwise), left = -1 (counter-clockwise)
     var lc = cl(S.relCharge || 0, 0, 1), pm = REALISTIC_SKATE ? cl(1 + .12 * cl(sp/40, 0, .7) + .18 * lc, 1, 1.35) : Math.min(3.4, (1 + cl(sp/40, 0, .7)) * (1 + 1.12 * lc));
     if (S.groundSwitchPending) { pm = .95; lc = 0; }
@@ -10388,7 +10453,9 @@ function sim(dt) {
       var slammed = S.slam || S.slamWas, spL = slammed ? (.35 + .65 * (S.slamPow || .5)) : 0, airScale = cl(S.airT / 1.1, 0, 1);
       var sketch = Math.abs(S.roll) > .38 && sp > 30;           // landed in a hard carve at speed
       S.mode = "ride"; S.ol = null; S.oT = -1; S.wRide = 0; S.phase = 0; S.kickflip = false; S.kfStart = -1; S.kfDur = .38;
-      if (slammed) {   // weighty contact scales with the charge
+      if (S.tdDone) {   // absorb already began at wheel contact
+        S.landBlend = Math.max(S.landBlend, .6);
+      } else if (slammed) {   // weighty contact scales with the charge
         S.landD = .42 + .22 * spL + .12 * airScale; S.landT = S.landD; S.landAmp = .06 + .12 * spL + .04 * airScale; S.landBlend = .7 + .3 * spL;
         S.shake = Math.max(S.shake, .12 + .16 * spL + .06 * airScale);
       } else {
@@ -10403,6 +10470,11 @@ function sim(dt) {
   vel.y -= 32*sxGravK()*dt; if (S.slam && !grounded) vel.y -= (26 + 56 * S.slamPow) * dt; pos.addScaledVector(vel, dt);
   var g = terrH(pos.x, pos.z); nrmAt(pos.x, pos.z, nv);
   if (pos.y <= g) { pos.y = g; var vN = vel.dot(nv); if (vN < 0) {
+      if (vN < -4 && S.mode === "ollie" && popped && !S.tdDone && S.oT > S.preT + .1) {
+        var hard = cl((-vN - 6) / 12, 0, 1), sl = (S.slam || S.slamWas) ? (.35 + .65 * (S.slamPow || .5)) : 0;
+        S.tdDone = true; S.landD = S.landT = .46 + .14 * hard + .1 * sl; S.landAmp = .04 + .06 * hard + .07 * sl; S.landBlend = 1;
+        S.shake = Math.max(S.shake, .06 + .08 * hard + .14 * sl);
+      }
       if (vN < -4 && S.mode === "ride") {
         S.landD = S.landT = .42; S.landAmp = .045 + .05*cl(-vN/16, 0, 1); S.landBlend = 1; S.shake = Math.max(S.shake, .05 + .1*cl(-vN/20, 0, 1));
         if (S.kickflip) { S.kickflip = false; S.kfStart = -1; S.kfDur = .38; }   // kickflip started off a dune lip finishes on touchdown
@@ -10418,6 +10490,13 @@ function sim(dt) {
   // axis 2: slope
   S.slopeY = damp(S.slopeY, cl(-(nv.x*fx + nv.z*fz) / nv.y * 2.2, -1, 1), 8, dt);
   upS.lerp(grounded ? nv : UPV, cl((grounded ? 10 : 1.2)*dt, 0, 1)).normalize();
+  var antT = 0;
+  if (!grounded && vel.y < 0) {   // seconds to touchdown, from height, fall speed and gravity
+    var gv = 32 * sxGravK(), h = Math.max(0, pos.y - terrH(pos.x, pos.z)), tti = (Math.sqrt(vel.y*vel.y + 2*gv*h) + vel.y) / gv;
+    antT = sm(cl(1 - tti / .24, 0, 1)) * cl(-vel.y / 7, 0, 1);
+  }
+  S.ant = damp(S.ant || 0, antT, antT > (S.ant || 0) ? 18 : 12, dt);
+  if (antT > 0) upS.lerp(nv, cl(9 * antT * dt, 0, 1)).normalize();   // line the deck up with slopes and bowls before contact
   // drive the rig state
   sxFootSim(dt, !!(thr || rc || shift || space), fT);
   sp = vel.length(); S.v = sp;
