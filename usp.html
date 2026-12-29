@@ -1656,16 +1656,42 @@ function parseNodeMedia(text) {
 }
 function NodeMedia({ media, onEdit }) {
     const [failed, setFailed] = React.useState(false);
+    const [frameBox, setFrameBox] = React.useState({ width: 0, height: 0 });
+    const frameHost = React.useRef(null);
     React.useEffect(() => setFailed(false), [media.src]);
+    React.useEffect(() => {
+        const el = frameHost.current;
+        if (!el || media.kind !== 'iframe') return;
+        const measure = () => {
+            const r = el.getBoundingClientRect();
+            setFrameBox({ width: r.width, height: r.height });
+        };
+        measure();
+        if (typeof ResizeObserver !== 'undefined') {
+            const ro = new ResizeObserver(measure);
+            ro.observe(el);
+            return () => ro.disconnect();
+        }
+        window.addEventListener('resize', measure);
+        return () => window.removeEventListener('resize', measure);
+    }, [media.kind, media.src]);
     const stop = { onMouseDown: e => e.stopPropagation(), onTouchStart: e => e.stopPropagation() };
     const fill = { width: '100%', height: '100%', border: 0, display: 'block', borderRadius: 6 };
     let body;
     if (failed) body = React.createElement('div', { style: { padding: 14, font: '12px/1.5 ui-sans-serif,system-ui', opacity: .6 } }, "Couldn't load this " + media.kind + '. Check the link, or open ✎ to edit it.');
     else if (media.kind === 'image') body = React.createElement('img', { src: media.src, alt: media.alt, draggable: false, loading: 'lazy', onError: () => setFailed(true), style: { ...fill, objectFit: 'contain' } });
     else if (media.kind === 'video') body = React.createElement('video', { src: media.src, controls: true, playsInline: true, preload: 'metadata', onError: () => setFailed(true), style: { ...fill, objectFit: 'contain', background: '#000' } });
-    else body = React.createElement('iframe', { src: media.src, title: 'Embedded content', loading: 'lazy', allowFullScreen: true, referrerPolicy: 'strict-origin-when-cross-origin', allow: 'autoplay; fullscreen; picture-in-picture; encrypted-media; clipboard-write', sandbox: 'allow-scripts allow-same-origin allow-popups allow-forms allow-presentation', style: { ...fill, background: '#fff' } });
+    else {
+        const scale = frameBox.width > 0 && frameBox.height > 0 ? frameBox.width / 1440 : 1;
+        const virtualHeight = frameBox.height > 0 && scale > 0 ? frameBox.height / scale : 900;
+        body = React.createElement('div', { style: { width: '100%', height: '100%', overflow: 'hidden', background: '#fff' } },
+            React.createElement('div', { style: { width: 1440, height: virtualHeight, transform: 'scale(' + scale + ')', transformOrigin: 'top left' } },
+                React.createElement('iframe', { src: media.src, title: 'Embedded content · 1440px desktop viewport', loading: 'lazy', allowFullScreen: true, referrerPolicy: 'strict-origin-when-cross-origin', allow: 'autoplay; fullscreen; picture-in-picture; encrypted-media; clipboard-write', sandbox: 'allow-scripts allow-same-origin allow-popups allow-forms allow-presentation', style: { width: 1440, height: virtualHeight, border: 0, display: 'block', background: '#fff' } })
+            )
+        );
+    }
     return React.createElement('div', { 'data-node-media': media.kind, ...stop, style: { position: 'absolute', left: 8, right: 8, top: 27, bottom: 8, display: 'flex', flexDirection: 'column', gap: 6, minHeight: 0 } },
-        React.createElement('div', { style: { flex: '1 1 auto', minHeight: 0, overflow: 'hidden', borderRadius: 6 } }, body),
+        React.createElement('div', { ref: frameHost, style: { flex: '1 1 auto', minHeight: 0, overflow: 'hidden', borderRadius: 6 } }, body),
         media.caption && React.createElement('div', { style: { flex: '0 0 auto', maxHeight: '35%', overflow: 'auto', color: '#d4d4d4', font: '12px/1.45 ui-sans-serif,system-ui,sans-serif', padding: '0 4px', scrollbarWidth: 'thin' } }, media.caption),
         React.createElement('button', { title: 'Edit source', 'aria-label': 'Edit media source', onClick: e => { e.stopPropagation(); onEdit(); }, style: { position: 'absolute', right: 6, bottom: media.caption ? 'auto' : 6, top: media.caption ? 6 : 'auto', width: 24, height: 24, borderRadius: 7, border: '1px solid rgba(255,255,255,.2)', background: 'rgba(10,10,10,.72)', color: '#e5e5e5', cursor: 'pointer', fontSize: 12, lineHeight: 1, opacity: .75 } }, '✎'));
 }
