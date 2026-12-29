@@ -1682,11 +1682,17 @@ function NodeMedia({ media, onEdit }) {
     else if (media.kind === 'image') body = React.createElement('img', { src: media.src, alt: media.alt, draggable: false, loading: 'lazy', onError: () => setFailed(true), style: { ...fill, objectFit: 'contain' } });
     else if (media.kind === 'video') body = React.createElement('video', { src: media.src, controls: true, playsInline: true, preload: 'metadata', onError: () => setFailed(true), style: { ...fill, objectFit: 'contain', background: '#000' } });
     else {
-        const scale = frameBox.width > 0 && frameBox.height > 0 ? frameBox.width / 1440 : 1;
-        const virtualHeight = frameBox.height > 0 && scale > 0 ? frameBox.height / scale : 900;
-        body = React.createElement('div', { style: { width: '100%', height: '100%', overflow: 'hidden', background: '#fff' } },
-            React.createElement('div', { style: { width: 1440, height: virtualHeight, transform: 'scale(' + scale + ')', transformOrigin: 'top left' } },
-                React.createElement('iframe', { src: media.src, title: 'Embedded content · 1440px desktop viewport', loading: 'lazy', allowFullScreen: true, referrerPolicy: 'strict-origin-when-cross-origin', allow: 'autoplay; fullscreen; picture-in-picture; encrypted-media; clipboard-write', sandbox: 'allow-scripts allow-same-origin allow-popups allow-forms allow-presentation', style: { width: 1440, height: virtualHeight, border: 0, display: 'block', background: '#fff' } })
+        // A true fixed 1440×900 CSS-pixel desktop viewport, uniformly scaled to fit.
+        // Fit both axes (not width alone), and center any remaining letterbox space.
+        const scale = frameBox.width > 0 && frameBox.height > 0
+            ? Math.min(frameBox.width / 1440, frameBox.height / 900) : 0.25;
+        const scaledWidth = 1440 * scale;
+        const scaledHeight = 900 * scale;
+        body = React.createElement('div', { style: { width: '100%', height: '100%', overflow: 'hidden', background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' } },
+            React.createElement('div', { style: { width: scaledWidth, height: scaledHeight, flex: '0 0 auto', overflow: 'hidden' } },
+                React.createElement('div', { style: { width: 1440, height: 900, transform: 'scale(' + scale + ')', transformOrigin: 'top left' } },
+                    React.createElement('iframe', { src: media.src, title: 'Embedded content · 1440px desktop viewport', loading: 'lazy', allowFullScreen: true, referrerPolicy: 'strict-origin-when-cross-origin', allow: 'autoplay; fullscreen; picture-in-picture; encrypted-media; clipboard-write', sandbox: 'allow-scripts allow-same-origin allow-popups allow-forms allow-presentation', style: { width: 1440, height: 900, border: 0, display: 'block', background: '#fff' } })
+                )
             )
         );
     }
