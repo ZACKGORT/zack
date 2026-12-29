@@ -560,6 +560,33 @@ html[data-theme="paper"] .paper-theme-btn:hover{background:#f2f2f2}
 [data-story-control]{z-index:110!important}
 @media (max-width:1100px){.zx-hint{display:none}}
 .zx-present [data-canvas-chrome]:not([data-globe-takeover]),.zx-present [data-story-control],.zx-present [data-hud-widget="minimap"],.zx-present [data-hud-widget="zoom"],.zx-present #paper-theme-controls{display:none!important}
+@media (max-width:699px){
+[data-sheet-tabs]{top:calc(8px + env(safe-area-inset-top))!important;left:8px!important;right:8px!important;transform:none!important;max-width:none!important;scrollbar-width:none}
+[data-sheet-tabs]::-webkit-scrollbar,[data-story-control]::-webkit-scrollbar{display:none}
+[data-brand-globe]{top:58px!important;left:8px!important}
+[data-story-control]{left:8px!important;right:8px!important;bottom:calc(8px + env(safe-area-inset-bottom))!important;transform:none!important;max-width:none!important;justify-content:space-between;gap:0!important;scrollbar-width:none}
+[data-story-control] button{padding-left:6px!important;padding-right:6px!important}
+.zx-hint{display:none}
+}
+.zr{position:fixed;inset:0;z-index:2000000;display:flex;flex-direction:column;background:#141414;color:#e8e8e8;font:17px/1.55 ui-sans-serif,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+.zr header{display:flex;align-items:center;gap:4px;padding:calc(8px + env(safe-area-inset-top)) 8px 8px;border-bottom:1px solid #2c2c2c}
+.zr nav{display:flex;gap:4px;overflow-x:auto;flex:1;scrollbar-width:none}
+.zr button{flex:none;min-height:44px;padding:0 14px;border:0;border-radius:10px;background:transparent;color:inherit;font:inherit;font-size:15px;white-space:nowrap}
+.zr button[aria-current],.zr header>button{background:#2b2b2b}
+.zr main{flex:1;overflow-y:auto;touch-action:pan-y pinch-zoom;overscroll-behavior:contain;padding:12px 12px calc(32px + env(safe-area-inset-bottom))}
+.zr article{background:#222;border-radius:14px;padding:18px 16px;margin:0 auto 12px;max-width:600px;overflow-wrap:anywhere}
+.zr small{display:block;font-size:13px;opacity:.55;margin-bottom:8px}
+.zr h1,.zr h2{font-size:20px;line-height:1.3;font-weight:700;margin:0 0 12px}
+.zr h3{font-size:17px;font-weight:700;margin:20px 0 6px}
+.zr p,.zr ul,.zr ol,.zr blockquote{margin:0 0 12px}
+.zr ul{list-style:disc;padding-left:20px}.zr ol{list-style:decimal;padding-left:20px}.zr li{margin-bottom:8px}
+.zr blockquote{border-left:3px solid #4aa8e8;padding-left:12px}
+.zr article>div>:last-child{margin-bottom:0}
+.zr img,.zr video{max-width:100%;border-radius:8px}.zr a{color:#7cc4f5;text-decoration:underline}
+html[data-theme="paper"] .zr{background:#fff;color:#111}
+html[data-theme="paper"] .zr article{background:#fff;border:1px solid #ddd}
+html[data-theme="paper"] .zr button[aria-current],html[data-theme="paper"] .zr header>button{background:#eee}
+html[data-theme="paper"] .zr a{color:#0b62b0}
 </style></head><body><div id="root"></div><script type="module">
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -1640,6 +1667,43 @@ function desktopLayout(tab, viewW, viewH) {
     const left = (viewW - w * k) / 2, top = Math.max(80, (viewH - h * k) / 2);
     return { ...tab, zoom: from * k, panels: tab.panels.map(p => ({ ...p,
         x: left + (p.x - l) * k, y: top + (p.y - t) * k, width: p.width * k, height: p.height * k })) };
+}
+// Phones: stack each canvas in one column that fits the screen width.
+function phoneLayout(tab, viewW) {
+    const panels = (tab.panels || []).filter(p => !p.isExiting);
+    if (!panels.length) return tab;
+    const from = tab.zoom || 1, gutter = 22, target = viewW - gutter * 2;
+    const widest = Math.max(...panels.map(p => p.width));
+    const k = Math.min(1 / from, target / widest);
+    let y = 176;
+    const pos = new Map([...panels].sort((a, b) => Math.round(a.y / 120) - Math.round(b.y / 120) || a.x - b.x).map(p => {
+        const width = p.width * k, height = p.height * k, at = { x: (viewW - width) / 2, y, width, height };
+        y += height + 40;
+        return [p.id, at];
+    }));
+    return { ...tab, zoom: from * k, panels: tab.panels.map(p => ({ ...p, ...pos.get(p.id) })) };
+}
+// Phones: the notes as a normal scrolling page at full reading size.
+function PhoneReader({ tabs, activeId, panels, onTab, onCanvas }) {
+    const h = React.createElement;
+    const order = list => (list || []).filter(p => !p.isExiting).sort((a, b) => Math.round(a.y / 120) - Math.round(b.y / 120) || a.x - b.x);
+    const card = p => {
+        if (p.nodeType === 'sheet') return h(React.Fragment, { key: p.id }, h('article', null, h('h2', null, p.title || 'Nodebook')), order(p.children).map(card));
+        const m = parseNodeMedia(p.text);
+        const body = !m ? h('div', { dangerouslySetInnerHTML: { __html: noteHtml(p.text) } })
+            : h('div', null,
+                m.kind === 'image' ? h('img', { src: m.src, alt: m.alt })
+                : m.kind === 'video' ? h('video', { src: m.src, controls: true, playsInline: true })
+                : h('p', null, h('a', { href: m.src, target: '_blank', rel: 'noreferrer' }, 'Open ' + m.src.replace(/^https?:\/\//, ''))),
+                m.caption && h('p', null, m.caption));
+        return h('article', { key: p.id }, p.storyRole && h('small', null, p.storyRole), body);
+    };
+    const stop = e => e.stopPropagation();
+    return h('div', { className: 'zr', onClick: stop, onMouseDown: stop, onMouseMove: stop, onMouseUp: stop, onTouchStart: stop, onTouchMove: stop, onTouchEnd: stop },
+        h('header', null,
+            h('nav', null, tabs.map(t => h('button', { key: t.id, onClick: () => onTab(t.id), 'aria-current': t.id === activeId ? 'page' : undefined }, t.title))),
+            h('button', { onClick: onCanvas }, 'Canvas')),
+        h('main', { key: activeId }, order(panels).map(card)));
 }
 function noteHtml(text) {
     let src = String(text || '');
@@ -4217,7 +4281,9 @@ function DotGridCanvas({ panelX, panelY, panelWidth, panelHeight, pulses, mouseP
         } }));
 }
 function CanvasNavigatorHUD({ panels, activeStoryPanelId, onPan, zoom, onZoom }) {
-    const [miniPos, setMiniPos] = useState({ x: 18, y: 88 });
+    const phone = window.innerWidth < 700;
+    const [mapOpen, setMapOpen] = useState(false);
+    const [miniPos, setMiniPos] = useState(phone ? { x: 8, y: 164 } : { x: 18, y: 88 });
     const [zoomPos, setZoomPos] = useState({ x: null, y: 150 });
     const dragWidget = useRef(null);
     const panDrag = useRef(null);
@@ -4271,6 +4337,8 @@ function CanvasNavigatorHUD({ panels, activeStoryPanelId, onPan, zoom, onZoom })
     const stopPan = () => { panDrag.current = null; };
     const zoomX = zoomPos.x === null ? window.innerWidth - 62 : zoomPos.x;
     return React.createElement(React.Fragment, null,
+        phone && React.createElement('button', { 'data-hud-widget': 'map-toggle', onClick: e => { e.stopPropagation(); setMapOpen(o => !o); }, 'aria-expanded': mapOpen, style: { ...hudButtonStyle, position: 'fixed', left: 8, top: 120, zIndex: 1002, width: 'auto', padding: '0 12px', fontSize: 13, background: 'rgba(24,24,24,.94)' } }, mapOpen ? 'Close map' : 'Map'),
+        (!phone || mapOpen) && React.createElement(React.Fragment, null,
         React.createElement('div', { 'data-hud-widget': 'minimap', style: { position: 'fixed', left: miniPos.x, top: miniPos.y, zIndex: 1000, width: 202, padding: 8, borderRadius: 13, background: 'rgba(24,24,24,.92)', border: '1px solid rgba(255,255,255,.12)', boxShadow: '0 8px 28px rgba(0,0,0,.42)', backdropFilter: 'blur(14px)', touchAction: 'none', userSelect: 'none' }, onPointerMove: moveWidget, onPointerUp: endWidgetDrag, onPointerCancel: endWidgetDrag, onClick: e => e.stopPropagation(), onTouchStart: e => e.stopPropagation() },
             React.createElement('div', { onPointerDown: e => startWidgetDrag('mini', e), style: { height: 22, display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'grab', padding: '0 3px 5px', touchAction: 'none' } },
                 React.createElement('span', { style: { color: 'rgba(255,255,255,.72)', fontSize: 10, letterSpacing: '.1em', textTransform: 'uppercase', fontWeight: 650 } }, 'Canvas map'),
@@ -4284,7 +4352,7 @@ function CanvasNavigatorHUD({ panels, activeStoryPanelId, onPan, zoom, onZoom })
             React.createElement('button', { onPointerDown: e => e.stopPropagation(), onClick: () => onZoom(1.15), 'aria-label': 'Zoom in', style: hudButtonStyle }, '+'),
             React.createElement('div', { style: { writingMode: 'vertical-rl', transform: 'rotate(180deg)', color: 'rgba(255,255,255,.58)', fontSize: 10, fontVariantNumeric: 'tabular-nums', padding: '3px 0' } }, `${Math.round(zoom * 100)}%`),
             React.createElement('button', { onPointerDown: e => e.stopPropagation(), onClick: () => onZoom(1 / 1.15), 'aria-label': 'Zoom out', style: hudButtonStyle }, '−'),
-            React.createElement('button', { onPointerDown: e => e.stopPropagation(), onClick: () => onZoom(1 / zoom), 'aria-label': 'Reset zoom', style: { ...hudButtonStyle, fontSize: 10 } }, '1:1'))
+            React.createElement('button', { onPointerDown: e => e.stopPropagation(), onClick: () => onZoom(1 / zoom), 'aria-label': 'Reset zoom', style: { ...hudButtonStyle, fontSize: 10 } }, '1:1')))
     );
 }
 const hudButtonStyle = { width: 34, height: 34, border: '1px solid rgba(255,255,255,.1)', borderRadius: 9, background: 'rgba(255,255,255,.07)', color: '#eee', fontSize: 20, lineHeight: 1, cursor: 'pointer', touchAction: 'manipulation' };
@@ -4324,6 +4392,7 @@ export default function GridPlayground() {
     const [, setThemeTick] = useState(0);
     useEffect(() => window.zTheme?.subscribe(() => setThemeTick(t => t + 1)), []);
     const [zoomLevel, setZoomLevel] = useState(1);
+    const [reading, setReading] = useState(() => window.innerWidth < 700);
     const panCanvas = useCallback((dx, dy) => {
         // Nodes follow their x/y props (see FloatingPanel's layout sync), so no remount is needed.
         setFloatingPanels(prev => prev.map(p => ({ ...p, x: p.x + dx, y: p.y + dy })));
@@ -4794,7 +4863,7 @@ export default function GridPlayground() {
             try{localStorage.setItem('zx-content-version',CONTENT_VERSION)}catch(e){}
         }
         if (saved) {
-            saved.tabs = saved.tabs.map(t => desktopLayout(t, window.innerWidth, window.innerHeight));
+            saved.tabs = saved.tabs.map(t => window.innerWidth < 700 ? phoneLayout(t, window.innerWidth) : desktopLayout(t, window.innerWidth, window.innerHeight));
             const first = saved.tabs.find(t => t.id === saved.active) || saved.tabs[0];
             panelIdCounter.current = Date.now();
             // Tidy the active workspace into a consistent grid on every page load.
@@ -4802,7 +4871,7 @@ export default function GridPlayground() {
             const initialPanels = first.panels || [];
             const visiblePanels = initialPanels.filter(p => !p.isExiting);
             let centeredPanels = initialPanels;
-            if (visiblePanels.length && !(FIT_SHEETS.includes(first.id) && window.innerWidth >= 900)) {
+            if (window.innerWidth >= 700 && visiblePanels.length && !(FIT_SHEETS.includes(first.id) && window.innerWidth >= 900)) {
                 const sorted = [...visiblePanels].sort((a,b) => Math.round(a.y/120)-Math.round(b.y/120) || a.x-b.x);
                 const cols = Math.min(Math.ceil(Math.sqrt(sorted.length)), 4);
                 const cellW = Math.max(...sorted.map(p => p.width)) + 40;
@@ -4853,6 +4922,7 @@ export default function GridPlayground() {
                 viewportRef.current = { width: newWidth, height: newHeight };
                 return;
             }
+            if (newWidth < 700 && newWidth === oldWidth) return;
             // Scale panel positions proportionally
             setFloatingPanels(prev => prev.map(p => ({
                 ...p,
@@ -5022,7 +5092,7 @@ export default function GridPlayground() {
         const target = e.target;
         if (target.closest('[data-panel-id], [data-hud-widget], [data-sheet-tabs], [data-sheet-breadcrumb], [data-story-control], [data-canvas-chrome]'))
             return;
-        if (isNavigationOnlyPoint(touch.clientX,touch.clientY)) {
+        if (window.innerWidth < 700 || isNavigationOnlyPoint(touch.clientX,touch.clientY)) {
             navPanRef.current={x:touch.clientX,y:touch.clientY};
             navPanGestureRef.current=true;
             sliceDragRef.current=null;
@@ -5500,6 +5570,8 @@ export default function GridPlayground() {
             }
         } },
         React.createElement(NoiseOverlay, null),
+        reading && !canvasStack.length && React.createElement(PhoneReader, { tabs: sheetTabs, activeId: activeSheetId, panels: floatingPanels, onTab: switchSheetTab, onCanvas: () => setReading(false) }),
+        !reading && window.innerWidth < 700 && React.createElement('button', { 'data-hud-widget': 'read', onClick: e => { e.stopPropagation(); setReading(true); }, style: { ...hudButtonStyle, position: 'fixed', right: 8, top: 120, zIndex: 1002, width: 'auto', padding: '0 14px', fontSize: 13, background: 'rgba(24,24,24,.94)' } }, 'Read'),
         React.createElement(CanvasNavigatorHUD, { panels: floatingPanels, activeStoryPanelId: activeStoryPanelId, onPan: panCanvas, zoom: zoomLevel, onZoom: zoomCanvas }),
         React.createElement("style", { jsx: true, global: true }, `
         .scrollbar-none::-webkit-scrollbar {
