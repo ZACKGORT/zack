@@ -4726,9 +4726,27 @@ export default function GridPlayground() {
         if (saved) {
             const first = saved.tabs.find(t => t.id === saved.active) || saved.tabs[0];
             panelIdCounter.current = Date.now();
+            // Center the active workspace's complete node bounds in the viewport on page load.
+            // Preserve node sizes, text, connections, zoom, and every other sheet.
+            const initialPanels = first.panels || [];
+            const visiblePanels = initialPanels.filter(p => !p.isExiting);
+            let centeredPanels = initialPanels;
+            if (visiblePanels.length) {
+                const left = Math.min(...visiblePanels.map(p => p.x));
+                const top = Math.min(...visiblePanels.map(p => p.y));
+                const right = Math.max(...visiblePanels.map(p => p.x + p.width));
+                const bottom = Math.max(...visiblePanels.map(p => p.y + p.height));
+                const dx = (window.innerWidth - (right - left)) / 2 - left;
+                const dy = (window.innerHeight - (bottom - top)) / 2 - top;
+                centeredPanels = initialPanels.map(p => ({ ...p, x: p.x + dx, y: p.y + dy }));
+                saved.tabs = saved.tabs.map(tab => tab.id === first.id ? { ...tab, panels: centeredPanels } : tab);
+                try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (e) {}
+            }
             setSheetTabs(saved.tabs); setActiveSheetId(first.id);
-            setFloatingPanels(first.panels); setConnections(first.connections);
-            setActiveCompositionTemplate('linear'); setActiveStoryPanelId(first.panels[0]?.id || null);
+            setFloatingPanels(centeredPanels); setConnections(first.connections || []);
+            setZoomLevel(first.zoom || 1);
+            setActiveCompositionTemplate(first.activeTemplate || 'linear');
+            setActiveStoryPanelId(centeredPanels[0]?.id || null);
             setResizeKey(k => k + 1);
             return;
         }
