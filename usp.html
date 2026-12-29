@@ -4781,19 +4781,28 @@ export default function GridPlayground() {
         if (saved) {
             const first = saved.tabs.find(t => t.id === saved.active) || saved.tabs[0];
             panelIdCounter.current = Date.now();
-            // Center the active workspace's complete node bounds in the viewport on page load.
-            // Preserve node sizes, text, connections, zoom, and every other sheet.
+            // Tidy the active workspace into a consistent grid on every page load.
+            // Keep node content, dimensions, connections, zoom, and all other sheets intact.
             const initialPanels = first.panels || [];
             const visiblePanels = initialPanels.filter(p => !p.isExiting);
             let centeredPanels = initialPanels;
             if (visiblePanels.length) {
-                const left = Math.min(...visiblePanels.map(p => p.x));
-                const top = Math.min(...visiblePanels.map(p => p.y));
-                const right = Math.max(...visiblePanels.map(p => p.x + p.width));
-                const bottom = Math.max(...visiblePanels.map(p => p.y + p.height));
+                const sorted = [...visiblePanels].sort((a,b) => Math.round(a.y/120)-Math.round(b.y/120) || a.x-b.x);
+                const cols = Math.min(Math.ceil(Math.sqrt(sorted.length)), 4);
+                const cellW = Math.max(...sorted.map(p => p.width)) + 40;
+                const cellH = Math.max(...sorted.map(p => p.height)) + 40;
+                const grid = sorted.map((p,i) => ({ ...p, x:(i%cols)*cellW, y:Math.floor(i/cols)*cellH }));
+                const left = Math.min(...grid.map(p => p.x));
+                const top = Math.min(...grid.map(p => p.y));
+                const right = Math.max(...grid.map(p => p.x + p.width));
+                const bottom = Math.max(...grid.map(p => p.y + p.height));
                 const dx = (window.innerWidth - (right - left)) / 2 - left;
-                const dy = (window.innerHeight - (bottom - top)) / 2 - top;
-                centeredPanels = initialPanels.map(p => ({ ...p, x: p.x + dx, y: p.y + dy }));
+                const dy = Math.max(90, (window.innerHeight - (bottom - top)) / 2) - top;
+                const positions = new Map(grid.map(p => [p.id, { x:p.x+dx, y:p.y+dy }]));
+                centeredPanels = initialPanels.map(p => {
+                    const pos = positions.get(p.id);
+                    return pos ? { ...p, ...pos } : p;
+                });
                 saved.tabs = saved.tabs.map(tab => tab.id === first.id ? { ...tab, panels: centeredPanels } : tab);
                 try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (e) {}
             }
