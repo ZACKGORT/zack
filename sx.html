@@ -6812,6 +6812,46 @@ function myHead() {
   var gh = sm(S.grabAmt); if (gh > .01) { var Xh = new V(1,0,0); neck.quaternion.multiply(Q.setFromAxisAngle(Xh, -.32 * gh)); head.quaternion.multiply(Q.setFromAxisAngle(Xh, -.38 * gh)); }
 }
 /* --- the original pose() from skate.cx, patched with the hooks above --- */
+  /* ---------- charge_crouch.fbx: held pose for ollie charge + ollie landing ---------- */
+  var CC={"hips":[0.0648,0.4045,-0.0002,0.9123],"chest":[0.4955,0.3602,-0.1822,0.7691],"head":[0.2158,0.6839,-0.1132,0.6877],"off":[-0.0629,0.3347,-0.091],"knee":[[0.7559,0.5211,0.3963],[0.5361,0.014,0.8441]],"arm":[[[0.2052,-0.7395,-0.6412],[0.4237,-0.8148,0.3957]],[[-0.0788,-0.8808,0.4668],[0.7728,-0.5823,0.2525]]]};
+  function chargeCrouchPose(){
+    var dt=S.poseDt||1/60, land=0;
+    if(S.mode==='bail') S.ccT=0;
+    if(S.ccT>0){ var e=.5-S.ccT; land=sm(cl(e/.07,0,1))*(1-sm(cl((e-.24)/.26,0,1))); S.ccT=Math.max(0,S.ccT-dt); }
+    var charge=S.mode==='ride'&&!S.fly&&S.switchT<0?sm(cl((S.cb||0)/.85,0,1)):0;
+    var goal=S.mode==='bail'?0:Math.max(charge,land);
+    var w=S.ccW=(S.ccW||0)+(goal-(S.ccW||0))*(1-Math.exp(-22*dt));
+    if(S.mode==='bail'||w<.001) return;
+    var Q4=function(a){return new T.Quaternion(a[0],a[1],a[2],a[3]).normalize();};
+    var ankles=legs.map(function(L){return L.ft.position.clone().add(new V(0,.09,0).applyQuaternion(L.ft.quaternion));});
+    var hipsQ=pelvis.quaternion.clone().slerp(Q4(CC.hips),w);
+    var chestNow=pelvis.quaternion.clone().multiply(spine.quaternion).multiply(chest.quaternion);
+    var headNow=chestNow.clone().multiply(neck.quaternion).multiply(head.quaternion);
+    var chestQ=chestNow.slerp(Q4(CC.chest),w), spineQ=hipsQ.clone().slerp(chestQ,.5);
+    pelvis.quaternion.copy(hipsQ);
+    spine.quaternion.copy(hipsQ.clone().invert().multiply(spineQ));
+    chest.quaternion.copy(spineQ.clone().invert().multiply(chestQ));
+    neck.quaternion.slerp(new T.Quaternion(),w);
+    head.quaternion.copy(chestQ.clone().multiply(neck.quaternion).invert().multiply(headNow.slerp(Q4(CC.head),w)));
+    rig.updateMatrixWorld(true);
+    var hipMid=function(){return rig.worldToLocal(legs[0].up.getWorldPosition(new V())).add(rig.worldToLocal(legs[1].up.getWorldPosition(new V()))).multiplyScalar(.5);};
+    var now=hipMid(), want=ankles[0].clone().add(ankles[1]).multiplyScalar(.5).add(new V().fromArray(CC.off));
+    pelvis.position.add(want.sub(now).multiplyScalar(w));
+    rig.updateMatrixWorld(true);
+    legs.forEach(function(L,i){
+      var H=rig.worldToLocal(L.up.getWorldPosition(new V())), K=rig.worldToLocal(L.lo.getWorldPosition(new V()));
+      var pole=K.sub(H.add(ankles[i]).multiplyScalar(.5)).normalize().lerp(new V().fromArray(CC.knee[i]),w).normalize();
+      ik(L.up,L.lo,.43,.43,ankles[i],pole);
+    });
+    arms.forEach(function(A,i){
+      [[A.up,A.lo.position.length(),CC.arm[i][0]],[A.lo,.285,CC.arm[i][1]]].forEach(function(s){
+        var from=s[0].quaternion.clone();
+        var tip=rig.worldToLocal(s[0].getWorldPosition(new V())).addScaledVector(new V().fromArray(s[2]),s[1]);
+        aim(s[0],rig.localToWorld(tip));
+        s[0].quaternion.copy(from.slerp(s[0].quaternion,w)); s[0].updateMatrixWorld(true);
+      });
+    });
+  }
   function pose() {
     var base = cruiseBlendPose(), o, ol = null, res = null, groundFeet = null, bq = new T.Quaternion(), rp = null;
     if (S.mode === "bail") {
@@ -7702,6 +7742,7 @@ function myHead() {
     // Fade + shrink while airborne
     var k = Math.max(0, 1 - rise * 0.55);
     shadow.material.opacity = 0.2 * k;
+    chargeCrouchPose();
     S.fr = o;
   }
 /* ---------- terrain ---------- */
@@ -10456,10 +10497,10 @@ function sim(dt) {
       if (S.tdDone) {   // absorb already began at wheel contact
         S.landBlend = Math.max(S.landBlend, .6);
       } else if (slammed) {   // weighty contact scales with the charge
-        S.landD = .42 + .22 * spL + .12 * airScale; S.landT = S.landD; S.landAmp = .06 + .12 * spL + .04 * airScale; S.landBlend = .7 + .3 * spL;
+        S.ccT = .5; S.landD = .42 + .22 * spL + .12 * airScale; S.landT = S.landD; S.landAmp = .06 + .12 * spL + .04 * airScale; S.landBlend = .7 + .3 * spL;
         S.shake = Math.max(S.shake, .12 + .16 * spL + .06 * airScale);
       } else {
-        S.landD = .42 + .12 * airScale; S.landT = S.landD; S.landAmp = .045 + .04 * airScale; S.landBlend = 1;
+        S.ccT = .5; S.landD = .42 + .12 * airScale; S.landT = S.landD; S.landAmp = .045 + .04 * airScale; S.landBlend = 1;
         S.shake = Math.max(S.shake, .1 + .06 * airScale);
       }
       S.slam = false; S.slamWas = false; S.slamAmt = 0; S.slamArmed = false; S.slamPow = 0;
@@ -10472,7 +10513,7 @@ function sim(dt) {
   if (pos.y <= g) { pos.y = g; var vN = vel.dot(nv); if (vN < 0) {
       if (vN < -4 && S.mode === "ollie" && popped && !S.tdDone && S.oT > S.preT + .1) {
         var hard = cl((-vN - 6) / 12, 0, 1), sl = (S.slam || S.slamWas) ? (.35 + .65 * (S.slamPow || .5)) : 0;
-        S.tdDone = true; S.landD = S.landT = .46 + .14 * hard + .1 * sl; S.landAmp = .04 + .06 * hard + .07 * sl; S.landBlend = 1;
+        S.tdDone = true; S.ccT = .5; S.landD = S.landT = .46 + .14 * hard + .1 * sl; S.landAmp = .04 + .06 * hard + .07 * sl; S.landBlend = 1;
         S.shake = Math.max(S.shake, .06 + .08 * hard + .14 * sl);
       }
       if (vN < -4 && S.mode === "ride") {
@@ -13296,7 +13337,7 @@ var ASTRO_GLB_B64="Z2xURgIAAAAAyg8AwG8AAEpTT057ImFzc2V0Ijp7ImdlbmVyYXRvciI6ImdsV
   m.onBeforeCompile=function(sh){
    sh.uniforms.uSuitNight=suitNightUniform;
    sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vSuitWeights;\nvarying vec3 vSuitPos;\nvarying vec3 vSuitNormal;\nvarying float vSuitGlove;');
-   sh.vertexShader=sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvSuitPos=position;\nvSuitNormal=normal;\nvec4 sw=skinWeight;vec4 sj=skinIndex;\nfloat hw=0.0;float lw=0.0;float uw=0.0;float gw=0.0;\nfor(int si=0;si<4;si++){float ji=sj[si];float wi=sw[si];gw+=wi*(1.0-step(0.5,abs(ji-16.0)))+wi*(1.0-step(0.5,abs(ji-22.0)));hw+=wi*(1.0-step(0.5,abs(ji-18.0)));lw+=wi*step(1.5,ji)*(1.0-step(9.5,ji));uw+=wi*(step(9.5,ji)*(1.0-step(16.5,ji))+step(18.5,ji)*(1.0-step(22.5,ji)));}\nvSuitWeights=vec3(hw,lw,uw);\nvSuitGlove=gw;');
+   sh.vertexShader=sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvSuitPos=position;\nvSuitNormal=normal;\nvec4 sw=skinWeight;vec4 sj=skinIndex;\nfloat hw=0.0;float lw=0.0;float uw=0.0;float gw=0.0;\nfor(int si=0;si<4;si++){float ji=sj[si];if(ji>22.5)ji=2.0;float wi=sw[si];gw+=wi*(1.0-step(0.5,abs(ji-16.0)))+wi*(1.0-step(0.5,abs(ji-22.0)));hw+=wi*(1.0-step(0.5,abs(ji-18.0)));lw+=wi*step(1.5,ji)*(1.0-step(9.5,ji));uw+=wi*(step(9.5,ji)*(1.0-step(16.5,ji))+step(18.5,ji)*(1.0-step(22.5,ji)));}\nvSuitWeights=vec3(hw,lw,uw);\nvSuitGlove=gw;');
    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform float uSuitNight;\nvarying vec3 vSuitWeights;\nvarying vec3 vSuitPos;\nvarying vec3 vSuitNormal;\nvarying float vSuitGlove;\nfloat sh13(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}\nfloat svn(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(sh13(i),sh13(i+vec3(1.,0.,0.)),f.x),mix(sh13(i+vec3(0.,1.,0.)),sh13(i+vec3(1.,1.,0.)),f.x),f.y),mix(mix(sh13(i+vec3(0.,0.,1.)),sh13(i+vec3(1.,0.,1.)),f.x),mix(sh13(i+vec3(0.,1.,1.)),sh13(i+vec3(1.,1.,1.)),f.x),f.y),f.z);}');
    sh.fragmentShader=sh.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\nfloat suitHead=smoothstep(0.28,0.68,vSuitWeights.x)*smoothstep('+h0+','+h1+',vSuitPos.y);\nfloat suitNeck=smoothstep(0.24,0.56,vSuitWeights.x)*smoothstep(1.34,1.43,vSuitPos.y)*(1.0-smoothstep(1.57,1.66,vSuitPos.y));\nfloat suitLegs=smoothstep(0.16,0.62,vSuitWeights.y);\nfloat suitUpper=smoothstep(0.16,0.62,vSuitWeights.z);\nfloat suitVisor=smoothstep(0.18,0.42,vSuitWeights.x)*smoothstep(0.20,0.42,vSuitNormal.z)*smoothstep(0.30,0.35,vSuitPos.z)*(1.0-smoothstep(0.93,1.0,length((vSuitPos.xy-vec2(0.591,1.79))/vec2(0.146,0.148))));\nvec3 suitColor=mix(vec3(0.94,0.95,0.96),'+legs+',suitLegs);\nsuitColor=mix(suitColor,'+upper+',suitUpper);\nsuitColor=mix(suitColor,'+helmetC+',suitHead);\nsuitColor=mix(suitColor,'+upper+',smoothstep(0.12,0.4,vSuitWeights.x)*(1.0-suitHead));\nsuitColor=mix(suitColor,'+neckC+',suitNeck);\nsuitColor=mix(suitColor,'+upper+',suitNeck*smoothstep(0.04,0.28,-vSuitPos.z)*smoothstep(1.36,1.46,vSuitPos.y)*(1.0-smoothstep(1.66,1.76,vSuitPos.y)));\nsuitColor=mix(suitColor,'+visor+',suitVisor);\n'+glove+boots+'float sDust=(1.0-smoothstep(0.0,0.62,vSuitPos.y))*(0.40+0.60*svn(vSuitPos*11.0));sDust=clamp(sDust+0.18*svn(vSuitPos*3.0)*(1.0-smoothstep(0.0,1.2,vSuitPos.y)),0.0,1.0);\nsuitColor=mix(suitColor,vec3(0.46,0.42,0.37),sDust*0.62*(1.0-suitVisor)*(1.0-suitHead)'+bootDust+');\ndiffuseColor.rgb*=suitColor;');
    sh.fragmentShader=sh.fragmentShader.replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nfloat suitFabric=clamp(max(max(suitLegs,suitUpper),smoothstep(0.12,0.4,vSuitWeights.x)*(1.0-suitHead)*(1.0-suitVisor)),0.0,1.0);\nroughnessFactor=mix(roughnessFactor,0.82,suitFabric);roughnessFactor=mix(roughnessFactor,0.22,suitHead);roughnessFactor=mix(roughnessFactor,0.035,suitVisor);\nmetalnessFactor=mix(metalnessFactor,0.04,suitFabric);metalnessFactor=mix(metalnessFactor,0.18,suitHead);metalnessFactor=mix(metalnessFactor,0.98,suitVisor);');
@@ -13729,6 +13770,24 @@ function sxAstroBuildRetarget(){
   /* astronaut toe (heading yaw measured from +Z toward +X) -> rig +X */
   R['ft'+s].qd.premultiply(new Q4().setFromAxisAngle(Yax,Math.PI/2-footYaw[s]));}
  if(!isFinite(soleA)||soleA>.2||soleA<-.2)soleA=0;
+ /* ---- hip reweight: the source skin blends pelvis -> thigh over half the thigh, so a deep bend curves the leg like a hose.
+    Hand that pelvis weight to the thigh sooner, so it creases at the hip and stays straight below. from/to are fractions of hip->knee. ---- */
+ (function tightenHips(){
+  var geo=astroSkinned.geometry;if(geo.userData.hipsTightened)return;geo.userData.hipsTightened=true;
+  var from=.04,to=.42,pi=sk.bones.indexOf(R.pel.bone),v=new V3();
+  [0,1].forEach(function(s){
+   var ti=sk.bones.indexOf(R['th'+s].bone),ci=sk.bones.indexOf(R['ca'+s].bone);
+   var axis=new V3().setFromMatrixPosition(new M4().copy(sk.boneInverses[ci]).invert().premultiply(sk.boneInverses[ti])),len2=axis.lengthSq();
+   for(var n=0;n<pa.count;n++){
+    var t=-1,p=-1;for(var m=0;m<4;m++){if(sw.getComponent(n,m)<=0)continue;var id=si.getComponent(n,m);if(id===ti)t=m;else if(id===pi)p=m;}
+    if(t<0||p<0)continue;
+    v.fromBufferAttribute(pa,n).applyMatrix4(astroSkinned.bindMatrix).applyMatrix4(sk.boneInverses[ti]);
+    var u=Math.max(0,Math.min(1,(v.dot(axis)/len2-from)/(to-from))),wt=sw.getComponent(n,t),sum=wt+sw.getComponent(n,p),next=Math.max(wt,sum*u*u*(3-2*u));
+    sw.setComponent(n,t,next);sw.setComponent(n,p,sum-next);
+   }
+  });
+  sw.needsUpdate=true;
+ })();
  /* ---- rig rest layout (all rig group rotations are identity at rest) ---- */
  function rest(g){var p=new V3(),o=g;while(o&&o!==rig){p.add(o.position);o=o.parent;}return p;}
  var soleRest=rest(legs[0].up).y-0.415-0.445-SOLE;
