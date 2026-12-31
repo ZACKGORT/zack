@@ -1,0 +1,595 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>blackbox.ai: the ring</title>
+<meta name="claude:search" content="A 3D circular gallery of eight glossy black cubes in a white studio, a carousel concept for blackbox.ai. Turn the ring, view it from above, or open a cube by a corner and step through its content. Its text summarizes blackbox.ai on security, compute, training, inference, deployment, research and the company.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800&family=DM+Mono:wght@400;500&family=Host+Grotesk:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e9eaec;--ink:#0b0c0f;--mute:#4c515c;--line:#b9bdc5;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:inherit;margin:0}html,body{height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font:300 15px/1.6 Geist,system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}#gl{pointer-events:none}
+#copy{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom,0px));width:min(560px,90vw);text-align:center;pointer-events:none}
+h1{font-weight:300;font-size:clamp(26px,2.8vw,38px);line-height:1.1;letter-spacing:-.03em;margin-bottom:8px}
+p{color:var(--mute);max-width:52ch;margin:0 auto}
+nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom,0px));display:flex;align-items:center;gap:4px;white-space:nowrap}
+button{font:400 13px Geist,system-ui,sans-serif;color:var(--ink);background:none;border:0;padding:10px 12px;cursor:pointer}
+button:focus-visible{outline:2px solid #000;outline-offset:2px}
+#mode{min-width:64px}#prev,#next{font-size:18px}
+#ticks{display:flex}#ticks button{padding:14px 2px}
+#ticks i{display:block;width:14px;height:1px;background:var(--line);transition:width .25s,background .25s}
+#ticks .on i{width:28px;background:var(--ink)}
+@media(max-width:500px){button{padding:10px 8px}#ticks i{width:8px}#ticks .on i{width:16px}}
+.glass{background:rgba(255,255,255,.62);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(11,12,15,.09);border-radius:12px}
+header{position:fixed;left:24px;right:24px;top:calc(20px + env(safe-area-inset-top,0px));display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px;pointer-events:none}
+header>*{pointer-events:auto;display:flex;align-items:center;min-height:42px;padding:3px}
+header button{padding:7px 10px;border-radius:9px;line-height:20px}
+header button:hover{background:rgba(11,12,15,.06)}
+#crumbs{flex-wrap:wrap}#crumbs span{color:var(--mute)}#crumbs [aria-current]{font-weight:500}
+#exit{margin-left:10px;background:var(--ink);color:#fff}#exit:hover{background:#3a3a3a}
+kbd{font:400 11px Geist,system-ui,sans-serif;opacity:.6;margin-left:8px}
+#hud div{display:flex}#hud div+div{margin-left:5px;padding-left:5px;border-left:1px solid rgba(11,12,15,.14)}
+#hud [aria-pressed=true]{background:var(--ink);color:#fff}
+@media(max-width:500px){header{left:10px;right:10px}header button{padding:6px 7px;font-size:12px}kbd{display:none}}
+html.kc,html.kc *{cursor:none!important}
+.cur{position:fixed;left:0;top:0;z-index:20;pointer-events:none;border-radius:50%;mix-blend-mode:difference;opacity:0;transition:opacity .2s}
+#ring{border:1.5px solid #fff}#pip{width:5px;height:5px;background:#fff}
+html.kc .cur{opacity:1}
+#cta{pointer-events:auto;margin-top:22px;padding:11px 20px;border-radius:999px;background:#000;color:#fff;font-size:14px}
+#cta:hover{background:#3a3a3a}#cta[hidden]{display:none}
+#copy.split{left:56vw;bottom:auto;top:52%;transform:translateY(-50%);width:min(440px,37vw);text-align:left}
+#copy.split h1{font-size:clamp(36px,4.2vw,62px);line-height:1.02;margin-bottom:18px}
+#copy.split p{margin:0;font-size:17px;max-width:38ch}
+html,body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent}button{touch-action:manipulation;-webkit-user-select:none;user-select:none}
+@media(pointer:coarse){#ticks button{padding:19px 4px}#prev,#next{min-width:44px;min-height:44px}header button{min-height:38px}}
+@media(max-width:759px){header{flex-direction:column;align-items:stretch}#crumbs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
+#exit{position:sticky;right:0;margin-left:auto;flex:none}#hud{justify-content:space-between}
+#copy:not(.split){width:calc(100vw - 40px)}#copy:not(.split) h1{font-size:24px}#copy:not(.split) p{font-size:14px;line-height:1.5}#cta{margin-top:12px;min-height:44px}}
+@media(max-height:500px){header{top:8px}#copy.split{top:52%}#copy.split h1{font-size:28px;margin-bottom:8px}#copy.split p{font-size:13px;line-height:1.45}#cta{margin-top:10px}}
+.widget{position:fixed;left:20px;z-index:5;width:190px}@media(min-width:900px){#menu{left:33px;top:80px;width:166px}#index{left:212px;top:92px;width:150px;max-height:calc(100vh - 180px);overflow-y:auto;scrollbar-width:none}}
+.widget button{display:block;text-align:left;padding:0;border-radius:0}
+.grip{width:34px;height:14px;cursor:grab;touch-action:none;opacity:0;transition:opacity .15s;background:linear-gradient(var(--ink),var(--ink)) 0 4px/16px 1px no-repeat,linear-gradient(var(--ink),var(--ink)) 0 8px/16px 1px no-repeat}
+.widget:hover .grip,.grip:focus-visible,.widget.drag .grip{opacity:1}.widget.drag{outline:1px dashed var(--line);outline-offset:6px}
+@media(pointer:coarse){.grip{opacity:.4}}
+#menu li{list-style:none}#menu ul,#index ul{padding:0;list-style:none}
+#menu li button{font:500 21px/1.05 Geist,system-ui,sans-serif;text-transform:uppercase;letter-spacing:-.02em;padding:1px 0;transform:scaleX(.92);transform-origin:left;white-space:nowrap}
+#menu li button:hover{opacity:.5}#menu [aria-current]::after{content:" →"}
+#index button{font:400 13px/21px Geist,system-ui,sans-serif;color:var(--mute);width:100%}
+#index button:hover,#index [aria-current]{color:var(--ink)}#index [aria-current]{font-weight:600}
+#index ul ul{padding:2px 0 4px 12px;border-left:1px solid var(--line);margin:2px 0}
+#menubtn{display:none}
+@media(min-width:900px){#copy.split{left:55vw;width:35vw}#copy.split p{max-width:44ch}#copy.split h1{font-size:clamp(34px,3.8vw,58px)}}
+@media(max-width:899px){#menubtn{display:block}#side{display:none;position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom,0px));max-height:60%;overflow:auto;z-index:8;padding:18px;background:var(--bg);border:1px solid var(--ink);grid-template-columns:1fr 1fr;gap:16px}
+#side.open{display:grid}.widget{position:static;width:auto;max-height:none;translate:none!important}.grip{display:none}#menu li button{font-size:17px;line-height:1.7}#index button{line-height:30px}}
+header>.tools{padding:0;gap:8px;margin-left:auto;position:relative;align-items:stretch}
+.tools>.glass:not(#prefs){display:flex;align-items:center;padding:3px}#gear{display:flex;padding:7px 9px}
+#prefs{position:absolute;right:0;top:calc(100% + 8px);z-index:9;display:flex;flex-direction:column;gap:4px;padding:10px;background:rgba(255,255,255,.95)}#prefs[hidden]{display:none}
+#prefs span{font-size:11px;color:var(--mute);padding:0 4px}#prefs div{display:flex;gap:2px;white-space:nowrap}
+#prefs [aria-pressed=true]{background:var(--ink);color:#fff}
+@media(max-width:759px){header>.tools{margin-left:0;justify-content:space-between}#prefs button{min-height:44px;min-width:56px}}
+.topbar #crumbs{display:flex;align-items:center;flex:1;min-width:0}
+@media(max-width:899px){.topbar #menubtn{margin-left:8px;flex:none;min-height:36px;font-weight:500;text-decoration:underline;text-underline-offset:4px}
+.topbar.open{border-radius:12px 12px 0 0;background:var(--bg);border-color:var(--ink);border-bottom-color:var(--line)}
+#side{bottom:auto;grid-template-columns:1fr;gap:12px;padding:14px 16px 18px;border-top:0;border-radius:0 0 12px 12px;overscroll-behavior:contain;touch-action:pan-y}
+#side.open{animation:drop .28s ease-out}#index{border-top:1px solid var(--line);padding-top:8px}
+#menu li button{line-height:2.3;width:100%}#index button{line-height:40px}}
+@keyframes drop{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0)}}
+@media(prefers-reduced-motion:reduce){#side.open{animation:none}}
+#toast{position:fixed;left:50%;top:calc(80px + env(safe-area-inset-top,0px));z-index:6;display:flex;align-items:center;gap:14px;white-space:nowrap;max-width:calc(100vw - 20px);padding:5px 5px 5px 18px;border-radius:999px;background:var(--ink);color:#fff;box-shadow:0 14px 32px -16px rgba(0,0,0,.55);font-size:13px;opacity:0;visibility:hidden;transform:translate(-50%,-10px);transition:opacity .25s,transform .25s,visibility .25s}
+#toast.on{opacity:1;visibility:visible;transform:translate(-50%,0)}#toast span{overflow:hidden;text-overflow:ellipsis}
+#toast #exit{margin:0;position:static;flex:none;background:#fff;color:var(--ink);border-radius:999px;padding:8px 14px}#toast #exit:hover{background:#d9dade}#exit b{font-weight:500}
+@media(max-width:759px){#toast{top:calc(122px + env(safe-area-inset-top,0px))}#toast #exit{min-height:40px}}
+@media(max-width:500px){#toast kbd{display:none}}
+@media(max-height:500px){#toast{top:auto;bottom:calc(70px + env(safe-area-inset-bottom,0px))}}
+/* Keep the view/navigation toast clear of the top-row spatial destinations. */
+#toast{top:auto;bottom:calc(76px + env(safe-area-inset-bottom,0px))}
+.cur{z-index:90}
+#kick{font:500 11px/1.5 "DM Mono",monospace;letter-spacing:.12em;text-transform:uppercase;color:#c2500a;margin-bottom:12px}
+#copy:not(.all) h1{font:800 clamp(34px,4.6vw,74px)/.9 Archivo,Arial,sans-serif;text-transform:uppercase;letter-spacing:-.055em;margin:0 0 18px}
+#copy:not(.all) p{font-family:"Host Grotesk",Geist,sans-serif;font-weight:400;font-size:16px;line-height:1.55;color:#66685f}
+#copy.all #kick{display:none}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px;justify-content:center}.acts[hidden]{display:none}.split .acts{justify-content:flex-start}
+#copy .acts button{pointer-events:auto;margin:0;min-height:44px;padding:0 18px;border:1px solid #101010;border-radius:0;font:500 11px "DM Mono",monospace;letter-spacing:.1em;text-transform:uppercase}
+#copy #save{background:#101010;color:#fff}#copy #cta{background:#fff;color:#101010;border-color:#d9dad4}#copy #cta:hover{border-color:#101010}
+.win{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(720px,calc(100vw - 34px));height:min(76vh,720px);min-width:300px;min-height:240px;display:flex;flex-direction:column;background:#fff;border:1px solid #101010;box-shadow:0 24px 60px -20px rgba(0,0,0,.4);resize:both;overflow:hidden}
+.win[hidden]{display:none}.win iframe{flex:1;width:100%;border:0;min-height:0}
+.wbar{display:flex;align-items:center;gap:4px;padding:4px 6px 4px 14px;background:#f0f1ec;border-bottom:1px solid #d9dad4;cursor:grab;touch-action:none;user-select:none;font:500 10px "DM Mono",monospace;letter-spacing:.1em;text-transform:uppercase}
+.wbar span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.wbar button{width:36px;height:32px;padding:0;font-size:16px}
+#dock{position:fixed;left:20px;bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:25;display:flex;gap:6px;max-width:calc(50vw - 160px);overflow-x:auto;scrollbar-width:none}
+#dock div{display:flex;flex:none;background:#fff;border:1px solid #101010}#dock button{font:500 10px "DM Mono",monospace;letter-spacing:.08em;text-transform:uppercase;padding:10px}#dock button+button{border-left:1px solid #d9dad4;font-size:14px}
+@media(max-width:899px){#dock{left:10px;right:10px;max-width:none;bottom:calc(8px + env(safe-area-inset-bottom,0px))}body.has-dock nav{bottom:calc(56px + env(safe-area-inset-bottom,0px))}body.has-dock #copy:not(.split){bottom:calc(112px + env(safe-area-inset-bottom,0px))}}
+@media(max-width:759px){.win{left:8px!important;right:8px;top:auto!important;bottom:calc(8px + env(safe-area-inset-bottom,0px));transform:none!important;width:auto!important;height:84%!important;min-width:0;resize:none}.wbar{cursor:default}.wbar button{width:44px;height:40px}
+#copy:not(.all) h1{font-size:clamp(30px,10vw,44px);margin-bottom:10px}#copy:not(.all) p{font-size:14px}#kick{font-size:9px;margin-bottom:8px}.acts{margin-top:12px}#copy .acts button{padding:0 12px;font-size:10px}}
+@media(max-height:700px){#copy:not(.split) p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}}
+
+
+/* Perspective selection lives in the 3D scene; this is only a small orientation cue. */
+#intent{position:fixed;left:50%;top:calc(74px + env(safe-area-inset-top,0px));z-index:4;transform:translateX(-50%);width:min(560px,calc(100vw - 32px));text-align:center;pointer-events:none;opacity:1;transition:opacity .25s}
+#intent.off{opacity:0}
+.intent-inner{display:flex;flex-direction:column;align-items:center;gap:5px}
+.intent-kicker{font:500 10px/1.4 'DM Mono',monospace;letter-spacing:.16em;text-transform:uppercase;color:#c2500a}
+.intent-inner h2{font:800 clamp(25px,3.2vw,42px)/.9 Archivo,Arial,sans-serif;letter-spacing:-.055em;text-transform:uppercase}
+.intent-intro{font:400 13px/1.45 'Host Grotesk',Geist,sans-serif;color:#62645e;max-width:50ch}
+#archetypes{display:none}
+.intent-foot{display:none}
+#archetype-tag{position:fixed;left:24px;bottom:calc(26px + env(safe-area-inset-bottom,0px));z-index:4;padding:8px 12px;border-radius:999px;background:rgba(255,255,255,.62);backdrop-filter:blur(12px);border:1px solid rgba(11,12,15,.1);font:400 10px 'DM Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:#555;opacity:0;pointer-events:none;transition:opacity .25s}
+#archetype-tag.on{opacity:1;pointer-events:auto}#archetype-tag button{padding:2px 0 2px 8px;font:500 10px 'DM Mono',monospace;text-decoration:underline;text-underline-offset:3px}
+@media(max-width:600px){#intent{top:calc(112px + env(safe-area-inset-top,0px))}.intent-intro{font-size:11px;max-width:34ch}}
+@media(prefers-reduced-motion:reduce){#intent,#archetype-tag{transition:none}}
+
+#pathways{position:fixed;right:24px;top:94px;z-index:6;width:238px;padding:14px 14px 12px;border:1px solid rgba(11,12,15,.1);border-radius:12px;background:rgba(255,255,255,.66);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);opacity:0;visibility:hidden;transform:translateY(8px);transition:opacity .25s,transform .25s,visibility .25s}
+#pathways.on{opacity:1;visibility:visible;transform:none}
+#pathways .path-kicker{font:400 9px 'DM Mono',monospace;letter-spacing:.13em;text-transform:uppercase;color:#c2500a;margin-bottom:8px}
+#pathways h3{font:800 20px/.95 Archivo,Arial,sans-serif;text-transform:uppercase;letter-spacing:-.04em;margin-bottom:12px}
+#pathway-list{display:grid;gap:3px}
+#pathway-list button{display:grid;grid-template-columns:22px 1fr;gap:8px;width:100%;padding:9px 5px;border-top:1px solid rgba(11,12,15,.1);text-align:left}
+#pathway-list button:hover{background:rgba(11,12,15,.05)}
+#pathway-list i{font:400 9px 'DM Mono',monospace;color:#c2500a;padding-top:2px}
+#pathway-list strong{display:block;font:500 12px/1.2 Geist,system-ui,sans-serif}
+#pathway-list small{display:block;margin-top:3px;color:#777;font:400 10px/1.35 'Host Grotesk',Geist,sans-serif}
+@media(max-width:899px){#pathways{right:12px;top:auto;bottom:calc(112px + env(safe-area-inset-bottom,0px));width:min(310px,calc(100vw - 24px));max-height:34vh;overflow:auto}#pathway-list{grid-template-columns:1fr 1fr;column-gap:8px}#pathway-list button{padding:8px 3px}}
+@media(max-width:520px){#pathways{bottom:calc(104px + env(safe-area-inset-bottom,0px));padding:10px;width:calc(100vw - 24px)}#pathways h3{font-size:17px;margin-bottom:6px}#pathway-list button{grid-template-columns:17px 1fr;gap:5px}#pathway-list strong{font-size:11px}#pathway-list small{font-size:9px}}
+
+/* glass console styling for the HUD and content widgets */
+:root{--mono:'Space Mono',ui-monospace,monospace;--glass:linear-gradient(135deg,rgba(255,255,255,.72),rgba(238,243,250,.35));--lift:0 24px 55px rgba(160,174,196,.25),inset 0 1px 1px #fff}
+header .glass,#prefs,nav,#pathways,#toast,#archetype-tag,.win,#dock div{background:var(--glass);-webkit-backdrop-filter:blur(22px) saturate(160%);backdrop-filter:blur(22px) saturate(160%);border:1px solid rgba(255,255,255,.92);box-shadow:var(--lift);border-radius:22px;color:#465060}
+header .glass{border-radius:99px;padding:5px}.topbar{padding-inline:12px!important}
+#prefs,.win{background:linear-gradient(135deg,rgba(255,255,255,.93),rgba(238,243,250,.82));border-radius:22px}
+.win{overflow:hidden}.wbar{background:transparent;border-bottom:1px solid rgba(165,176,194,.35)}
+header button,#prefs button,#prev,#next,#copy .acts button,#exit,#change-archetype,#dock button,.wbar button,#toast #exit{font:400 10px/1.4 var(--mono);letter-spacing:.18em;text-transform:uppercase;text-decoration:none;color:#505b6b;background:rgba(255,255,255,.68);border:1px solid rgba(165,176,194,.45);border-radius:99px;transition:all .25s}
+header button:hover,#prefs button:hover,#prev:hover,#next:hover,#copy .acts button:hover,#dock button:hover,.wbar button:hover,#hud [aria-pressed=true],#prefs [aria-pressed=true],#copy #save,header #crumbs [aria-current]{background:#fff;color:#141923;border-color:#fff;box-shadow:0 5px 16px rgba(145,160,182,.35)}
+#prev,#next{font-size:16px;min-width:40px;min-height:36px}
+#crumbs span,#prefs span,.wbar span,#toast span,#archetype-tag span,#pathways .path-kicker{font:400 9px var(--mono);letter-spacing:.22em;text-transform:uppercase;color:#8893a4}
+nav{padding:8px 14px;gap:8px;transform:translateX(-50%) perspective(1000px) rotateX(15deg)}
+nav:hover{transform:translateX(-50%) perspective(1000px) rotateX(3deg) translateY(-5px)}
+#dock div{border-radius:99px;padding:3px;gap:3px}
+#pathways h3{font:700 13px/1.4 var(--mono);letter-spacing:.15em}
+#pathway-list strong,#index button{font:400 10px/1.6 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:#465060}
+#pathway-list i{font-family:var(--mono);color:#8893a4}
+@media(min-width:900px){.widget{background:var(--glass);-webkit-backdrop-filter:blur(22px) saturate(160%);backdrop-filter:blur(22px) saturate(160%);border:1px solid rgba(255,255,255,.92);box-shadow:var(--lift);border-radius:22px;padding:8px 14px 16px}#menu{width:172px}#index{left:218px}#index button{padding:4px 0}}
+#menu li button{font:700 12px/2.1 var(--mono);letter-spacing:.14em;color:#465060;transform:none}
+@media(max-width:500px){header button{letter-spacing:.06em;font-size:9px}nav{padding:6px 8px;gap:2px}}
+@media(prefers-reduced-motion:reduce){nav{transition:none}}
+/* focus bar pinned to the top */
+#toast{top:var(--toast-top,calc(20px + env(safe-area-inset-top,0px)))!important;bottom:auto!important}
+@media(max-width:759px){#toast{width:calc(100vw - 20px);justify-content:space-between;gap:8px;padding:4px 4px 4px 14px}#toast span{min-width:0;letter-spacing:.14em}#toast #exit{min-height:44px;padding:0 14px}#toast kbd{display:none}#toast.tuck{display:none}}
+</style></head><body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<canvas id="ui" tabindex="0" aria-label="Ring of cubes. Arrow keys move, Enter opens, Escape goes back."></canvas>
+<div id="ring" class="cur" aria-hidden="true"></div><div id="pip" class="cur" aria-hidden="true"></div>
+<aside id="side" aria-label="Site navigation">
+<div id="menu" class="widget"><button class="grip" aria-label="Move menu: drag or use arrow keys, double-click to reset"></button><ul></ul></div>
+<div id="index" class="widget"><button class="grip" aria-label="Move section index: drag or use arrow keys, double-click to reset"></button><ul></ul></div>
+</aside>
+<div id="toast" role="status"><span></span><button id="exit"><b>Exit focus</b><kbd>Esc</kbd></button></div>
+<header><div class="topbar glass"><div id="crumbs" aria-label="You are here"></div><button id="menubtn" aria-expanded="false" aria-controls="side">Menu</button></div>
+<div class="tools">
+<div id="hud" class="glass" role="toolbar" aria-label="View"><button data-view="front" title="Key 1">Front</button><button data-view="ring" title="Key 2">Ring</button><button data-view="top" title="Key 3">Top</button></div>
+<div class="glass"><button id="gear" aria-label="Camera settings" aria-expanded="false" aria-controls="prefs"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10.3 3h3.4l.5 2.6 1.6.9 2.5-.9 1.7 3-2 1.7v1.8l2 1.7-1.7 3-2.5-.9-1.6.9-.5 2.6h-3.4l-.5-2.6-1.6-.9-2.5.9-1.7-3 2-1.7v-1.8l-2-1.7 1.7-3 2.5.9 1.6-.9z"/></svg></button></div>
+<div id="prefs" class="glass" hidden><span>Lens</span><div role="group" aria-label="Lens in millimetres"><button data-mm="35">35</button><button data-mm="50">50</button><button data-mm="85">85 mm</button></div><span>Effects</span><div><button id="dof" title="Key D">Depth</button><button id="flare" title="Key F">Flare</button></div></div>
+</div></header>
+<section id="intent" aria-label="Choose your perspective in the spatial environment">
+  <div class="intent-inner">
+    <div class="intent-kicker">BLACKBOX / Perspective navigation</div>
+    <h2>Start with your intent.</h2>
+    <p class="intent-intro">Choose a cube to see the territories recommended for you. All of them stay open.</p>
+  </div>
+</section>
+<div id="archetype-tag"><span></span><button id="change-archetype" type="button">Change</button></div>
+<aside id="pathways" aria-label="Suggested pathways"><div class="path-kicker">Sub-archetype / Pathways</div><h3></h3><div id="pathway-list"></div></aside>
+<div id="dock" aria-label="Saved for later"></div>
+<div id="copy" aria-live="polite"><div id="kick"></div><h1></h1><p></p><div class="acts"><button id="save"></button><button id="cta">Open quick view ↗</button></div></div>
+<nav><button id="prev" aria-label="Previous">‹</button><div id="ticks"></div><button id="next" aria-label="Next">›</button></nav>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script>
+// Content paraphrased from blackbox.ai, December 2026. Corner: 'name|summary|node|text|node|text|node|text'
+const mk=(name,line,...corners)=>({name,line,cats:corners.map(c=>{const[n,t,...r]=c.split('|');return[n,t,[0,2,4].map(i=>[r[i],r[i+1]])]})});
+const CUBES=[
+mk('Platform','Secure AI infrastructure, from training to inference.',
+'Security|AI agents watch every GPU machine and fix what they find.|Continuous|Sweeps never stop, so changes get caught.|Your assets|Protects weights, datasets and checkpoints.|Shared learning|A new finding becomes a check on every machine.',
+'Compute|Dedicated GPUs, from one node to a full cluster.|Set up|Blackbox installs the hardware.|Operated|Blackbox runs it for you.|Secured|Protected from the first login.',
+'Training|You set the target. Agents keep training toward it.|Your target|Name the skill and the benchmark that measures it.|Agent-run|Agents read each result and adjust the recipe.|Your data|Training runs on dedicated GPUs.',
+'Inference|Prompts stay encrypted from your app to the GPU.|Sealed|The proxy, host and operator never hold the key.|Single tenant|Your own deployment, with no shared pools.|Fast|Agents tune the engine for your traffic.'),
+mk('Security','Security agents watch every machine and fix what they find.',
+'The sweep|One pass covers access, ports, packages, code and firewall.|Access and ports|SSH keys and accounts, plus every open port, inside and out.|Packages|Checked for known flaws, actively exploited ones first.|Code and firewall|Services, cron, credential files, rules and published ports.',
+'The hunt|Agents compete to find what the rules miss.|Beyond rules|They probe what restarts and what runs at boot.|A judge|Each finding is reproduced and rechecked live before it counts.|New checks|Verified findings join every later sweep.',
+'Access controls|Protections are on before the first login.|Verified sign-in|Email is verified before anyone can sign in.|Scoped keys|API keys are stored only as hashes and have their own limits.|SSH checks|Private, DSA and short RSA keys are refused.',
+'Accountability|Limits and records around every launch.|Spend caps|Per-key limits on machines, hourly spend and launches.|Activity log|Launches, terminations and refusals are all recorded.|No cloud secrets|Provider credentials stay on Blackbox servers.'),
+mk('Compute','Dedicated GPUs, from a single node to a full cluster.',
+'Virtual machines|One or two H100s for development and smaller runs.|1 × H100|26 vCPUs, 225 GB memory and 1 TB storage.|2 × H100|52 vCPUs, 450 GB memory and 2 TB storage.|Good for|Development, evaluation and short experiments.',
+'Bare metal|Whole 8-GPU nodes with no hypervisor.|B300 and B200|288 GB or 180 GB of memory per GPU.|H200 and H100|141 GB or 80 GB of memory per GPU.|Node scale|Up to 240 vCPUs, 2.8 TB memory and 30 TB storage.',
+'Clusters|For the largest training runs.|256 GPUs|Set up and run by Blackbox.|512 GPUs|One cluster for larger jobs.|1,024 GPUs|The largest listed size.',
+'First login|Full control from the start.|Your SSH key|No shared passwords.|Full root|Install and configure what your work needs.|Every GPU|All GPUs in the node are visible to your code.'),
+mk('Training','Define the target. Agents keep training toward it.',
+'Reinforcement|Reward the outcomes your work needs.|Rollouts|Agents run against your environment and reward.|65.8 to 77.0|Qwen3.5-9B on JevBench Capability, as reported by Blackbox.|180 runs|Six agents over 34 rounds.',
+'Post-training|A round is kept only if it beats the last checkpoint.|Always on|A new round starts once the last is scored.|Gated|Checkpoints that fail a check are rejected.|Best kept|You get the best one that passed everything.',
+'Fine-tuning|Adapt an open-weight model to your own data.|Training file|Upload JSONL examples, up to 200 MB.|Test file|Every recipe is scored on your own test.|Keeps going|Agents continue optimizing between runs.',
+'A training job|Four steps from goal to checkpoint.|Define|You name the goal and the benchmark.|Recipe|Each agent plans one training run per round.|Score|Runs are judged on prompts they never trained on.'),
+mk('Inference','No one can read your prompts. Not even Blackbox.',
+'Encryption|Only an attested GPU enclave can read a prompt.|Sealed transit|Encrypted in your app before it leaves.|Attested GPUs|A GPU proves what it runs before a session starts.|Zero retention|Held in memory, then discarded. Kept files use AES-256.',
+'Dedicated|Your model, your deployment, isolated from others.|Reserved capacity|Sized to your traffic for the contract term.|Your weights|Serve fine-tuned models from a private registry.|Audit ready|SAML SSO, SCIM, fine-grained roles and audit logs.',
+'Developers|An OpenAI-compatible API.|Two settings|Change the base URL and API key in your SDK.|Streaming|Tokens arrive as the model generates them.|Bursts|Endpoints autoscale. Retry a 503 with backoff.',
+'Optimization|Agents tune the engine to your targets.|Three inputs|Your workload, speed targets and quality bar.|Fixed judge|Agents cannot edit the harness that scores them.|723 tokens/s|gpt-oss-120b on one B200, up from about 480.'),
+mk('Deployment','Engineers put inference where you need it.',
+'Private endpoint|Serves only your account, on unshared GPUs.|Compatible API|Apps call it in the OpenAI format.|Regulated data|Suited to records and source code that must stay put.|Latency goals|Tuned to hold at production concurrency.',
+'Air-gapped|Runs on hardware you control.|No way out|No connection leaves your network.|Data stays|Prompts, outputs and weights remain inside.|Your weights|Includes open-weight models you fine-tuned.',
+'GPU sizing|Configured for your model and traffic.|Parallelism|Tensor, pipeline or expert splits.|Batching|Concurrency set before latency climbs.|Cache|Context length and KV memory to match the work.',
+'Engagement|From first call to production traffic.|Scope|Model, traffic, location and security controls.|Tune|One change at a time, kept only if it wins.|Go live|The engineer verifies it under real traffic.'),
+mk('Research','Benchmarks and engineering notes from the Blackbox team.',
+'Defender|Security models built by Blackbox.|CyberGym|Defender-27B reports a 91.2% score.|One pass|Defender-1.1-8B averaged 90.02% on nine benchmarks.|CWE-bench v2|87.5% verified pass rate on evaluated tasks.',
+'Benchmarks|Speed results published by Blackbox.|Nemotron 3 Ultra|454 tokens/s, first on Artificial Analysis.|DeepSeek V4.1|896 tokens/s for one agent on four B300s.|Kimi K3.1 Pro|3.6× the peak throughput of Fireworks on eight B300s.',
+'Privacy|Protecting data while it is in use.|Homomorphic|Keeps prompt text private from the GPU itself.|SHIELD|Built to close the last unencrypted moment.|GPUArmorBench|Tests how well coding agents repair GPU systems.',
+'Agents|Agents that train, route and tune.|Router|Uses Microsoft Decision-1 to pick a model tier per step.|Fine-tuning|54% on tool calling, against 48% for Together.|No human|Four agents tuned an engine in under a day.'),
+mk('Company','BLACKBOX AI Technologies Inc., San Francisco.',
+'Get started|Talk to the team about your workload.|Get a demo|Book through blackbox.ai/contact.|Talk to sales|Share the model, traffic and controls you need.|Start building|Sign in at blackbox.ai/login.',
+'Developers|Documentation and consoles.|Docs|docs.blackbox.ai|GPU console|console.blackbox.ai|Support|blackbox.ai/support',
+'Careers|Hiring engineers who deploy with customers.|Open roles|See blackbox.ai/careers.|Field work|Forward-deployed engineers run customer rollouts.|Core engine|Wins that generalize become defaults for all.',
+'Find us|Where to reach Blackbox.|Office|535 Mission Street, San Francisco, CA.|On X|x.com/blackboxai|Writing|Posts at blackbox.ai/research.')];
+const ARCHETYPES={
+ builder:{name:'Builder',desc:'Build, integrate, train, and deploy.',territories:[0,2,3,4,5],first:0,pathways:[[4,2,'Connect an application','OpenAI-compatible API'],[2,1,'Scale compute','Bare-metal GPU nodes'],[3,2,'Adapt a model','Fine-tuning workflows'],[4,3,'Optimize inference','Agent-driven performance']]},
+ decision:{name:'Decision Maker',desc:'Evaluate security, infrastructure, fit, and business implications.',territories:[1,4,5,7,0],first:1,pathways:[[1,2,'Assess access controls','Identity, keys, and limits'],[5,1,'Consider private deployment','Air-gapped infrastructure'],[4,1,'Evaluate isolation','Dedicated capacity'],[7,0,'Start a conversation','Scope a workload']]},
+ researcher:{name:'Researcher',desc:'Investigate the technology, methods, benchmarks, and evidence.',territories:[6,3,2,1,4],first:6,pathways:[[6,1,'Review benchmarks','Published performance results'],[3,0,'Study reinforcement learning','Training methodology'],[2,2,'Explore cluster scale','Large training infrastructure'],[1,1,'Examine agent security','Adversarial testing']]},
+ innovator:{name:'Innovator',desc:'Explore new capabilities, applications, and possibilities.',territories:[0,4,3,6,2],first:4,pathways:[[4,3,'Push performance','Inference optimization'],[0,2,'Create new skills','Agent-run training'],[6,3,'Explore agent systems','Routing, training, and tuning'],[5,3,'Move toward production','Engineering engagement']]},
+ observer:{name:'Observer',desc:'Understand the company, its work, and its direction.',territories:[7,6,0,1],first:7,pathways:[[7,3,'Find the company','Contact and channels'],[6,1,'See the evidence','Benchmarks and research'],[0,0,'Understand the platform','Security foundation'],[7,2,'Meet the team','Careers and field work']]}
+};
+let activeArchetype=null,hoverArchetype=null;
+const N=CUBES.length,RAD=7.5,STEP=Math.PI*2/N,PITCH=.3;
+const $=s=>document.querySelector(s),cv=$('#ui'),g=cv.getContext('2d'),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const V=[...Array(8)].map((_,i)=>[i&1?1:-1,i&2?1:-1,i&4?1:-1]);
+const E=[];for(let a=0;a<8;a++)for(const b of[1,2,4])if(!(a&b))E.push([a,a|b]);
+const CORN=[4,5,7,6],GRAY=[0,1,3,2,6,7,5,4];
+const mul=(a,b)=>[a[0]*b[0]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3],a[0]*b[1]+a[1]*b[0]+a[2]*b[3]-a[3]*b[2],a[0]*b[2]-a[1]*b[3]+a[2]*b[0]+a[3]*b[1],a[0]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[0]];
+const qx=a=>[Math.cos(a/2),Math.sin(a/2),0,0],qy=a=>[Math.cos(a/2),0,Math.sin(a/2),0];
+const rot=(q,v)=>mul(mul(q,[0,...v]),[q[0],-q[1],-q[2],-q[3]]).slice(1);
+const face=i=>{const[x,y,z]=V[i];return mul(qx(-Math.atan(y/Math.SQRT2)),qy(-Math.atan2(x,z)))};
+const REST=mul(qx(-.22),qy(.38));
+const mod=(n,m)=>((n%m)+m)%m,lerp=(a,b,t)=>a+(b-a)*t,ease=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+function slerp(a,b,t){let d=a.reduce((s,x,i)=>s+x*b[i],0);if(d<0)b=b.map(x=>-x);const r=a.map((x,i)=>lerp(x,b[i],t)),n=Math.hypot(...r);return r.map(x=>x/n)}
+let flareOn=true,view='top',topK=1,mm=85,mmK=85,dof=true,dofK=1,want=0,pos=0,all=true,o=1,open=false,openK=0,cat=0,step=0,hover=-1,q=[1,0,0,0],qTo=[1,0,0,0],drag=null,P=[],W,H,last=0,wheel=0;
+const cur=()=>mod(Math.round(want),N),vert=s=>CORN[cat]^[0,1,2,4][s];
+const split=()=>!all&&(W>=900||W>H&&H<500);
+function renderPathways(){const panel=$('#pathways'),list=$('#pathway-list');const a=activeArchetype&&ARCHETYPES[activeArchetype];panel.classList.toggle('on',!!a&&view==='ring');if(!a)return;panel.querySelector('h3').textContent=a.name+' / Start here';list.textContent='';a.pathways.forEach(([i,j,label,desc],n)=>{const b=document.createElement('button'),num=document.createElement('i'),body=document.createElement('span'),strong=document.createElement('strong'),small=document.createElement('small');num.textContent=String(n+1).padStart(2,'0');strong.textContent=label;small.textContent=CUBES[i].name+' · '+desc;body.append(strong,small);b.append(num,body);b.onclick=()=>{setView('front');focus(i);enter(j)};list.append(b)})}
+function copy(){const c=CUBES[cur()],k=c.cats[cat];
+$('h1').textContent=open?(step?k[2][step-1][0]:k[0]):all?(view==='top'?'Choose your perspective':activeArchetype?'Explore the system':'Explore the ring'):'Explore '+(cur()?c.name:'the platform');
+$('#kick').textContent=['Blackbox / '+c.name+' — '+(open?k[0]:'Workspace'),open&&step?k[2][step-1][0]:'Overview'].join(' / ');
+$('p').textContent=open?(step?k[2][step-1][1]:k[1]):all?(activeArchetype?(ARCHETYPES[activeArchetype].desc+' Explore the highlighted territories first, or move anywhere around the ring.'): 'Move around the spatial field and select a perspective to shape your starting journey.') :c.line;
+$('#copy').classList.toggle('split',split());
+$('#copy').style.opacity=view==='top'?'0': '1';
+const cta=$('#cta');cta.hidden=all;
+$('#save').textContent=has(cur(),open?cat:-1)?'✓ Saved':'+ Save to workspace';
+$('#copy').classList.toggle('all',all);$('.acts').hidden=all;fit();
+const tag=$('#archetype-tag');tag.classList.toggle('on',!!activeArchetype&&view!=='top');tag.querySelector('span').textContent=activeArchetype?'Perspective / '+ARCHETYPES[activeArchetype].name:'';
+$('#intent').classList.toggle('off',view!=='top'||!!activeArchetype);
+renderPathways();hud();sitemap();
+[...$('#ticks').children].forEach((b,i)=>{const keys=Object.keys(ARCHETYPES),selecting=view==='top'&&!activeArchetype;b.hidden=selecting&&i>=keys.length||open&&i>3;b.classList.toggle('on',selecting?i===archetypeCursor:i==(open?step:cur()));b.setAttribute('aria-label',selecting?keys[i]+' perspective':open?'Node '+(i+1):CUBES[i].name)})}
+function close(){open=false;qTo=[1,0,0,0];copy()}
+function focus(i){if(open)close();let d=mod(i-want,N);if(d>N/2)d-=N;want=Math.round(want+d);hover=-1;copy()}
+function enter(i){cat=i;step=0;open=true;hover=-1;qTo=face(CORN[i]);copy()}
+function go(s){step=mod(s,4);qTo=face(vert(step));copy()}
+const archetypeKeys=Object.keys(ARCHETYPES);let archetypeCursor=0;
+const move=n=>{if(view==='top'&&!activeArchetype){archetypeCursor=mod(archetypeCursor+n,archetypeKeys.length);hoverArchetype=archetypeKeys[archetypeCursor];copy()}else if(open)go(step+n);else focus(mod(cur()+n,N))};
+for(let i=0;i<N;i++){const b=document.createElement('button');b.innerHTML='<i></i>';b.onclick=()=>{if(view==='top'&&!activeArchetype)chooseArchetype(Object.keys(ARCHETYPES)[i%5]);else open?go(i):focus(i)};$('#ticks').append(b)}
+// content widgets: quick view in an iframe, minimise or save to the dock
+const URLS=['','security','compute','training','inference','forward-deployed-engineering','research','contact'].map(p=>'https://www.blackbox.ai/'+p),wins={};
+let saved=[],z=30;try{const v=JSON.parse(localStorage.getItem('ring-ws'));if(Array.isArray(v))saved=v.filter(x=>CUBES[x[0]]&&(x[1]<0||CUBES[x[0]].cats[x[1]]))}catch(e){}
+const id=(i,j)=>i+':'+j,has=(i,j)=>saved.some(x=>x[0]==i&&x[1]==j),title=(i,j)=>j<0?CUBES[i].name:CUBES[i].cats[j][0];
+function fit(){const h=$('h1');h.style.fontSize='';if(all)return;let n=parseFloat(getComputedStyle(h).fontSize);while(h.scrollWidth>h.clientWidth+1&&n>22)h.style.fontSize=(--n)+'px'}
+function page(i,j){const c=CUBES[i],block=k=>k[2].map(n=>'<section><h3>'+n[0]+'</h3><p>'+n[1]+'</p></section>').join('');
+return '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800&family=DM+Mono&family=Host+Grotesk&display=swap" rel="stylesheet"><style>body{margin:0;padding:28px clamp(18px,5vw,44px);background:#f7f7f4;color:#101010;font:15px/1.6 "Host Grotesk",Arial,sans-serif}small,summary,a{font:11px "DM Mono",monospace;letter-spacing:.1em;text-transform:uppercase}small{color:#c2500a}h1,h2,h3{font-family:Archivo,Arial,sans-serif;text-transform:uppercase;letter-spacing:-.04em;line-height:1}h1{font-size:clamp(30px,8vw,58px);margin:14px 0}h2{margin:34px 0 8px}h3{font-size:18px;margin:0 0 6px}p{color:#66685f;margin:0}section{border-top:1px solid #d9dad4;padding:16px 0}details{border-top:1px solid #d9dad4;padding:12px 0}summary{cursor:pointer;padding:6px 0}a{display:inline-block;margin-top:24px;padding:13px 18px;background:#101010;color:#fff;text-decoration:none}body{background:#eef1f6;color:#465060}small,summary,a,h1,h2,h3{font-family:"Space Mono",ui-monospace,monospace;letter-spacing:.16em}small{color:#8893a4}h1{font-size:clamp(22px,5vw,34px);letter-spacing:.08em}h2{font-size:15px}h3{font-size:12px}section,details{border:1px solid #fff;border-radius:18px;background:rgba(255,255,255,.62);box-shadow:0 10px 24px rgba(160,174,196,.2);padding:14px 18px;margin-top:10px}a{border-radius:99px;background:#fff;color:#141923;box-shadow:0 5px 16px rgba(145,160,182,.35)}</style><small>Blackbox / '+c.name+'</small><h1>'+title(i,j)+'</h1><p>'+(j<0?c.line:c.cats[j][1])+'</p>'+
+(j<0?c.cats.map(k=>'<h2>'+k[0]+'</h2><p>'+k[1]+'</p>'+block(k)).join(''):'<div style="margin-top:22px">'+block(c.cats[j])+'</div><h2>More in '+c.name+'</h2>'+c.cats.filter((_,n)=>n!=j).map(k=>'<details><summary>'+k[0]+'</summary><p>'+k[1]+'</p>'+block(k)+'</details>').join(''))+'<a href="'+URLS[i]+'" target="_blank" rel="noopener">Open on blackbox.ai ↗</a>'}
+function keep(i,j){if(!has(i,j))saved.push([i,j]);store()}
+function drop(i,j){saved=saved.filter(x=>x[0]!=i||x[1]!=j);store()}
+function store(){try{localStorage.setItem('ring-ws',JSON.stringify(saved))}catch(e){}dock()}
+function dock(){const d=$('#dock');d.textContent='';saved.forEach(([i,j])=>{if(wins[id(i,j)]&&!wins[id(i,j)].hidden)return;const item=document.createElement('div'),a=document.createElement('button'),x=document.createElement('button');a.textContent=title(i,j);a.onclick=()=>openW(i,j);x.textContent='×';x.setAttribute('aria-label','Remove '+title(i,j));x.onclick=()=>{wins[id(i,j)]?.remove();delete wins[id(i,j)];drop(i,j);copy()};item.append(a,x);d.append(item)});document.body.classList.toggle('has-dock',!!d.children.length)}
+const mini=(i,j)=>{wins[id(i,j)].hidden=true;keep(i,j)};
+function openW(i,j){let w=wins[id(i,j)];
+if(innerWidth<760)Object.values(wins).forEach(o=>{if(o!=w&&!o.hidden)mini(...o.key)});
+if(!w){w=wins[id(i,j)]=document.createElement('section');w.className='win';w.key=[i,j];w.setAttribute('role','dialog');w.setAttribute('aria-label',title(i,j)+' quick view');
+w.innerHTML='<div class="wbar"><span></span><button data-min aria-label="Minimise and save for later">—</button><button data-x aria-label="Close">×</button></div><iframe sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>';
+w.querySelector('span').textContent=title(i,j)+' / Quick view';const fr=w.querySelector('iframe');fr.title=title(i,j);fr.srcdoc=page(i,j);
+fr.onpointerenter=()=>{M.on=false;document.documentElement.classList.remove('kc')};
+w.querySelector('[data-min]').onclick=()=>{mini(i,j);copy()};w.querySelector('[data-x]').onclick=()=>{w.remove();delete wins[id(i,j)];dock()};
+const bar=w.querySelector('.wbar');let d=null;
+bar.onpointerdown=e=>{if(e.target.closest('button')||innerWidth<760)return;const r=w.getBoundingClientRect();d=[e.clientX-r.left,e.clientY-r.top];bar.setPointerCapture(e.pointerId)};
+bar.onpointermove=e=>{if(!d)return;w.style.left=Math.max(80-w.offsetWidth,Math.min(innerWidth-80,e.clientX-d[0]))+'px';w.style.top=Math.max(0,Math.min(innerHeight-40,e.clientY-d[1]))+'px';w.style.transform='none'};
+bar.onpointerup=bar.onpointercancel=()=>d=null;
+w.onpointerdown=()=>w.style.zIndex=++z;document.body.append(w)}
+w.hidden=false;w.style.zIndex=++z;dock();w.querySelector('[data-min]').focus()}
+$('#cta').onclick=()=>openW(cur(),open?cat:-1);
+$('#save').onclick=()=>{const i=cur(),j=open?cat:-1;has(i,j)?drop(i,j):keep(i,j);copy()};
+dock();document.fonts.ready.then(()=>copy());
+addEventListener('resize',()=>copy());
+$('#prev').onclick=()=>move(-1);$('#next').onclick=()=>move(1);
+const showSide=on=>{const bar=$('.topbar'),side=$('#side');on=on&&innerWidth<900;bar.classList.toggle('open',on);side.classList.toggle('open',on);
+if(on){const r=bar.getBoundingClientRect();Object.assign(side.style,{top:r.bottom+'px',left:r.left+'px',right:(innerWidth-r.right)+'px',maxHeight:(innerHeight-r.bottom-16)+'px'});prefs(false)}
+$('#menubtn').setAttribute('aria-expanded',on);$('#menubtn').textContent=on?'Close':'Menu'};
+$('#menubtn').onclick=()=>showSide(!$('#side').classList.contains('open'));
+addEventListener('pointerdown',e=>{if(!e.target.closest('#side,#menubtn'))showSide(false)});
+let sideW=innerWidth;addEventListener('resize',()=>{if(innerWidth!=sideW){sideW=innerWidth;showSide(false)}});
+// the link lists mirror the cubes: cube, then corner, then node
+function toFront(){if(all)setView('front')}
+function link(list,text,current,act){const li=document.createElement('li'),b=document.createElement('button');b.textContent=text;if(current)b.setAttribute('aria-current','true');b.onclick=act;li.append(b);list.append(li);return li}
+function sitemap(){const m=$('#menu ul'),x=$('#index ul'),c=cur();
+if(!m.children.length)CUBES.forEach((k,i)=>link(m,k.name,false,()=>{toFront();focus(i);showSide(false)}));
+[...m.children].forEach((li,i)=>i==c?li.firstChild.setAttribute('aria-current','true'):li.firstChild.removeAttribute('aria-current'));
+x.textContent='';CUBES[c].cats.forEach((k,j)=>{const on=open&&j==cat,li=link(x,k[0],on&&!step,()=>{toFront();enter(j);showSide(false)});
+if(on){const sub=document.createElement('ul');k[2].forEach((n,t)=>link(sub,n[0],step==t+1,()=>{go(t+1);showSide(false)}));li.append(sub)}})}
+// movable widgets: drag the grip, arrow keys nudge, double-click resets
+document.querySelectorAll('.widget').forEach(w=>{const h=w.querySelector('.grip'),key='ring-nav-v2:'+w.id;let p=[0,0],d=null;
+const put=(x,y)=>{const r=w.getBoundingClientRect(),dx=Math.max(8-(r.left-p[0]),Math.min(innerWidth-60-(r.left-p[0]),x)),dy=Math.max(8-(r.top-p[1]),Math.min(innerHeight-60-(r.top-p[1]),y));p=[dx,dy];w.style.translate=dx+'px '+dy+'px'};
+const save=()=>{try{localStorage.setItem(key,JSON.stringify(p))}catch(e){}};
+try{const v=JSON.parse(localStorage.getItem(key));if(v)put(v[0],v[1])}catch(e){}
+h.onpointerdown=e=>{h.setPointerCapture(e.pointerId);w.classList.add('drag');d=[e.clientX-p[0],e.clientY-p[1]]};
+h.onpointermove=e=>{if(d)put(e.clientX-d[0],e.clientY-d[1])};
+h.onpointerup=h.onpointercancel=()=>{d=null;w.classList.remove('drag');save()};
+h.ondblclick=()=>{put(0,0);save()};
+h.onkeydown=e=>{const m={ArrowLeft:[-12,0],ArrowRight:[12,0],ArrowUp:[0,-12],ArrowDown:[0,12]}[e.key];if(m){e.preventDefault();e.stopPropagation();put(p[0]+m[0],p[1]+m[1]);save()}}});
+const prefs=on=>{$('#prefs').hidden=!on;$('#gear').setAttribute('aria-expanded',on)};
+$('#gear').onclick=()=>prefs($('#prefs').hidden);
+addEventListener('pointerdown',e=>{if(!e.target.closest('#prefs,#gear'))prefs(false)});
+$('#exit').onclick=()=>open?close():setView('front');
+function setView(v){if(open)close();if(v==='top')activeArchetype=null;view=v;all=v!='front';hover=-1;hoverArchetype=null;copy()}
+function chooseArchetype(key){const a=ARCHETYPES[key];if(!a)return;activeArchetype=key;want=pos=a.first;hoverArchetype=null;setView('ring')}
+
+
+$('#change-archetype').onclick=()=>setView('top');
+function hud(){const c=CUBES[cur()],trail=[['blackbox.ai',()=>setView('top')]];if(activeArchetype)trail.push([ARCHETYPES[activeArchetype].name,()=>setView('ring')]);
+if(!all)trail.push([c.name,()=>{if(open)close()}]);
+if(open){trail.push([c.cats[cat][0],()=>go(0)]);if(step)trail.push([c.cats[cat][2][step-1][0],()=>go(step)])}
+const bar=$('#crumbs');bar.textContent='';
+trail.forEach(([text,act],i)=>{if(i){const sep=document.createElement('span');sep.textContent='/';bar.append(sep)}const t=document.createElement('button');t.textContent=text;t.onclick=act;if(i==trail.length-1)t.setAttribute('aria-current','location');bar.append(t)});
+const on=open||all,toast=$('#toast');toast.classList.toggle('on',on);
+if(on){toast.querySelector('span').textContent=open?'Focused on '+c.cats[cat][0]:(view=='ring'?'Ring / '+(activeArchetype?ARCHETYPES[activeArchetype].name:'All territories'):'Top / Choose perspective');$('#exit').firstChild.textContent=open?'Exit focus':'Back to front'}
+document.querySelectorAll('[data-view]').forEach(t=>t.setAttribute('aria-pressed',t.dataset.view==view));
+document.querySelectorAll('[data-mm]').forEach(t=>t.setAttribute('aria-pressed',+t.dataset.mm==mm));
+$('#dof').setAttribute('aria-pressed',dof);$('#flare').setAttribute('aria-pressed',flareOn)}
+document.querySelectorAll('[data-view]').forEach(t=>t.onclick=()=>setView(t.dataset.view));
+document.querySelectorAll('[data-mm]').forEach(t=>t.onclick=()=>{mm=+t.dataset.mm;hud()});
+$('#dof').onclick=()=>{dof=!dof;hud()};
+$('#flare').onclick=()=>{flareOn=!flareOn;hud()};
+addEventListener('keydown',e=>{const k=e.key;
+if(k=='ArrowRight'||k=='ArrowLeft'){e.preventDefault();move(k=='ArrowRight'?1:-1)}
+else if(k=='Escape'&&Object.values(wins).some(w=>!w.hidden)){const w=Object.values(wins).filter(w=>!w.hidden).sort((a,b)=>b.style.zIndex-a.style.zIndex)[0];mini(...w.key);copy()}
+else if(k=='Escape'&&$('#side').classList.contains('open'))showSide(false);
+else if(k=='Escape'&&!$('#prefs').hidden)prefs(false);
+else if(k=='Escape'){if(open)close();else if(all)setView('front')}
+else if('123'.includes(k))setView(['front','ring','top'][k-1]);
+else if(k=='d'||k=='D'){dof=!dof;hud()}
+else if(k=='f'||k=='F'){flareOn=!flareOn;hud()}
+else if(e.target==cv&&(k=='ArrowDown'||k=='ArrowUp')&&!open&&!all){e.preventDefault();hover=mod(hover+(k=='ArrowDown'?1:-1),4)}
+else if(e.target==cv&&(k=='Enter'||k==' ')){e.preventDefault();if(view==='top'&&!activeArchetype)chooseArchetype(archetypeKeys[archetypeCursor]);else if(all)setView('front');else if(!open)enter(Math.max(0,hover))}});
+
+const T=THREE,R=new T.WebGLRenderer({canvas:$('#gl'),antialias:true}),scene=new T.Scene(),cam=new T.PerspectiveCamera(30,1,.1,300),BG=0xe9eaec;
+R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;
+scene.background=new T.Color(BG);scene.fog=new T.Fog(BG,9,30);
+// softbox room, used only for the box's reflections
+const room=new T.Scene();room.background=new T.Color(0x777a80);
+for(const[x,y,z,w,h]of[[-6,3,3,3,7],[6,2,1,2,6],[0,7,0,8,4],[2,1,-7,9,1],[-3,1.5,7,.5,7],[4,3,6,1.6,4],[0,-1.5,7,12,.7],[-7,0,-3,.6,8],[7,4,-2,3,1]]){const m=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({color:0xffffff,side:T.DoubleSide}));m.position.set(x,y,z);m.lookAt(0,0,0);room.add(m)}
+const env=new T.PMREMGenerator(R).fromScene(room,.02).texture;
+const floor=new T.Mesh(new T.PlaneGeometry(600,600),new T.MeshLambertMaterial({color:0xffffff}));floor.rotation.x=-Math.PI/2;floor.position.y=-1.9;floor.receiveShadow=true;scene.add(floor);
+const skin=new T.MeshStandardMaterial({color:0x1c1d21,roughness:.012,metalness:1,envMap:env,envMapIntensity:1.35});
+const geo=new T.BoxGeometry(2,2,2),boxes=CUBES.map((_,i)=>{const m=new T.Mesh(geo,skin);m.position.set(RAD*Math.sin(i*STEP),0,RAD*Math.cos(i*STEP));m.castShadow=true;scene.add(m);return m});
+// original veil effect: drifting soft light, honeycomb dots with a colour split, fine grain
+const veilVS=`#include <fog_pars_vertex>
+varying vec2 vUv;varying vec3 vN,vW;void main(){vUv=uv;vN=mat3(modelMatrix)*normal;vW=(modelMatrix*vec4(position,1.)).xyz;vec4 mvPosition=viewMatrix*vec4(vW,1.);gl_Position=projectionMatrix*mvPosition;
+#include <fog_vertex>
+}`;
+const veilFS=`#include <fog_pars_fragment>
+uniform float uTime,uHot,uSeed,uCalm;varying vec2 vUv;varying vec3 vN,vW;
+float veil(vec2 uv){
+ vec2 q=uv*2.-1.;q+=.16*sin(q.yx*2.3+uTime*vec2(.7,-.6)+uSeed);
+ float edge=smoothstep(.25,1.,max(abs(q.x),abs(q.y)));
+ float a=uTime*.85+uSeed;
+ float wave=pow(.5+.5*dot(normalize(q+1e-4),vec2(cos(a),sin(a))),3.);
+ float band=exp(-pow((q.x+q.y)*.7-(fract(uTime*.28)*5.-2.5),2.)*5.)*uHot;
+ return clamp(edge*wave+band,0.,1.);}
+float dots(vec2 uv,float v){
+ vec2 p=uv*30.,s=vec2(1.,1.732);
+ vec2 a=mod(p,s)-s*.5,b=mod(p-s*.5,s)-s*.5,g=dot(a,a)<dot(b,b)?a:b;
+ float r=.34*smoothstep(.08,.75,v),w=fwidth(p.x);
+ return (1.-smoothstep(r-w,r+w,length(g)))*step(.01,r);}
+void main(){
+ float v=veil(vUv);vec2 o=vec2(0.,.008+.006*uHot);
+ vec3 d=vec3(dots(vUv+o,v),dots(vUv,v),dots(vUv-o,v));
+ vec3 N=normalize(vN),V=normalize(cameraPosition-vW),R=reflect(-V,N);
+ float gloss=pow(max(dot(R,normalize(vec3(-.4,1.,.5))),0.),12.)*.22+pow(1.-max(dot(N,V),0.),4.)*.25;
+ vec3 col=vec3(.035,.037,.045)+gloss+v*.16;
+ col=mix(col,vec3(1.),d*(.65+.35*uHot)*(1.-.6*uCalm));
+ col+=(fract(sin(dot(gl_FragCoord.xy+floor(uTime*24.),vec2(12.9898,78.233)))*43758.5453)-.5)*.035;
+ gl_FragColor=vec4(col,1.);
+#include <fog_fragment>
+}`;
+const veilMat=seed=>{const m=new T.ShaderMaterial({vertexShader:veilVS,fragmentShader:veilFS,fog:true,extensions:{derivatives:true},uniforms:T.UniformsUtils.clone(T.UniformsLib.fog)});Object.assign(m.uniforms,{uTime:{value:0},uHot:{value:0},uSeed:{value:seed},uCalm:{value:0}});return m};
+boxes.forEach((m,i)=>m.material=veilMat(i*.8+.4));
+const archKeys=Object.keys(ARCHETYPES),archBoxes=archKeys.map((_,i)=>{const m=new T.Mesh(geo,veilMat(i*1.3));m.castShadow=true;m.visible=false;scene.add(m);return m}),archLift=Array(5).fill(0);
+const archSpot=i=>(W>=H?[[-4.2,-1.4],[0,-1.4],[4.2,-1.4],[-2.1,2.4],[2.1,2.4]]:[[-2.1,-3.6],[2.1,-3.6],[0,0],[-2.1,3.6],[2.1,3.6]])[i];
+const selecting=()=>view==='top'&&!activeArchetype;
+scene.add(new T.HemisphereLight(0xffffff,0xd4d6da,.62));
+const sun=new T.DirectionalLight(0xfff4e6,.24);sun.position.set(-8,18,7);sun.castShadow=true;sun.shadow.mapSize.setScalar(matchMedia('(pointer:coarse)').matches?1024:2048);sun.shadow.normalBias=.03;
+Object.assign(sun.shadow.camera,{left:-16,right:16,top:16,bottom:-16,far:60});scene.add(sun);
+const rig=new T.Group();scene.add(rig);
+function spot(col,int,x,y,z){const L=new T.SpotLight(col,int,0,.45,.6,0);L.position.set(x,y,z);L.castShadow=true;L.shadow.mapSize.set(1024,1024);L.shadow.bias=-.0005;L.shadow.normalBias=.02;rig.add(L,L.target);return L}
+// the three sweeping spotlights from skate.html
+const spots=[[0xff7f00,5,7,3],[0x00ff7f,0,8,-3],[0x7f00ff,-5,7,3]].map(([c,x,y,z])=>({L:spot(c,.42,x,y,z),home:[x,y,z],a:null,b:null,t:1,dur:1}));
+const rnd=Math.random;
+function sweep(o,dt){o.t+=dt/o.dur;if(o.t>=1){o.a=o.b||[.45,.6,...o.home];o.b=[rnd()*.3+.25,rnd()*.6+.3,o.home[0]+rnd()*6-3,o.home[1]+rnd()*3-1.5,o.home[2]+rnd()*6-3];o.t=0;o.dur=rnd()*3+2}
+const k=ease(o.t),v=o.a.map((n,i)=>n+(o.b[i]-n)*k);o.L.angle=v[0];o.L.penumbra=Math.min(1,v[1]);o.L.position.set(v[2],v[3],v[4])}
+
+const flatK=Array(N).fill(0),deep=Array(N).fill(1);
+const Y=new T.Vector3(0,1,0),X=new T.Vector3(1,0,0),base=new T.Quaternion(),cq=new T.Quaternion(),v3=new T.Vector3();
+const proj=()=>{v3.project(cam);return{x:(v3.x+1)*W/2,y:(1-v3.y)*H/2}};
+const LITE=matchMedia('(pointer:coarse)').matches,TAPS=LITE?24:64;
+const rt=new T.WebGLRenderTarget(1,1,{depthTexture:new T.DepthTexture(1,1)});
+const U={map:{value:rt.texture},depth:{value:rt.depthTexture},px:{value:new T.Vector2()},blur:{value:16},focus:{value:30},range:{value:1.4},near:{value:1},far:{value:300}};
+U.sun={value:new T.Vector2(.8,.86)};U.fk={value:1};U.asp={value:1};
+const post=new T.Scene(),flat=new T.OrthographicCamera(-1,1,1,-1,0,1);
+post.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({uniforms:U,depthTest:false,depthWrite:false,
+vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
+fragmentShader:`uniform sampler2D map,depth;uniform vec2 px;uniform float blur,focus,range,near,far,fk,asp;uniform vec2 sun;varying vec2 vUv;
+vec3 ghost(vec2 p,vec2 c,float r,vec3 tint){float l=length(p-c);return tint*smoothstep(r,r*.86,l)*(.035+.07*smoothstep(r*.45,r,l));}
+vec3 lens(){vec2 a=vec2(asp,1.),p=(vUv-.5)*a,s=(sun-.5)*a,d=p-s;float r=length(d),an=atan(d.y,d.x);
+vec3 c=vec3(1.,.95,.88)*(.7*exp(-r*r*3000.)+.22*exp(-r*r*220.));
+c+=vec3(1.,.96,.9)*.16*pow(abs(cos(an*3.)),40.)*exp(-r*16.);
+c+=vec3(.75,.85,1.)*.28*exp(-abs(d.y)*300.)*exp(-abs(d.x)*7.);
+c+=.45*(ghost(p,s*.45,.014,vec3(1.,.88,.68))+ghost(p,-s*.35,.03,vec3(.68,.82,1.)));
+return c*fk;}
+float dist(vec2 p){float d=texture2D(depth,p).x;return near*far/(far-(far-near)*d);}
+float coc(float z){return clamp((abs(z-focus)-range)/2.4,0.,1.)*blur;}
+void main(){float z=dist(vUv),c=coc(z),n=1.;vec3 col=texture2D(map,vUv).rgb;
+for(int i=1;i<=${TAPS};i++){float r=sqrt(float(i)/${TAPS}.)*blur,a=float(i)*2.39996;vec2 p=vUv+vec2(cos(a),sin(a))*r*px;
+float sz=dist(p),s=coc(sz);if(sz>z)s=min(s,c*2.);
+col+=mix(col/n,texture2D(map,p).rgb,smoothstep(r-1.,r+1.,s));n+=1.;}
+vec3 o=col/n,f=min(lens(),vec3(1.));gl_FragColor=vec4(o+f*(1.-o),1.);}`})));
+function size(){const r=devicePixelRatio||1;W=innerWidth;H=innerHeight;cv.width=W*r;cv.height=H*r;g.setTransform(r,0,0,r,0,0);const pr=LITE?Math.min(r,1.5):Math.max(1.5,Math.min(r,2));R.setPixelRatio(pr);R.setSize(W,H,false);rt.setSize(Math.round(W*pr),Math.round(H*pr));U.px.value.set(1/rt.width,1/rt.height);U.blur.value=rt.height*.018}
+addEventListener('resize',size);size();
+const unit=()=>W<760?Math.min(W*.17,H*.1):Math.min(W*lerp(.09,.075,W>=900?sideK:0),H*.115);
+// top view: 3 x 3 grid in reading order, centre left empty
+const GRID=[[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1],[1,1]],GAP=3.6,FLAT=new T.Quaternion();
+let sideK=0;const terrK=Array(N).fill(1);
+const cubeAt=()=>W>=900?.33:.3;
+function part(m,i){const n=N*STEP,th=pos*STEP;let d=mod(i-pos+N/2,N)-N/2;
+const u=unit()*.93,side=Math.max(-1,Math.min(1,d))*Math.min(1,N/2-Math.abs(d)),gap=RAD*Math.sin(STEP);
+const at=cubeAt(),extra=d>0?W*(.98-at)/u-gap:gap-W*(at+(W>=900?.04:-.01))/u,a=extra*side*(d>0?1:-1)*sideK;m.position.x+=Math.cos(th)*a;m.position.z-=Math.sin(th)*a}
+function aim(){const ring=pos*STEP,t=ease(topK),th=topK?Math.atan2(Math.sin(ring),Math.cos(ring))*(1-t):ring,e=ease(o),r=RAD*(1-e),pitch=lerp(lerp(PITCH,.34,e),1.54,t);
+const x=r*Math.sin(th),z=r*Math.cos(th),v=Math.exp(lerp(Math.log(H/unit()/(1+.08*openK)),Math.log(Math.max(lerp(14,14.5,t),lerp(2*RAD+4,11,t)*H/W)),e)),half=Math.atan(12/mmK),D=v/2/Math.tan(half);
+cam.position.set(x+D*Math.cos(pitch)*Math.sin(th),D*Math.sin(pitch),z+D*Math.cos(pitch)*Math.cos(th));cam.lookAt(x,0,z);
+cam.fov=half*360/Math.PI;cam.near=Math.max(.1,D-25);cam.far=D+200;cam.aspect=W/H;cam.setViewOffset(W,H,W*(.5-cubeAt())*sideK,H*(.5-lerp(lerp(W<760?(H<740?.4:.44):.52,.5,e),.53,t)),W,H);cam.updateMatrixWorld();
+scene.fog.near=D+1+e*6;scene.fog.far=D+lerp(lerp(lerp(34,13,sideK),9,openK),40,e);
+rig.position.set(RAD*Math.sin(th)*(1-t),0,RAD*Math.cos(th)*(1-t));rig.rotation.y=th}
+const line=(a,b,col,w=1)=>{g.strokeStyle=col;g.lineWidth=w;g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke()};
+const dot=(p,r,col)=>{g.fillStyle=col;g.beginPath();g.arc(p.x,p.y,r,0,7);g.fill()};
+const lk={};let zones=[],hc=-1;
+// cube names as tracked callouts: each takes the clearest of a few leader positions
+const pick={};
+function tags(list){const small=W<760,taken=[];
+document.querySelectorAll('.topbar,.tools>.glass,#toast.on,#pathways.on,#intent:not(.off) .intent-inner,nav,.widget').forEach(e=>{const r=e.getBoundingClientRect();if(r.width&&r.height)taken.push([r.left,r.top,r.right,r.bottom])});
+list.forEach(t=>{v3.copy(t.m.position);t.d=v3.distanceTo(cam.position);t.q=proj();t.r=t.m.scale.x*H/(2*t.d*Math.tan(cam.fov*Math.PI/360))});
+list.sort((a,b)=>a.d-b.d);list.forEach(t=>taken.push([t.q.x-t.r,t.q.y-t.r,t.q.x+t.r,t.q.y+t.r]));
+const over=(a,b)=>Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));
+for(const t of list){const{q,r}=t,out=q.x<W/2-4?-1:1;
+g.font='500 '+(small?13:19)+'px Geist,system-ui,sans-serif';let w=g.measureText(t.head).width,h=0;
+if(t.show){g.font='300 '+(small?12:13.5)+'px Geist,system-ui,sans-serif';const ls=wrap(t.lede,small?150:t.key[0]=='n'?190:230);w=Math.max(w,...ls.map(x=>g.measureText(x).width));h=ls.length*(small?16:19)+4}
+const place=n=>{const side=(n&1?-1:1)*out,v=n&2?-1:1,far=(n>>2)*(small?22:40),dir=small?-side:side;
+const end={x:q.x+side*(r*.8+(small?6:22)+far*.5),y:q.y+v*(r+(small?14:24)+far)},x=end.x+dir*(small?12:24);
+const box=[dir>0?x:x-w,end.y-12,dir>0?x+w:x,end.y+14+h];
+let cost=n*60;taken.forEach(o=>cost+=over(box,o));cost+=((box[2]-box[0])*(box[3]-box[1])-over(box,[8,8,W-8,H-8]))*4;
+return{n,side,v,dir,end,x,box,cost}};
+let best=place(0);for(let n=1;n<12;n++){const c=place(n);if(c.cost<best.cost)best=c}
+// keep the last position unless another is clearly better, so labels do not flicker while turning
+if(pick[t.key]!=null){const prev=place(pick[t.key]);if(prev.cost<best.cost+500)best=prev}
+pick[t.key]=best.n;taken.push(best.box);
+const from={x:q.x+best.side*r*.45,y:q.y+best.v*r*.45},flatEnd={x:best.end.x+best.dir*(small?6:18),y:best.end.y};
+for(const[col,lw]of[['rgba(255,255,255,.9)',3.5],['#0b0c0f',t.show?1.5:1]]){line(from,best.end,col,lw);line(best.end,flatEnd,col,lw)}
+diamond(from,small?5:7,'rgba(255,255,255,.95)',3.5);diamond(from,small?5:7,'#000',1.2);dot(from,1.8,'#fff');
+label(t.key,t.head,t.lede,best.x,best.end.y,t.show,best.dir>0?'left':'right')}}
+function wrap(text,max){const out=[''];for(const w of text.split(' ')){const t=(out[out.length-1]+' '+w).trim();if(g.measureText(t).width>max&&out[out.length-1])out.push(w);else out[out.length-1]=t}return out}
+function label(key,head,lede,x,y,show,align='center',up=false,inv=false){const small=W<760,hf='500 '+(small?13:19)+'px Geist,system-ui,sans-serif',lf='300 '+(small?12:13.5)+'px Geist,system-ui,sans-serif',lh=small?16:19;
+const k=lk[key]=still?+show:lerp(lk[key]||0,+show,.16);
+g.font=lf;const lines=wrap(lede,small?150:key[0]=='n'?190:230),lw=Math.max(...lines.map(t=>g.measureText(t).width));g.font=hf;const hw=g.measureText(head).width,w=lerp(hw,Math.max(hw,lw),k);
+let l=align=='left'?x:align=='right'?x-w:x-w/2;l=Math.max(10,Math.min(W-w-10,l));
+const top=up?y-k*(lines.length*lh+4):y,at=align=='left'?l:align=='right'?l+w:l+w/2;
+g.textAlign=align;g.textBaseline='middle';g.lineJoin='round';g.lineWidth=4;g.strokeStyle=inv?'rgba(0,0,0,.85)':'rgba(233,234,236,.9)';
+const put=(t,ty)=>{g.strokeText(t,at,ty);g.fillText(t,at,ty)};g.fillStyle=inv?'#fff':'#000';put(head,top);
+if(k>.02){g.globalAlpha=k;g.font=lf;lines.forEach((t,j)=>put(t,top+(j+1)*lh+4+(1-k)*6));g.globalAlpha=1}
+zones.push({key,x:l-6,y:top-14,w:w+12,h:28+k*(lines.length*lh+4)})}
+const settled=()=>!all&&o<.02&&Math.abs(pos-want)<.03&&!drag?.moved;
+function hit(x,y){if(view==='top'&&!activeArchetype){const az=zones.find(z=>z.key.startsWith('a:')&&x>=z.x&&x<=z.x+z.w&&y>=z.y&&y<=z.y+z.h);if(az)return{archetype:az.key.slice(2)};
+for(let i=0;i<5;i++){v3.copy(archBoxes[i].position);const d=v3.distanceTo(cam.position),p=proj(),rad=1.25*H/(2*d*Math.tan(cam.fov*Math.PI/360));if(Math.hypot(p.x-x,p.y-y)<rad)return{archetype:archKeys[i]}}return{}}
+if(settled()){const z=zones.find(z=>z.key[0]=='n'&&x>=z.x&&x<=z.x+z.w&&y>=z.y&&y<=z.y+z.h);if(z)return{node:+z.key.slice(1)};let best=-1,m=48;for(let i=0;i<4;i++){const p=P[open?vert(i):CORN[i]];if(!p)continue;const r=Math.hypot(p.x-x,p.y-y)-p.z*4;if(r<m){m=r;best=i}}if(best>=0)return{node:best}}
+let cube=-1,near=1e9;boxes.forEach((m,i)=>{v3.copy(m.position);const d=v3.distanceTo(cam.position),p=proj(),rad=1.5*H/(2*d*Math.tan(cam.fov*Math.PI/360));if(Math.hypot(p.x-x,p.y-y)<rad&&d<near){near=d;cube=i}});return{cube}}
+cv.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,moved:0,v:0,from:want};cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!drag){const h=hit(e.clientX,e.clientY);hover=h.node??-1;hc=h.cube??-1;hoverArchetype=h.archetype??null;cv.style.cursor=h.archetype||h.node>=0||h.cube>=0&&(all||h.cube!=cur())?'pointer':'grab';return}
+const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;drag.moved+=Math.abs(dx)+Math.abs(dy);if(drag.moved<=6)return;
+if(open)q=qTo=mul(mul(qx(-dy*.008),qy(dx*.008)),q);else{drag.v=-dx/Math.max(220,W*.3);pos+=drag.v;want=pos}};
+cv.onpointerup=e=>{if(e.pointerType=='touch')hover=-1;const d=drag;drag=null;if(!d)return;
+if(d.moved>6){if(!open){let n=Math.round(pos+d.v*5);if(n==d.from&&Math.abs(pos-d.from)>.15)n+=Math.sign(pos-d.from);want=n;copy()}return}
+const h=hit(e.clientX,e.clientY);if(h.archetype)chooseArchetype(h.archetype);else if(h.node>=0)open?go(h.node):enter(h.node);else if(h.cube>=0){if(all){setView('front');focus(h.cube)}else if(h.cube!=cur())focus(h.cube)}};
+cv.onpointercancel=()=>{drag=null;want=Math.round(want);copy()};
+cv.addEventListener('wheel',e=>{const n=performance.now(),d=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;if(n-wheel<450||Math.abs(d)<12)return;wheel=n;move(Math.sign(d))},{passive:true});
+
+const hk=Array(8).fill(0);
+const tipEuler=new T.Euler(),tipQ=new T.Quaternion();let tipK=0;
+let was=[1,0,0,0],spin=0;
+function oval(x,y,rx,ry,a,col,w){g.strokeStyle=col;g.lineWidth=w;g.beginPath();g.ellipse(x,y,rx,ry,a,0,7);g.stroke()}
+// black circles with a thin white edge so they read on the dark faces
+function diamond(p,r,col,w){g.strokeStyle=col;g.lineWidth=w;g.beginPath();g.moveTo(p.x,p.y-r);g.lineTo(p.x+r,p.y);g.lineTo(p.x,p.y+r);g.lineTo(p.x-r,p.y);g.closePath();g.stroke()}
+function orbit(p,i,on){hk[i]=lerp(hk[i],+(i==hover||on),.18);const h=hk[i],r=(11+h*5)*(open?.85:1);
+diamond(p,r,'rgba(255,255,255,.95)',4);diamond(p,r,'#000',1.5);diamond(p,r*.6,'#fff',3);diamond(p,r*.6,'#000',1);dot(p,2+h*2,'#fff')}
+// tracked callout: leader from the corner, flat tick, then the text; follows the cube every frame
+const grow=[0,0,0,0];
+function callout(i,p,p0,node,on,dt){
+grow[i]=still?1:Math.min(1,grow[i]+dt*(2.6-i*.3));
+const small=W<760,front=open&&Math.hypot(p.x-p0.x,p.y-p0.y)<unit()*.5;
+const side=Math.abs(p.x-p0.x)<8?(i%2?1:-1):Math.sign(p.x-p0.x),up=!front&&p.y<p0.y;
+const dx=front?unit()*1.15:small?20:46,dy=front?unit()*1.15:small?46:54;
+const open2=lk['n'+i]||0,end={x:p.x+side*dx,y:p.y+(up?-dy-open2*(small?52:62):dy)};
+// on phones the text runs back over its corner so it stays on screen
+const dir=small?-side:side,tick=small?6:18;
+const start={x:p.x+side*9,y:p.y+(up?-9:9)},t=Math.min(1,grow[i]*1.4),tip={x:lerp(start.x,end.x,t),y:lerp(start.y,end.y,t)};
+const flatEnd={x:end.x+dir*tick,y:end.y};
+for(const[col,w]of[['rgba(255,255,255,.9)',3.5],['#0b0c0f',on||i==hover?1.6:1]]){line(start,tip,col,w);if(t>=1)line(end,flatEnd,col,w)}
+if(grow[i]>.72)label('n'+i,node[0],node[1],flatEnd.x+dir*6,end.y,i==hover||on,dir>0?'left':'right')}
+// kinetic cursor: spring, stretch with speed, snap to hotspots
+const M={x:0,y:0,on:false,down:false},C={x:0,y:0,vx:0,vy:0,w:30,h:30,a:0};
+if(matchMedia('(pointer:fine)').matches){addEventListener('pointermove',e=>{if(e.pointerType=='touch')return;if(!M.on){C.x=e.clientX;C.y=e.clientY}M.x=e.clientX;M.y=e.clientY;M.on=true;document.documentElement.classList.add('kc')});
+addEventListener('pointerdown',()=>M.down=true);addEventListener('pointerup',()=>M.down=false);addEventListener('pointercancel',()=>M.down=false);
+document.documentElement.addEventListener('pointerleave',()=>{M.on=false;document.documentElement.classList.remove('kc')})}
+function cursor(dt,now){if(!M.on)return;let tx=M.x,ty=M.y,w=30,h=30,a=null,pull=.82;
+const btn=document.elementFromPoint(M.x,M.y)?.closest('button');
+if(btn){const r=btn.getBoundingClientRect();tx=lerp(M.x,r.left+r.width/2,pull);ty=lerp(M.y,r.top+r.height/2,pull);w=r.width+14;h=r.height+8;a=0}
+else{const t=hit(M.x,M.y);if(t.node>=0){const p=P[open?vert(t.node):CORN[t.node]];tx=lerp(M.x,p.x,pull);ty=lerp(M.y,p.y,pull);w=58;h=40;a=still?0:now/900}
+else if(t.cube>=0&&(all||t.cube!=cur())){w=64;h=46;a=-.35}}
+if(still){C.x=tx;C.y=ty;C.vx=C.vy=0}else{C.vx=(C.vx+(tx-C.x)*260*dt)*Math.exp(-22*dt);C.vy=(C.vy+(ty-C.y)*260*dt)*Math.exp(-22*dt);C.x+=C.vx*dt;C.y+=C.vy*dt}
+if(a===null){const sp=Math.hypot(C.vx,C.vy),st=Math.min(.6,sp/1800);w*=1+st;h*=1-st*.55;a=sp>40?Math.atan2(C.vy,C.vx):C.a}
+if(M.down){w*=.78;h*=.78}
+C.w=lerp(C.w,w,.22);C.h=lerp(C.h,h,.22);let da=a-C.a;da-=Math.PI*Math.round(da/Math.PI);C.a+=da*.25;
+const el=$('#ring');el.style.width=C.w+'px';el.style.height=C.h+'px';el.style.transform='translate('+(C.x-C.w/2)+'px,'+(C.y-C.h/2)+'px) rotate('+C.a+'rad)';
+$('#pip').style.transform='translate('+(M.x-2.5)+'px,'+(M.y-2.5)+'px)'}
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;const k=still?1:1-Math.exp(-dt*6);
+if(!drag||open)pos=lerp(pos,want,k);o=still?+all:Math.max(0,Math.min(1,o+(all?dt:-dt)/1.1));openK=lerp(openK,+open,k);mmK=lerp(mmK,mm,k);dofK=lerp(dofK,+dof,k);U.blur.value=rt.height*.018*dofK;
+topK=still?+(view=='top'):Math.max(0,Math.min(1,topK+(view=='top'?dt:-dt)/1.1));q=slerp(q,qTo,k);
+sideK=still?+split():lerp(sideK,+split(),k);aim();const c=cur();tipK=lerp(tipK,hover>=0&&!open&&!all?1:0,k);
+boxes.forEach((m,i)=>{const mine=i==c;base.setFromAxisAngle(Y,i*STEP).multiply(cq.setFromAxisAngle(X,-PITCH));const front=mine&&!all&&Math.abs(pos-Math.round(want))<.35;
+flatK[i]=lerp(flatK[i],+front,k);deep[i]=lerp(deep[i],front&&!open?(hover>=0?.38:0):1,k);m.scale.z=Math.max(.012,deep[i]);
+const u=slerp(REST,mine?q:[1,0,0,0],flatK[i]),gt=ease(topK);
+m.position.set(RAD*Math.sin(i*STEP),0,RAD*Math.cos(i*STEP));if(sideK>.001)part(m,i);m.quaternion.copy(base).multiply(cq.set(-u[1],u[2],-u[3],u[0])).slerp(FLAT,gt);const rec=view!=='ring'||!activeArchetype||mine||ARCHETYPES[activeArchetype].territories.includes(i);terrK[i]=lerp(terrK[i],rec?1:.62,k);const ts=Math.max(.001,1-2*gt)*terrK[i];m.scale.x=m.scale.y=ts;m.scale.z*=ts;m.visible=gt<.5;{const u=m.material.uniforms;u.uTime.value=still?2:now/1000;u.uHot.value=lerp(u.uHot.value,+(i===hc||mine),k);u.uCalm.value=flatK[i]}if(mine&&tipK>.001){const corner=V[CORN[hover<0?0:hover]];tipEuler.set(-corner[1]*.12*tipK,corner[0]*.12*tipK,corner[0]*corner[1]*.025*tipK,'XYZ');tipQ.setFromEuler(tipEuler);m.quaternion.multiply(tipQ)}});
+const aS=Math.max(0,2*ease(topK)-1);archBoxes.forEach((m,i)=>{const[x,z]=archSpot(i),hot=hoverArchetype===archKeys[i];archLift[i]=still?+hot:lerp(archLift[i],+hot,k);m.visible=aS>0;m.material.uniforms.uHot.value=archLift[i];m.material.uniforms.uTime.value=still?2:now/1000;m.position.set(x,archLift[i]*.6,z);m.scale.setScalar(Math.max(.001,aS)*(1+.08*archLift[i]))});
+boxes[c].updateMatrixWorld();if(!still)spots.forEach(s=>sweep(s,dt));R.setRenderTarget(rt);R.render(scene,cam);R.setRenderTarget(null);
+v3.copy(boxes[c].position).multiplyScalar(1-ease(o)).applyMatrix4(cam.matrixWorldInverse);
+U.focus.value=-v3.z-.4*(1-o);U.range.value=lerp(1.4,7,o);U.near.value=cam.near;U.far.value=cam.far;{const L=[.45,-.55,.7];let best=-2,n,m;for(const axis of[0,1,2])for(const sg of[-1,1]){const f=[0,0,0];f[axis]=sg;const w=rot(q,f),d=w[0]*L[0]+w[1]*L[1]+w[2]*L[2];if(d>best){best=d;n=f;m=w}}
+const turn=1-Math.abs(q.reduce((t,x,i)=>t+x*was[i],0));was=q;spin=lerp(spin,Math.min(1,Math.sqrt(Math.max(0,turn))*30),.1);
+v3.set(n[0],-n[1],n[2]*deep[c]).applyMatrix4(boxes[c].matrixWorld);const p=proj(),u=unit()*.7;
+U.sun.value.set((p.x+(L[0]-m[0])*u)/W,1-(p.y+(L[1]-m[1])*u)/H);
+const lit=Math.max(0,Math.min(1,(best-.55)/.4));U.fk.value=flareOn&&open&&!all?openK*deep[c]*lit*(.3+.45*spin):0;U.asp.value=W/H}
+R.render(post,flat);
+P=V.map(([x,y,z])=>{v3.set(x,-y,z).applyMatrix4(boxes[c].matrixWorld);return{...proj(),z:rot(q,[x,y,z*deep[c]])[2]}});
+g.clearRect(0,0,W,H);zones=[];
+// each archetype cube carries its own name; hover or focus adds the description
+if(selecting()&&topK>.6)tags(archBoxes.map((m,i)=>{const key=archKeys[i],r=ARCHETYPES[key];return{key:'a:'+key,m,head:r.name,lede:r.desc,show:hoverArchetype===key}}));
+// names under the other cubes
+if(!open&&all&&!selecting()&&topK<.5){const list=[];
+boxes.forEach((m,i)=>{if(!m.visible||view==='ring'&&W<760&&Math.min(mod(i-c,N),mod(c-i,N))>1)return;
+list.push({key:'c'+i,m,head:CUBES[i].name,lede:CUBES[i].line,show:i==hc||(view=='ring'&&(activeArchetype?ARCHETYPES[activeArchetype].territories.includes(i):i==c))})});tags(list)}
+if(!settled())grow.fill(0);
+if(settled()){const cats=CUBES[c].cats,n=4,p0=proj.call(null,v3.copy(boxes[c].position));
+for(const[a,b]of E){const z=(P[a].z+P[b].z)/2;line(P[a],P[b],'rgba(235,238,248,'+((z<-.2?.06:.4+.2*z)*deep[c]+.14*(1-deep[c]))+')',1.2)}
+// the original comet, tracing the flat face
+if(!open&&!still&&deep[c]<.05){const at=t=>{const u=mod(t,4),j=u|0,a=P[CORN[j]],b=P[CORN[(j+1)%4]];return{x:lerp(a.x,b.x,u-j),y:lerp(a.y,b.y,u-j)}};for(let j=0;j<24;j++)line(at(now/1500-.9*j/24),at(now/1500-.9*(j+1)/24),'rgba(0,0,0,'+(1-j/24)+')',1.6);dot(at(now/1500),2.5,'#000')}
+for(let i=0;i<n;i++){const v=open?vert(i):CORN[i],p=P[v],on=open?i==step:i==hover;if(open&&!on&&p.z<0)continue;
+orbit(p,i,on,Math.atan2(p.y-p0.y,p.x-p0.x));
+const node=open&&i?cats[cat][2][i-1]:cats[open?cat:i];
+if(!open||W>=760||on)callout(i,p,p0,node,on,dt)}}
+cursor(dt,now);requestAnimationFrame(frame)}
+copy();requestAnimationFrame(frame);
+// sit level with the header when the gap is wide enough, otherwise just beneath it
+function placeToast(){const t=$('#toast'),bar=$('.topbar').getBoundingClientRect(),tools=$('.tools').getBoundingClientRect();
+t.classList.toggle('tuck',view==='top'&&innerWidth<760);
+const w=t.offsetWidth,l=(innerWidth-w)/2,level=innerWidth>=760&&bar.right+12<l&&tools.left-12>l+w;
+const top=level?bar.top:$('header').getBoundingClientRect().bottom+8;
+document.documentElement.style.setProperty('--toast-top',top+'px');
+$('#intent').style.top=t.offsetHeight&&t.classList.contains('on')?Math.max(top+t.offsetHeight+10,74)+'px':''}
+const toastSize=new ResizeObserver(placeToast);['#toast','.topbar','.tools'].forEach(q=>toastSize.observe($(q)));
+new MutationObserver(placeToast).observe($('#toast span'),{childList:true});
+addEventListener('resize',placeToast);placeToast();
+</script></body></html>
