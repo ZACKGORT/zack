@@ -14229,7 +14229,7 @@ var SXPOST = (function () {
     mid.set(pos.x, pos.y + .9, pos.z).project(cam);                  // keep the band on the rider
     Ut.uMid.value = Math.max(.2, Math.min(.8, mid.y * .5 + .5)); Ut.uHalf.value = TILT.focus * .5; Ut.uFe.value = TILT.feather;
     Ut.tS.value = ta.texture; Ut.uDir.value.set(TILT.blur * k * H / W, 0); pass(mTilt, tb);
-    Ut.tS.value = tb.texture; Ut.uDir.value.set(0, TILT.blur * k); pass(mTilt, null);
+    Ut.tS.value = tb.texture; Ut.uDir.value.set(0, TILT.blur * k); pass(mTilt, out);
   }
   /* motion blur for all cameras (after three.js "motion blur"): each pixel's screen velocity comes from its depth and
      how the camera moved since last frame. The rider is masked out so he stays sharp. ?mblur=0 turns it off */
@@ -14270,10 +14270,23 @@ var SXPOST = (function () {
     for (i = 0; i < LV; i++) { if (!bl[i]) bl[i] = new T.WebGLRenderTarget(bw, bh, HF); bl[i].setSize(bw, bh); bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); }
   }
   function pass(m, target) { quad.material = m; renderer.setRenderTarget(target); renderer.render(sc, camO); }
+  var Us = { tS: { value: null }, uTx: { value: new T.Vector2() } }, sb = null, out = null;
+  var mSobel = mat("uniform sampler2D tS; uniform vec2 uTx; varying vec2 vUv;" +
+    "float L(float x, float y){ return dot(texture2D(tS, vUv + uTx*vec2(x, y)).rgb, vec3(.2126,.7152,.0722)); }" +
+    "void main(){ float a = L(-1.,-1.), b = L(0.,-1.), c = L(1.,-1.), d = L(-1.,0.), f = L(1.,0.), g = L(-1.,1.), h = L(0.,1.), i = L(1.,1.);" +
+    " float gx = c + 2.*f + i - a - 2.*d - g; float gy = g + 2.*h + i - a - 2.*b - c;" +
+    " gl_FragColor = vec4(vec3(length(vec2(gx, gy))), 1.); }", Us);
   var tm = 0, fwd = new T.Vector3();
   function render(t) {
-    if (!on) { renderer.render(scene, cam); return; }
+    var sobel = BOWL.on && !window.__sxRain;   // inception bowl only
+    if (!on && !sobel) { renderer.render(scene, cam); return; }
     size();
+    out = null;
+    if (sobel) {
+      if (!sb) sb = new T.WebGLRenderTarget(W, H, { depthBuffer: false, stencilBuffer: false });
+      if (sb.width !== W || sb.height !== H) sb.setSize(W, H);
+      out = sb;
+    }
     var ac = renderer.autoClear;
     renderer.setRenderTarget(rt); renderer.render(scene, cam);
     renderer.autoClear = false;
@@ -14297,7 +14310,13 @@ var SXPOST = (function () {
     Um.uRad.value = .16 * spd * spd * (1 - iso);
     if (hk > .01) { motion(hk); UC.tS.value = mb.texture; } else fresh = false;
     var k = TILT.on && typeof camModeT === "number" ? camModeT : 0;
-    if (k > .01) tilt(k); else pass(mComp, null);
+    var grain = UC.uGrain.value; if (sobel) UC.uGrain.value = 0;   // grain would read as edges
+    if (k > .01) tilt(k); else pass(mComp, out);
+    UC.uGrain.value = grain;
+    if (sobel) {
+      var px = Math.max(1, renderer.getPixelRatio() * .75);        // keeps lines visible on dense phone screens
+      Us.tS.value = sb.texture; Us.uTx.value.set(px / W, px / H); pass(mSobel, null);
+    }
     renderer.autoClear = ac;
   }
   return { render: render, tilt: TILT, mblur: MB, on: function (v) { if (v !== undefined) on = !!v; return on; }, U: UC, pre: U };
