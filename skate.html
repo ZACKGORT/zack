@@ -10688,6 +10688,7 @@ function camUpdate(dt) {
   var iso = camModeT;
   camHandT = damp(camHandT, camMode === "hand" ? 1 : 0, 4.5, dt);
   var hh = camHandT;
+  if (FISH.base) { cam.position.copy(FISH.base); FISH.base = null; }
   if (POV.base) { cam.position.copy(POV.base); POV.base = null; }   // chase spring never sees the POV position
   if (camShakeOff) { cam.position.sub(camShakeOff); camShakeOff = null; }   // shake never feeds back into the follow spring
 
@@ -10746,7 +10747,43 @@ function camUpdate(dt) {
   }
   camFov = damp(camFov, targetFov, 4, dt); cam.fov = camFov; cam.updateProjectionMatrix();
   povApply(dt);
+  fishApply(dt);
   sky.position.copy(cam.position);
+}
+/* ---------- 16mm fisheye: low handheld filmer ---------- */
+// tune: back / side / height in metres, half = half of the diagonal view angle in degrees
+var FISH = { back: 1.55, side: .65, height: .32, aim: .72, half: 70, w: 0, yaw: 0, y: 0, dip: 0, dipV: 0, air: 0, vy: 0, t: 0, base: null };
+function fishApply(dt) {
+  var on = camMode === "fish" && S.mode !== "progSingularity";
+  FISH.w = damp(FISH.w, on ? 1 : 0, 6, dt);
+  var w = FISH.w, speed = vel.length(), hy = speed > 1.5 ? Math.atan2(vel.x, vel.z) : yaw;
+  if (w < .005) { FISH.w = 0; FISH.yaw = hy; FISH.y = pos.y; FISH.dip = FISH.dipV = FISH.air = 0; FISH.vy = vel.y; if (cam.near === .05) { cam.near = .1; cam.updateProjectionMatrix(); } return; }
+  var h = Math.min(dt, .033);
+  FISH.yaw += Math.atan2(Math.sin(hy - FISH.yaw), Math.cos(hy - FISH.yaw)) * (1 - Math.exp(-4 * dt));
+  if (grounded && FISH.air > .12) FISH.dipV -= cl(-FISH.vy * .12, .25, 1.4);   // operator absorbs the landing
+  FISH.air = grounded ? 0 : FISH.air + dt; FISH.vy = vel.y;
+  FISH.dipV += (-110 * FISH.dip - 13 * FISH.dipV) * h; FISH.dip += FISH.dipV * h;
+  FISH.t += dt; FISH.y = damp(FISH.y, pos.y, 10, dt);
+  var k = reduce ? 0 : .4 + cl(speed / 25, 0, 1), t = FISH.t;
+  var n = function (a, b) { return Math.sin(t*a) * .7 + Math.sin(t*b + 1.7) * .3; };
+  var sy = Math.sin(FISH.yaw), cy = Math.cos(FISH.yaw);
+  var e = new V(pos.x - sy*FISH.back - cy*FISH.side, 0, pos.z - cy*FISH.back + sy*FISH.side);
+  e.x += n(2.3, 6.1) * .04 * k; e.z += n(1.9, 5.2) * .04 * k;
+  var floor = terrH(e.x, e.z);
+  e.y = Math.max(floor + FISH.height, FISH.y - 2.2) + FISH.dip * .5 + (n(8.5, 17) * .022 + n(31, 47) * .005) * k;
+  e.y = Math.max(e.y, floor + .16);
+  FISH.base = cam.position.clone();
+  var q0 = cam.quaternion.clone();
+  cam.position.copy(e);
+  cam.up.set(0, 1, 0);
+  cam.lookAt(pos.x + sy*.35, FISH.y + FISH.aim + FISH.dip * .25, pos.z + cy*.35);
+  cam.rotateX(n(2.9, 11) * .012 * k); cam.rotateY(n(1.7, 7.3) * .015 * k);
+  cam.rotateZ(n(1.3, 4.7) * .035 * k - cl(X, -1, 1) * .05);
+  q0.slerp(cam.quaternion, w); cam.quaternion.copy(q0);
+  cam.position.lerpVectors(FISH.base, e, w);
+  // wide enough that the source image reaches the fisheye's corners at any aspect
+  var full = 2 * Math.atan(Math.tan(FISH.half * PI / 180) / Math.hypot(1, cam.aspect)) * 180 / PI;
+  cam.fov = lerp(cam.fov, full, w); cam.near = .05; cam.updateProjectionMatrix();
 }
 /* ---------- POV camera ---------- */
 var POV = { pitch: .98, pitchWide: .90, pitchFast: .30, pitchFastWide: .24, slow: 3, quick: 24, gaze: 0, fov: 108, fovWide: 88, up: .17, fwd: .29, near: .06, w: 0, yaw: 0, off: new V(), dip: 0, dipV: 0, air: 0, vy: 0, t: 0, base: null, cloak: null };
@@ -10819,18 +10856,18 @@ var camBtn = document.getElementById("bCam");
 var camAct = document.getElementById("bCamAct");
 function syncCamBtn() {
   var iso = camMode === "iso", hand = camMode === "hand";
-  var pov = camMode === "pov";
-  var name = pov ? "POV" : iso ? "isometric" : hand ? "handheld chase" : "chase";
+  var pov = camMode === "pov", fish = camMode === "fish";
+  var name = fish ? "16mm fisheye" : pov ? "POV" : iso ? "isometric" : hand ? "handheld chase" : "chase";
   if (camBtn) {
-    camBtn.classList.toggle("on", iso || hand || pov); camBtn.setAttribute("aria-pressed", iso || hand || pov ? "true" : "false");
+    camBtn.classList.toggle("on", iso || hand || pov || fish); camBtn.setAttribute("aria-pressed", iso || hand || pov || fish ? "true" : "false");
     camBtn.setAttribute("aria-label", "Camera: " + name); camBtn.title = "Camera: " + name + " (Z to cycle)";
     if (!camBtn.sxIcon) camBtn.sxIcon = camBtn.innerHTML;
-    camBtn.innerHTML = hand ? '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="10" rx="2"/><circle cx="12" cy="9" r="2.5"/><path d="M12 14v6M9 20h6"/></svg>'
+    camBtn.innerHTML = fish ? '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>' : hand ? '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="10" rx="2"/><circle cx="12" cy="9" r="2.5"/><path d="M12 14v6M9 20h6"/></svg>'
       : iso ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg>' : camBtn.sxIcon;
   }
-  if (camAct) { camAct.classList.toggle("hot", iso || hand || pov); camAct.setAttribute("aria-pressed", iso || hand || pov ? "true" : "false"); camAct.textContent = pov ? "POV" : iso ? "ISO" : hand ? "HAND" : "CAM"; camAct.title = "Camera: " + name + " (tap to change)"; }
+  if (camAct) { camAct.classList.toggle("hot", iso || hand || pov || fish); camAct.setAttribute("aria-pressed", iso || hand || pov || fish ? "true" : "false"); camAct.textContent = fish ? "16MM" : pov ? "POV" : iso ? "ISO" : hand ? "HAND" : "CAM"; camAct.title = "Camera: " + name + " (tap to change)"; }
 }
-function cycleCamMode() { camMode = camMode === "chase" ? "pov" : camMode === "pov" ? "iso" : camMode === "iso" ? "hand" : "chase"; syncCamBtn(); }
+function cycleCamMode() { camMode = camMode === "chase" ? "pov" : camMode === "pov" ? "iso" : camMode === "iso" ? "hand" : camMode === "hand" ? "fish" : "chase"; syncCamBtn(); }
 var realBtn = document.getElementById("bReal");
 function syncRealMode() {
   if (!realBtn) return;
@@ -14258,6 +14295,23 @@ var SXPOST = (function () {
     Um.tS.value = rt.texture; Um.tZ.value = rt.depthTexture; pass(mMotion, mb);
     prevVP.copy(curVP); prevCam.copy(cam.position); fresh = true;
   }
+  var fishRT = null, UL = { tS: { value: null }, uW: { value: 0 }, uA: { value: 1 }, uM: { value: 1.22 } };
+  var mLens = mat("uniform sampler2D tS; uniform float uW, uA, uM; varying vec2 vUv;" +
+    "void main(){ vec2 c = vUv - .5; float r = max(length(c*vec2(uA, 1.)) / length(vec2(uA, 1.)*.5), 1e-4);" +
+    " float s = mix(1., tan(r*uM) / (r*tan(uM)), uW); float ca = .004*uW*r*r;" +      // equidistant fisheye + edge fringing
+    " vec3 col = vec3(texture2D(tS, .5 + c*s*(1.-ca)).r, texture2D(tS, .5 + c*s).g, texture2D(tS, .5 + c*s*(1.+ca)).b);" +
+    " gl_FragColor = vec4(col * (1. - .5*uW*smoothstep(.62, 1.05, r)), 1.); }", UL);
+  function shoot() {
+    var w = typeof FISH === "object" ? FISH.w : 0;
+    if (!w) { renderer.setRenderTarget(rt); renderer.render(scene, cam); return; }
+    var k = Math.min(COARSE ? 1.3 : 1.6, renderer.capabilities.maxTextureSize / Math.max(W, H));   // supersample: the lens magnifies the middle
+    var fw = Math.round(W * k), fh = Math.round(H * k);
+    if (!fishRT) { fishRT = new T.WebGLRenderTarget(fw, fh, { type: T.HalfFloatType, depthBuffer: true, stencilBuffer: true, generateMipmaps: false }); fishRT.samples = 2; }
+    if (fishRT.width !== fw || fishRT.height !== fh) fishRT.setSize(fw, fh);
+    renderer.setRenderTarget(fishRT); renderer.render(scene, cam);
+    UL.tS.value = fishRT.texture; UL.uW.value = w; UL.uA.value = cam.aspect; UL.uM.value = FISH.half * Math.PI / 180;
+    pass(mLens, rt);
+  }
   function size() {
     renderer.getDrawingBufferSize(v2); var w = v2.x | 0, h = v2.y | 0; if (w === W && h === H && rt) return; W = w; H = h;
     if (!rt) { rt = new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, format: T.RGBAFormat, depthBuffer: true, stencilBuffer: true, minFilter: T.LinearFilter, magFilter: T.LinearFilter, generateMipmaps: false });
@@ -14288,7 +14342,7 @@ var SXPOST = (function () {
       out = sb;
     }
     var ac = renderer.autoClear;
-    renderer.setRenderTarget(rt); renderer.render(scene, cam);
+    shoot();
     renderer.autoClear = false;
     U.tS.value = rt.texture; U.uTx.value.set(.5 / W, .5 / H); pass(mPre, bl[0]);
     var i; for (i = 1; i < LV; i++) { Ud.tS.value = bl[i - 1].texture; Ud.uTx.value.set(1 / bl[i - 1].width, 1 / bl[i - 1].height); pass(mDown, bl[i]); }
@@ -14308,6 +14362,7 @@ var SXPOST = (function () {
     hk *= .2 + 3.3 * spd;                       // shutter opens wider with speed
     Um.uMax.value *= 1 + 1.8 * spd;             // and streaks can run longer
     Um.uRad.value = .16 * spd * spd * (1 - iso);
+    if (typeof FISH === "object") hk *= 1 - Math.min(1, FISH.w * 20);   // depth doesn't match the bent image
     if (hk > .01) { motion(hk); UC.tS.value = mb.texture; } else fresh = false;
     var k = TILT.on && typeof camModeT === "number" ? camModeT : 0;
     var grain = UC.uGrain.value; if (sobel) UC.uGrain.value = 0;   // grain would read as edges
