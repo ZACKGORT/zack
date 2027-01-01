@@ -464,7 +464,7 @@ $('#copy p').textContent=open?(step?k[2][step-1][1]:k[1]):all?(view==='top'?'Cho
 $('#copy').classList.toggle('split',split());$('#copy').classList.toggle('focus',!!open);
 $('#copy').classList.toggle('top',view==='top');
 const cta=$('#cta');cta.hidden=all;
-$('#save').textContent=has(cur(),open?cat:-1)?'✓ Saved':'+ Save to workspace';
+const sv=$('#save'),on=has(cur(),open?cat:-1);sv.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="'+(on?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>';sv.setAttribute('aria-pressed',on);sv.title=on?'Remove from workspace':'Save to workspace';sv.setAttribute('aria-label',sv.title);
 $('#copy').classList.toggle('all',all);$('.acts').hidden=all;fit();
 $('#intent').classList.toggle('off',view!=='top'||!!activeArchetype);
 renderPathways();hud();sitemap();
@@ -544,12 +544,12 @@ function chooseArchetype(key){const a=ARCHETYPES[key];if(!a)return;activeArchety
 
 
 $('#path-change').onclick=()=>setView('top');
-const logo=new Image();logo.className='brand-logo';logo.alt='BLACKBOX.AI';logo.onerror=()=>{logo.onerror=null;logo.src='https://www.blackbox.ai/blackbox/blackbox-wordmark.svg'};logo.src='https://www.blackbox.ai/blackbox/blackbox-wordmark-black-transparent.png';
+const logo=new Image();logo.className='brand-logo';logo.alt='BLACKBOX.AI';const mark=document.createElement('b');mark.append(logo);logo.onerror=()=>{logo.onerror=()=>{mark.textContent='BLACKBOX.AI';mark.style.cssText='font:700 11px/16px var(--mono);letter-spacing:0;white-space:nowrap'};logo.src='https://www.blackbox.ai/blackbox/blackbox-wordmark.svg'};logo.src='https://www.blackbox.ai/blackbox/blackbox-wordmark-black-transparent.png';
 function hud(){const c=CUBES[cur()],trail=[['blackbox.ai',()=>setView('top')]];if(activeArchetype)trail.push([ARCHETYPES[activeArchetype].name,()=>setView('ring')]);
 if(!all)trail.push([c.name,()=>{if(open)close()}]);
 if(open){trail.push([c.cats[cat][0],()=>go(0)]);if(step)trail.push([c.cats[cat][2][step-1][0],()=>go(step)])}
 const bar=$('#crumbs');bar.textContent='';
-trail.forEach(([text,act],i)=>{if(i){const sep=document.createElement('span');sep.textContent='/';bar.append(sep)}const t=document.createElement('button');t.textContent=text;t.onclick=act;if(!i){t.textContent='';t.className='brand';t.append(logo)}if(i==trail.length-1)t.setAttribute('aria-current','location');bar.append(t)});
+trail.forEach(([text,act],i)=>{if(i){const sep=document.createElement('span');sep.textContent='/';bar.append(sep)}const t=document.createElement('button');t.textContent=text;t.onclick=act;if(!i){t.textContent='';t.className='brand';t.append(mark)}if(i==trail.length-1)t.setAttribute('aria-current','location');bar.append(t)});
 const on=open||all,toast=$('#toast');toast.classList.toggle('on',on);
 if(on){toast.querySelector('span').textContent=open?'Focused on '+c.cats[cat][0]:(view=='ring'?'Index / '+(activeArchetype?ARCHETYPES[activeArchetype].name:'All territories'):'Archetype / Choose perspective');$('#exit').firstChild.textContent=open?'Exit focus':'Back to focus'}
 document.querySelectorAll('[data-view]').forEach(t=>t.setAttribute('aria-pressed',t.dataset.view==view));
@@ -696,9 +696,9 @@ const LIST={k:0,cx:0,cy:0,C:new T.Vector3(),R:new T.Vector3(),U:new T.Vector3(),
 const phoneList=()=>W<760;
 function band(){const vis=q=>{const n=$(q);if(!n)return null;const r=n.getBoundingClientRect();return r.height&&getComputedStyle(n).visibility!='hidden'?r:null};
 let bot=H-24;for(const q of(phoneList()?['#pathways.on','#copy','nav']:['#copy','nav'])){const r=vis(q);if(r)bot=Math.min(bot,r.top)}
-const h=$('header').getBoundingClientRect().bottom;LIST.top=lerp(LIST.top,h+16,.2);LIST.bot=lerp(LIST.bot,bot-12,.2)}
+const h=Math.max($('header').getBoundingClientRect().bottom,vis('#dock button')?$('#dock').getBoundingClientRect().bottom:0);LIST.top=lerp(LIST.top,h+16,.2);LIST.bot=lerp(LIST.bot,bot-12,.2)}
 function ringBox(){const top=LIST.top,bot=Math.max(top+200,Math.min(top+W*1.08,LIST.bot)),big=Math.max(30,Math.min(56,W*.14,(bot-top)*.22));
-return{cx:W/2,cy:(top+Math.max(bot,LIST.bot))/2-8,rx:W*.37,ry:(bot-top-big-24)/2,big}}
+return{cx:W/2,cy:(top+Math.max(bot,LIST.bot))/2-32,rx:W*.37,ry:(bot-top-big-40)/2,big}}
 function ringTags(c){const q=ringBox();LIST.slot.forEach(({x,y,size,back},i)=>{if(size<10)return;g.globalAlpha=1-back*.55;label('c'+i,CUBES[i].name,'',x,y+size*.75+9,false);g.globalAlpha=1});
 g.font='500 12px "Host Grotesk",Arial,sans-serif';g.textAlign='left';g.textBaseline='middle';g.fillStyle=K.text;const ls=wrap(CUBES[c].line,q.rx*1.15),bx=q.cx-Math.max(...ls.map(t=>g.measureText(t).width))/2;ls.forEach((t,j)=>g.fillText(t,bx,q.cy+(j-(ls.length-1)/2)*16))}
 function arrange(m,i,c){const t=ease(topK),lin=1-t,e=ease(o),phone=phoneList(),d=mod(i-pos+N/2,N)-N/2,a=Math.abs(d),mine=i==c;
@@ -887,4 +887,29 @@ let toastFrame=0;const queueToast=()=>{if(!toastFrame)toastFrame=requestAnimatio
 const toastSize=new ResizeObserver(queueToast);['#toast','.topbar','.tools'].forEach(q=>toastSize.observe($(q)));
 new MutationObserver(placeToast).observe($('#toast span'),{childList:true});
 addEventListener('resize',placeToast);placeToast();
-</script></body></html>
+</script><style>
+/* bookmark icon + quick view share one row */
+:root[data-theme] body:not(#a):not(#b):not(#c) #copy .acts{display:flex;flex-wrap:nowrap;gap:8px}
+:root[data-theme] body:not(#a):not(#b):not(#c) #copy .acts[hidden]{display:none}
+:root[data-theme] body:not(#a):not(#b):not(#c) #copy #save{flex:0 0 48px;width:48px;height:48px;padding:0;display:grid;place-items:center}
+:root[data-theme] body:not(#a):not(#b):not(#c) #copy #save[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+:root[data-theme] body:not(#a):not(#b):not(#c) #copy #cta{flex:1}
+@media(max-width:899px){
+/* saved tabs: compact strip under the header */
+:root[data-theme] body:not(#a):not(#b):not(#c) #dock{top:calc(var(--hb,72px) + 8px);bottom:auto;left:12px;right:12px;max-width:none;z-index:6}
+:root[data-theme] body:not(#a):not(#b):not(#c) #dock div{padding:2px;gap:2px}
+:root[data-theme] body:not(#a):not(#b):not(#c) #dock button{min-height:32px;padding:0 10px;font-size:10px}
+:root[data-theme] body:not(#a):not(#b):not(#c) #copy:not(.split){bottom:calc(20px + env(safe-area-inset-bottom,0px))!important}
+:root[data-theme] body:not(#a):not(#b):not(#c).has-dock #intent{top:calc(var(--hb,72px) + 56px)}
+/* exit focus: centred, drops below the tabs when there are any */
+:root[data-theme] body:not(#a):not(#b):not(#c) #toast{top:calc(var(--hb,72px) + 8px)!important;left:50%!important;right:auto!important;width:auto;transform:translateX(-50%)!important}
+:root[data-theme] body:not(#a):not(#b):not(#c).has-dock #toast{top:calc(var(--hb,72px) + 56px)!important}
+}
+@media(max-width:759px) and (min-height:501px){
+:root[data-theme] body:not(#a):not(#b):not(#c) #copy:not(.split){bottom:var(--b)!important}
+}
+</style>
+<script>
+(()=>{const bar=document.querySelector('.topbar'),set=()=>document.documentElement.style.setProperty('--hb',bar.getBoundingClientRect().bottom+'px');new ResizeObserver(set).observe(bar);addEventListener('resize',set);set()})();
+</script>
+</body></html>
